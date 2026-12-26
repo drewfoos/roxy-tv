@@ -287,6 +287,17 @@ class RoxyApi(private val prefs: Prefs) {
 
     suspend fun item(id: String): Item = get("/v1/items/$id")
 
+    /**
+     * What the library has for the words of a search, best first: by name, other names, the
+     * people in it, episodes, and with a word spelled wrong. Null from a server from before
+     * its search (404): the titles the app has are looked through then.
+     */
+    suspend fun search(words: String): SearchFound? = try {
+        get<SearchFound>("/v1/search?q=" + words.urlEncoded())
+    } catch (e: ApiException) {
+        if (e.isNotFound) null else throw e
+    }
+
     /** The caller's favourites (the Watchlist): series and movies, newest first. */
     suspend fun favorites(limit: Int = 200): ItemsResponse =
         items(type = "series,movie", recursive = true, sort = "date_created", desc = true, limit = limit, favorites = true)
@@ -1489,6 +1500,19 @@ data class RelatedEntry(
         else -> "Related"
     }
 }
+
+/** GET /v1/search. [why], by a title's id: what found it, when its name does not say. [corrected]: the words as they were read, "" when that is as typed. */
+@Serializable
+data class SearchFound(
+    val titles: List<Item> = emptyList(), val episodes: List<Item> = emptyList(),
+    val why: Map<String, FoundBy> = emptyMap(), val corrected: String = "",
+) {
+    val isEmpty: Boolean get() = titles.isEmpty() && episodes.isEmpty()
+}
+
+/** `otherName` | `character` | `person`, and the name that was found. */
+@Serializable
+data class FoundBy(val by: String = "", val text: String = "")
 
 @Serializable
 data class Item(

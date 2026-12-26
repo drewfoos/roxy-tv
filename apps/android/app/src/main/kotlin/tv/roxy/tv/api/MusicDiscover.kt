@@ -127,7 +127,11 @@ data class DiscoverPage(
 
 /** GET /v1/music/discover/search. [canGet], here and on the pages below: the source fetches songs (the answer says so beside its cards; false: show no Get). */
 @Serializable
-data class DiscoverFound(val songs: List<DiscoverCard> = emptyList(), val albums: List<DiscoverCard> = emptyList(), val artists: List<DiscoverCard> = emptyList(), val canGet: Boolean = true) {
+data class DiscoverFound(
+    val songs: List<DiscoverCard> = emptyList(), val albums: List<DiscoverCard> = emptyList(), val artists: List<DiscoverCard> = emptyList(), val canGet: Boolean = true,
+    /** Songs the library HAS that the source found for the words: it knows a song by more than its name ("the opening of ..."). They belong with the library's. */
+    val here: List<MusicTrack> = emptyList(),
+) {
     val isEmpty: Boolean get() = songs.isEmpty() && albums.isEmpty() && artists.isEmpty()
     val size: Int get() = songs.size + albums.size + artists.size
 }

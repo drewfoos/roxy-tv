@@ -10,9 +10,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,6 +23,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.data.Session
 
 /**
  * Leaving the app with a player open. The TV's player closes when it is no longer on
@@ -53,6 +58,22 @@ class AwayTest {
     }
 
     // ---- the TV's player activity ----
+
+    /**
+     * A server that takes the call and never answers. The rebuilt player asks it what to
+     * play again, and is still asking when it is left. With no server at all the asking
+     * failed by itself, and on a busy machine the player had closed before the test looked.
+     */
+    private val silent = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+
+    @Before fun signIn() = runBlocking {
+        RoxyApp.get(context).prefs.saveSession(Session(serverUrl = "http://127.0.0.1:${silent.localPort}", token = "t", profileId = "p1"))
+    }
+
+    @After fun signOut() {
+        silent.close()
+        runBlocking { RoxyApp.get(context).prefs.clearSession() }
+    }
 
     /** A player being rebuilt (nothing playing yet, not closing): stopped by the system. */
     private fun stoppedPlayer(tv: Boolean): PlayerActivity {

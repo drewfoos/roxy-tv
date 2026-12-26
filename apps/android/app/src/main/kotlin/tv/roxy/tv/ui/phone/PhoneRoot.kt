@@ -269,6 +269,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val openKept = remember(side) { { navs.getValue(Side.Music).navigate(Route.MusicKept) { launchSingleTop = true } } }
     // The music's places a head's arrow, a card or a button leads to (MusicPlace), and its search from a tab's head.
     val libraryAsks = remember { mutableStateOf<tv.roxy.tv.ui.phone.music.LibrarySection?>(null) }
+    // Words the library's search found nothing for, on their way to Discover's.
+    val discoverAsks = remember { mutableStateOf<String?>(null) }
     val musicGo = remember(navs) {
         { place: tv.roxy.tv.ui.phone.music.MusicPlace ->
             val pages = navs.getValue(Side.Music)
@@ -434,7 +436,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 }
                 composable<Route.Discover> {
                     Page {
-                        PhoneDiscover(onOpen = { nav.navigate(Route.DiscoverDetail(it.type, it.tmdbId)) }, bottomInset = bottomInset)
+                        PhoneDiscover(onOpen = { nav.navigate(Route.DiscoverDetail(it.type, it.tmdbId)) }, bottomInset = bottomInset, asked = discoverAsks.value, onAsked = { discoverAsks.value = null })
                     }
                 }
                 composable<Route.DiscoverDetail> { e ->
@@ -642,7 +644,10 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 }
                 composable<Route.Search> {
                     Page {
-                        PhoneSearch(onBack = { nav.popBackStack() }, onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) })
+                        PhoneSearch(
+                            onBack = { nav.popBackStack() }, onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) }, onOpenEpisode = { openEpisode(it) },
+                            onDiscover = { words -> discoverAsks.value = words; nav.openTab(Tab.Discover, Side.Video, asLeft = false) },
+                        )
                     }
                 }
                 composable<Route.Series> { e ->

@@ -232,7 +232,11 @@ class DiscoverViewModel(private val api: RoxyApi, private val rowsFreshMs: Long 
 
 /** The Discover tab: search box, then "Your requests" and the TMDB rows (or search results as a grid). */
 @Composable
-fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
+fun PhoneDiscover(
+    onOpen: (DiscoverItem) -> Unit, bottomInset: Dp,
+    /** Words to look for as the tab is opened (the library's search found nothing for them), and told once they are taken. */
+    asked: String? = null, onAsked: () -> Unit = {},
+) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: DiscoverViewModel = viewModel { DiscoverViewModel(app.api) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -240,6 +244,7 @@ fun PhoneDiscover(onOpen: (DiscoverItem) -> Unit, bottomInset: Dp) {
     val anyActive = state.requests.any { it.download?.isActive == true }
     PollWhileResumed(if (anyActive) PollFastMs else PollSlowMs) { vm.refreshRequests() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    LaunchedEffect(asked) { if (asked != null) { vm.search(asked); onAsked() } }
     tv.roxy.tv.ui.components.OnServerBack { vm.load(force = true) }
     val away = rememberAway()
 

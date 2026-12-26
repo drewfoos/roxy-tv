@@ -32,6 +32,12 @@ class SearchTextTest {
         assertTrue(matchesSearch("comedy", "Pokémon", listOf("Action", "Comedy")))
     }
 
+    @Test fun theWordsMayStandInAnyOrderAndAreAllNeeded() {
+        assertTrue(matchesSearch("saga vinland", "Vinland Saga"))
+        assertTrue(matchesSearch("comedy poke", "Pokémon", listOf("Action", "Comedy")))
+        assertFalse(matchesSearch("vinland tale", "Vinland Saga"))
+    }
+
     @Test fun otherTitlesAreNotMatched() {
         assertFalse(matchesSearch("pokemon", "Digimon Adventure", listOf("Adventure")))
         assertFalse(matchesSearch("   ", "Pokémon"))

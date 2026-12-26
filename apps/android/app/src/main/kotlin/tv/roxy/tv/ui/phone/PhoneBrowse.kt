@@ -50,7 +50,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -99,7 +102,10 @@ import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
-import tv.roxy.tv.ui.matchesSearch
+import tv.roxy.tv.ui.LibrarySearch
+import tv.roxy.tv.ui.Searched
+import tv.roxy.tv.ui.searched
+import tv.roxy.tv.ui.whyLine
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
@@ -394,23 +400,41 @@ private fun HistoryGrid(bottomInset: Dp) {
     }
 }
 
-/** Search: type-to-filter over the library's titles. */
+/**
+ * Search: what the library has for the words as they are typed. The server looks (a title's
+ * other names, who is in it, its episodes, a word spelled wrong: LibrarySearch); until it
+ * answers, and with the server away, the titles the app has read are looked through.
+ * [onDiscover]: nothing of it is in the library, and the words are looked for on Discover.
+ */
 @Composable
-fun PhoneSearch(onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
+fun PhoneSearch(onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenEpisode: (Item) -> Unit = {}, onDiscover: ((String) -> Unit)? = null) {
     val vm = libraryViewModel()
     val state by vm.state.collectAsStateWithLifecycle()
-    val items = RoxyApp.get(LocalContext.current).items
+    val app = RoxyApp.get(LocalContext.current)
+    val items = app.items
     LaunchedEffect(Unit) { vm.load(version = items.version) }
+    val search = viewModel(key = "library-search") { LibrarySearch { words -> if (app.server.online.value) app.api.search(words) else null } }
+    val answer by search.answer.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    // The keyboard comes with the page, but not over one that says there is nothing to search just now.
-    val nothing = state.items == null && rememberAway()
-    LaunchedEffect(nothing) { if (!nothing) focus.requestFocus() }
-
     val q = query.trim()
-    val results = state.items?.let { all ->
-        if (q.isEmpty()) emptyList() else all.filter { matchesSearch(q, it.title, it.genres) }
-    }
+    LaunchedEffect(q) { search.look(q) }
+    // An episode watched from here has its bar moved; a server that is back has more to say than the titles here.
+    OnUserDataChanged { search.again() }
+    tv.roxy.tv.ui.components.OnServerBack { vm.load(version = items.version); search.again() }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalFocusManager.current
+    val found = remember(q, state.items, answer) { searched(q, state.items, answer) }
+    val away = rememberAway()
+    // The keyboard comes with the page, but not over one that says there is nothing to search just now.
+    val nothing = state.items == null && away
+    LaunchedEffect(nothing) { if (!nothing) focus.requestFocus() }
+    // Another answer is read from its top (the grid would follow the poster it had first to wherever that now stands); the
+    // same one, come back to from a title's page, is where it was left.
+    val grid = rememberLazyGridState()
+    val shows = q + "\n" + answer?.words.orEmpty()
+    var showed by rememberSaveable { mutableStateOf(shows) }
+    LaunchedEffect(shows) { if (shows != showed) { showed = shows; grid.scrollToItem(0) } }
+
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
@@ -418,19 +442,64 @@ fun PhoneSearch(onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenMovie: (
                 modifier = Modifier.weight(1f).padding(start = 12.dp).clip(RoundedCornerShape(8.dp)).background(ChipGrey).padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (query.isEmpty()) Text("Search series, movies, genres", color = RoxyColors.muted, fontSize = 15.sp)
+                if (query.isEmpty()) Text("Titles, people, episodes, genres", color = RoxyColors.muted, fontSize = 15.sp, maxLines = 1)
                 BasicTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp), cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    // The search key puts the keyboard away: what was found is under it.
+                    keyboardActions = KeyboardActions(onSearch = { keyboard.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("library-search-field"),
                 )
             }
         }
         when {
-            state.items == null && state.error == null && !rememberAway() -> GridSkeleton(modifier = Modifier.padding(top = 8.dp), rows = 2)
-            q.isEmpty() && state.items != null -> Text("Start typing to search your library.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
-            else -> PosterGrid(items = results, error = state.error, emptyText = "No matches for \"$q\".", bottomInset = 16.dp, onOpen = { if (it.isMovie) onOpenMovie(it) else onOpenSeries(it) }, onRetry = { vm.load(force = true, version = items.version) })
+            found?.titles != null && !found.isEmpty -> FoundGrid(
+                found, app.api, grid, onOpen = { if (it.isMovie) onOpenMovie(it) else onOpenSeries(it) },
+                onOpenEpisode = onOpenEpisode,
+            )
+            found?.titles != null && !found.over -> CaptionedGridSkeleton(modifier = Modifier.padding(top = 8.dp), rows = 2)
+            found?.titles != null -> Column(modifier = Modifier.fillMaxWidth().padding(32.dp).testTag("library-search-none"), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Nothing in your library for \u201c$q\u201d.", color = RoxyColors.muted, fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 20.sp)
+                // (Discover asks TMDB through the server.)
+                if (onDiscover != null && !away) Text(
+                    "Look for it on Discover", color = ShowsColors.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { onDiscover(q) }.padding(horizontal = 14.dp, vertical = 12.dp).testTag("library-search-discover"),
+                )
+            }
+            // Nothing read and the server away, or the read failed: what went wrong and a Retry (the offline page while it is away).
+            state.items == null && (state.error != null || away) -> tv.roxy.tv.ui.components.LoadError(state.error ?: "", onRetry = { vm.load(force = true, version = items.version); search.again() })
+            state.items == null -> CaptionedGridSkeleton(modifier = Modifier.padding(top = 8.dp), rows = 2)
+            else -> Text("Start typing to search your library.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad))
+        }
+    }
+}
+
+/** What a search found: how its words were read when that is not as typed, the titles three across as Browse has them, best first, then the episodes two across. */
+@Composable
+private fun FoundGrid(found: Searched, api: RoxyApi, grid: LazyGridState, onOpen: (Item) -> Unit, onOpenEpisode: (Item) -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val gap = 10.dp
+        val across = maxWidth - PhonePad * 2
+        val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((across - gap * 2) / 3).roundToPx() }
+        val stillWidth = (across - gap) / 2
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(6), state = grid, modifier = Modifier.fillMaxSize().testTag("library-search-results"),
+            contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = LocalBarsInset.current + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (found.corrected.isNotEmpty()) item(key = "read-as", span = { GridItemSpan(maxLineSpan) }) {
+                tv.roxy.tv.ui.components.ReadAs(found.corrected, soft = RoxyColors.muted, strong = RoxyColors.onBackground)
+            }
+            items(found.titles.orEmpty(), key = { it.id }, span = { GridItemSpan(2) }) {
+                CaptionedPoster(it, api, posterPx = cellPx, note = whyLine(found.why[it.id]), onClick = { onOpen(it) })
+            }
+            if (found.episodes.isNotEmpty()) {
+                item(key = "episodes", span = { GridItemSpan(maxLineSpan) }) {
+                    Text("Episodes", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
+                }
+                items(found.episodes, key = { it.id }, span = { GridItemSpan(3) }) { ThumbTile(it, api, width = stillWidth, onClick = { onOpenEpisode(it) }) }
+            }
         }
     }
 }
@@ -516,7 +585,7 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
  * is pressed with the music's flat light.
  */
 @Composable
-private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, onClick: () -> Unit) {
+private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, /** Said in the place of the year: why a search found it ("Also called ..."). */ note: String? = null, onClick: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().tile(onClick).testTag("browse-tile")) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)) {
             RoxyImage(api.imageUrl(item, "poster", posterPx), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
@@ -527,8 +596,8 @@ private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, onClick: ()
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp),
         )
         Text(
-            listOfNotNull(item.year?.toString(), if (item.isMovie) "Movie" else "Series").joinToString(" · "),
-            fontSize = tv.roxy.tv.ui.phone.music.MusicType.small, lineHeight = 15.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            note ?: listOfNotNull(item.year?.toString(), if (item.isMovie) "Movie" else "Series").joinToString(" · "),
+            fontSize = tv.roxy.tv.ui.phone.music.MusicType.small, lineHeight = 15.sp, color = RoxyColors.muted, maxLines = if (note != null) 2 else 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 1.dp),
         )
     }

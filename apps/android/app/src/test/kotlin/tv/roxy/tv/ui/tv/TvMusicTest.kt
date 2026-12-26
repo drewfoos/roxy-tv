@@ -325,7 +325,7 @@ class TvMusicTest {
         assertEquals("the songs found are the queue", listOf("play bc from 1"), did)
         found.value = Shown.Ready(emptyList())
         drawn()
-        compose.onNodeWithText("No matches for \"ki\".").assertExists()
+        compose.onNodeWithText("Nothing in your library for “ki”.").assertExists()
         // A song in the player: the way to it is the list's first row.
         now.value = NowPlaying(track = a, playing = true, index = 0, count = 1)
         drawn()

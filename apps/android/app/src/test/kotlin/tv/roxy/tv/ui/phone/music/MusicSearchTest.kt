@@ -79,7 +79,51 @@ class MusicSearchTest {
     @Test fun wordsNothingHasSayWhichWords() {
         page("zzz", Found.Results("zzz", MusicSearch()))
         assertEquals(1, texts("Nothing found"))
-        assertEquals(1, texts("No song, artist or album has all of “zzz” in its name."))
+        assertEquals(1, texts("No song, artist or album fits “zzz”. Try fewer words, or another spelling."))
+    }
+
+    @Test fun wordsReadOtherwiseThanTypedAreSaid() {
+        page("countin starz", Found.Results("countin starz", MusicSearch(tracks = listOf(MusicTrack(id = "t1", title = "Counting Stars", artist = "OneRepublic")), corrected = "counting stars")))
+        assertEquals(1, texts("Showing results for counting stars"))
+    }
+
+    @Test fun wordsTakenAsTypedAreNotSaidAgain() {
+        page("blue", Found.Results("blue", MusicSearch(tracks = listOf(MusicTrack(id = "t1", title = "Blue Hour", artist = "Kite")))))
+        compose.onAllNodes(hasTestTag("search-read-as")).assertCountEquals(0)
+    }
+
+    /** The source knows a song by more than its name: one the library has is the library's, once, under what was found by name. */
+    @Test fun theLibrarysOwnSongsFoundByTheSourceStandWithItsSongs() {
+        val hour = MusicTrack(id = "t1", title = "Blue Hour", artist = "Kite")
+        val opening = MusicTrack(id = "t2", title = "Be a flower", artist = "Ryokuoushoku Shakai")
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicSearchBody(
+                    "season 1 op", Found.Results("season 1 op", MusicSearch(tracks = listOf(hour))), bottomInset = 0.dp,
+                    beyond = Beyond.Results("season 1 op", tv.roxy.tv.api.DiscoverFound(here = listOf(opening, hour))),
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals("each once", listOf(1, 1), listOf("Blue Hour", "Be a flower").map { texts(it) })
+        assertEquals("counted among the songs", 1, texts("Songs  2"))
+        assertEquals("nothing is said to be missing", 0, texts("Not in your library"))
+    }
+
+    @Test fun aSongOnlyTheSourceKnewIsNotNothingFound() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                MusicSearchBody(
+                    "season 1 op", Found.Results("season 1 op", MusicSearch()), bottomInset = 0.dp,
+                    beyond = Beyond.Results("season 1 op", tv.roxy.tv.api.DiscoverFound(here = listOf(MusicTrack(id = "t2", title = "Be a flower", artist = "Ryokuoushoku Shakai")))),
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals(1, texts("Be a flower"))
+        assertEquals(0, texts("Nothing found"))
     }
 
     @Test fun aSearchThatFailedCanBeTriedAgain() {

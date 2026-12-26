@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -39,6 +40,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +52,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
-import tv.roxy.tv.ui.searchFold
+import tv.roxy.tv.ui.LibrarySearch
+import tv.roxy.tv.ui.Searched
+import tv.roxy.tv.ui.playItem
+import tv.roxy.tv.ui.searched
+import tv.roxy.tv.ui.whyLine
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /*
@@ -167,21 +177,36 @@ fun TvBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
     }
 }
 
-/** A text field over the grid; typing filters the library's titles as you go. */
+/**
+ * A text field over the grid: with nothing typed the whole library, the newest first; with
+ * words what the server finds for them, best first (other names, people, episodes, a word
+ * spelled wrong: LibrarySearch), and until it answers the titles that have the words.
+ */
 @Composable
-fun TvSearch(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
+fun TvSearch(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenEpisode: ((Item) -> Unit)? = null) {
     val (all, error, retry) = rememberLibrary()
+    val context = LocalContext.current
+    val app = RoxyApp.get(context)
+    val scope = rememberCoroutineScope()
     val memory = rememberFocusMemory()
     var query by rememberSaveable { mutableStateOf("") }
+    val search = viewModel(key = "library-search") { LibrarySearch { words -> if (app.server.online.value) app.api.search(words) else null } }
+    val answer by search.answer.collectAsStateWithLifecycle()
+    val q = query.trim()
+    LaunchedEffect(q) { search.look(q) }
+    // An episode watched from here has its bar moved; a server that is back has more to say than the titles here.
+    tv.roxy.tv.ui.phone.OnUserDataChanged { search.again() }
+    tv.roxy.tv.ui.components.OnServerBack { search.again() }
     val gridState = rememberLazyGridState()
     val lastCard = remember { arrayOfNulls<String>(1) }
+    val focusedCard = remember { arrayOfNulls<String>(1) }
     // Down from the field: the card last focused when it is on screen, else the first card
-    // showing. A fixed "first result" was a dead end once the grid had scrolled.
+    // showing. A fixed "first result" was a dead end once the grid had scrolled. (The lines
+    // over the cards are not cards: nothing can stand on them.)
     fun gridTarget(): String? {
-        val onScreen = gridState.layoutInfo.visibleItemsInfo.map { "search/${it.key}" }
+        val onScreen = gridState.layoutInfo.visibleItemsInfo.filter { it.contentType != NO_CARD }.map { "search/${it.key}" }
         return lastCard[0]?.takeIf { it in onScreen } ?: onScreen.firstOrNull()
     }
-    // Back from the rail: the card that had focus when it is on screen, else the field.
     // Back from the rail: the card last focused when it is on screen, else the field. (Not
     // "whatever had focus": closing the rail drops focus on the field first, so that would
     // always be the field.)
@@ -189,32 +214,47 @@ fun TvSearch(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
         val k = lastCard[0]?.takeIf { it == gridTarget() }
         if (k != null) runCatching { memory.requester(k).requestFocus() }.getOrDefault(false) else memory.restore("search/field")
     }
-    // Folded (lower case, accents off: see searchFold) once per library load, not on every keystroke.
-    val index = remember(all) {
-        all.orEmpty().sortedByDescending { it.dateCreated.orEmpty() }.map { it to searchFold(it.title + "\n" + it.genres.joinToString("\n")) }
+    val newest = remember(all) { all?.sortedByDescending { it.dateCreated.orEmpty() } }
+    val next = remember(q, newest, answer) { searched(q, newest, answer) ?: Searched(newest) }
+    // Drawn one step behind: an answer that comes while the remote is on a card already, and
+    // has that card no more, hands the focus to the field first. A focused card that simply
+    // went left the focus nowhere.
+    var shown by remember { mutableStateOf(next) }
+    LaunchedEffect(next) {
+        val on = focusedCard[0]
+        if (on != null && next.titles.orEmpty().none { "search/${it.id}" == on } && next.episodes.none { "search/${it.id}" == on }) runCatching { memory.requester("search/field").requestFocus() }
+        shown = next
     }
-    val shown by remember(index) {
-        derivedStateOf {
-            val q = searchFold(query.trim())
-            if (q.isEmpty()) index.map { it.first } else index.filter { it.second.contains(q) }.map { it.first }
-        }
-    }
+    // Another answer is read from its top (the grid would follow the card it had first to wherever that now stands).
+    val shows = q + "\n" + answer?.words.orEmpty()
+    var showed by rememberSaveable { mutableStateOf(shows) }
+    LaunchedEffect(shows) { if (shows != showed) { showed = shows; if (focusedCard[0] == null) gridState.scrollToItem(0) } }
     Column(modifier = Modifier.fillMaxSize().padding(start = TvDims.RailWidth)) {
         Spacer(Modifier.height(40.dp))
-        TvTextField(query, { query = it }, placeholder = "Search series, movies, genres", imeAction = ImeAction.Search, modifier = Modifier.padding(start = 15.dp, end = 85.dp).width(520.dp).focusKey(memory, "search/field").focusProperties { gridTarget()?.let { down = memory.requester(it) } })
+        TvTextField(query, { query = it }, placeholder = "Titles, people, episodes, genres", imeAction = ImeAction.Search, modifier = Modifier.padding(start = 15.dp, end = 85.dp).width(520.dp).focusKey(memory, "search/field").focusProperties { gridTarget()?.let { down = memory.requester(it) } })
         Spacer(Modifier.height(24.dp))
-        if (all == null && error != null) { tv.roxy.tv.ui.components.TvPageError(error, onRetry = retry); return@Column }
-        if (all != null && shown.isEmpty()) { PageMessage("No matches for \"${query.trim()}\"."); return@Column }
-        // Six posters across at full card size: the Browse grid's five narrow posters sit beside
-        // its category list; here the cells were wider than the posters and the focus frame
-        // stood out past them.
-        PosterGrid(
-            shown, memory, key = "search", onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, startPadding = 15.dp - TvDims.FocusBorder,
-            state = gridState, lastCard = lastCard, columns = SearchColumns, cardWidth = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption,
-            upTarget = { memory.requester("search/field") },
-        )
+        when {
+            shown.isEmpty && all == null && error != null -> tv.roxy.tv.ui.components.TvPageError(error, onRetry = { retry(); search.again() })
+            shown.isEmpty && q.isNotEmpty() && shown.titles != null -> PageMessage(if (shown.over) "Nothing in your library for \u201c$q\u201d. Discover looks beyond it." else "Searching\u2026")
+            // Six posters across at full card size: the Browse grid's five narrow posters sit beside
+            // its category list; here the cells were wider than the posters and the focus frame
+            // stood out past them.
+            else -> PosterGrid(
+                shown.titles.orEmpty(), memory, key = "search", onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, startPadding = 15.dp - TvDims.FocusBorder,
+                state = gridState, lastCard = lastCard, columns = SearchColumns, cardWidth = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption,
+                upTarget = { memory.requester("search/field") }, focusedCard = focusedCard,
+                note = { whyLine(shown.why[it.id]) }, readAs = shown.corrected, episodes = shown.episodes,
+                onOpenEpisode = { e -> if (onOpenEpisode != null) onOpenEpisode(e) else scope.launch { playItem(context, e).onFailure { timber.log.Timber.w(it, "play failed") } } },
+            )
+        }
     }
 }
+
+/** What a line of the search's grid that is no card is called, for the remote's Down to pass over. */
+private const val NO_CARD = "no-card"
+
+/** The episodes a search finds stand two posters wide. */
+private const val EPISODE_SPAN = 2
 
 /** Five posters across; the grid remembers which card had focus. */
 @Composable
@@ -226,6 +266,9 @@ private fun PosterGrid(
     columns: Int = BrowseColumns, cardWidth: androidx.compose.ui.unit.Dp = TvDims.BrowseCardWidth, captionHeight: androidx.compose.ui.unit.Dp = TvDims.BrowseCaption,
     upTarget: (() -> androidx.compose.ui.focus.FocusRequester)? = null,
     onCardFocused: () -> Unit = {},
+    /** The search's: the card the remote is on now, a line under a title, how the words were read, and the episodes under the titles. */
+    focusedCard: Array<String?>? = null, note: (Item) -> String? = { null }, readAs: String = "",
+    episodes: List<Item> = emptyList(), onOpenEpisode: (Item) -> Unit = {},
 ) {
     val app = RoxyApp.get(LocalContext.current)
     // A new category starts at the top (a lazy grid otherwise keeps the old first card in
@@ -241,16 +284,36 @@ private fun PosterGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (readAs.isNotEmpty()) item(key = "read-as", span = { GridItemSpan(maxLineSpan) }, contentType = NO_CARD) {
+            tv.roxy.tv.ui.components.ReadAs(readAs, soft = TvSubtle, strong = RoxyColors.onBackground, modifier = Modifier.padding(start = TvDims.FocusBorder, bottom = 8.dp), fontSize = 16.sp)
+        }
+        fun Modifier.asCard(k: String) = then(if (lastCard != null) Modifier.onFocusChanged {
+            if (it.isFocused) { lastCard[0] = k; focusedCard?.set(0, k); onCardFocused() } else if (focusedCard?.get(0) == k) focusedCard[0] = null
+        } else Modifier)
         itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
             PosterCard(
-                item, app.api, width = cardWidth, captionHeight = captionHeight,
+                item, app.api, width = cardWidth, captionHeight = captionHeight, note = note(item),
                 onClick = { if (item.isMovie) onOpenMovie(item) else onOpenSeries(item) },
                 onLongClick = { titleMenuFor = item },
                 modifier = Modifier.focusKey(memory, "$key/${item.id}").then(if (i == 0) Modifier.focusRequester(memory.requester("$key/first")) else Modifier)
-                    .then(if (lastCard != null) Modifier.onFocusChanged { if (it.isFocused) { lastCard[0] = "$key/${item.id}"; onCardFocused() } } else Modifier)
+                    .asCard("$key/${item.id}")
                     .then(if (leftTarget != null && i % columns == 0) Modifier.focusProperties { left = leftTarget() } else Modifier)
                     .then(if (upTarget != null && i < columns) Modifier.focusProperties { up = upTarget() } else Modifier),
             )
+        }
+        if (episodes.isNotEmpty()) {
+            item(key = "episodes", span = { GridItemSpan(maxLineSpan) }, contentType = NO_CARD) {
+                Text("Episodes", color = RoxyColors.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = TvDims.FocusBorder, top = if (items.isEmpty()) 0.dp else 16.dp, bottom = 8.dp))
+            }
+            itemsIndexed(episodes, key = { _, it -> it.id }, span = { _, _ -> GridItemSpan(EPISODE_SPAN) }) { i, item ->
+                ThumbCard(
+                    item, app.api, width = cardWidth * EPISODE_SPAN, captionHeight = TvDims.GridCaption, titleLines = 1,
+                    secondLine = listOf(item.episodeCode, item.title).filter { it.isNotEmpty() }.joinToString("  "),
+                    onClick = { onOpenEpisode(item) },
+                    modifier = Modifier.focusKey(memory, "$key/${item.id}").asCard("$key/${item.id}")
+                        .then(if (upTarget != null && items.isEmpty() && i < columns / EPISODE_SPAN) Modifier.focusProperties { up = upTarget() } else Modifier),
+                )
+            }
         }
     }
 }

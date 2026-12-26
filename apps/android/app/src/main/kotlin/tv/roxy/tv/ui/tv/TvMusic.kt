@@ -502,13 +502,17 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
     // The search: asked a moment after the typing stops, and an answer to older words never replaces a newer one's.
     var words by rememberSaveable { mutableStateOf("") }
     var found by remember { mutableStateOf<Shown<List<MusicTile>>?>(null) }
+    // The words as the server read them, when one was spelled wrong.
+    var readAs by remember { mutableStateOf("") }
     LaunchedEffect(words) {
         val asked = words.trim()
-        if (asked.isEmpty()) { found = null; return@LaunchedEffect }
+        if (asked.isEmpty()) { found = null; readAs = ""; return@LaunchedEffect }
         delay(350)
         if (found !is Shown.Ready) found = Shown.Reading
         found = try {
-            Shown.Ready(foundTiles(app.api.music.search(asked)))
+            val answer = app.api.music.search(asked)
+            readAs = answer.corrected
+            Shown.Ready(foundTiles(answer))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -517,7 +521,7 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
     }
     TvMusicLibraryBody(
         shelves(genres, discover != null), selected, suggested ?: shown[selected] ?: Shown.Reading, now, hands, onShelf = { selected = it },
-        onRetry = { if (selected == DISCOVER_SHELF) discover?.store?.rows?.read() else read(selected, again = true) }, words = words, onWords = { words = it }, found = found,
+        onRetry = { if (selected == DISCOVER_SHELF) discover?.store?.rows?.read() else read(selected, again = true) }, words = words, onWords = { words = it }, found = found, readAs = readAs,
     )
 }
 
@@ -543,7 +547,7 @@ internal fun discoverShelf(rows: DiscoverRows.State, gets: Gets.Now, hidden: (Di
 @Composable
 internal fun TvMusicLibraryBody(
     all: List<Shelf>, selected: String, state: Shown<List<MusicTile>>, now: NowPlaying, hands: TvMusicHands, onShelf: (String) -> Unit, onRetry: () -> Unit,
-    words: String = "", onWords: (String) -> Unit = {}, found: Shown<List<MusicTile>>? = null,
+    words: String = "", onWords: (String) -> Unit = {}, found: Shown<List<MusicTile>>? = null, /** The searched words as the server read them, "" when as typed. */ readAs: String = "",
 ) {
     val memory = rememberFocusMemory()
     RegisterPageEntry { memory.restore("shelf/$selected") }
@@ -587,12 +591,13 @@ internal fun TvMusicLibraryBody(
                     modifier = Modifier.padding(start = 20.dp + TvDims.FocusBorder, end = 60.dp, bottom = 14.dp).focusKey(memory, "found/field")
                         .focusProperties { left = toShelf(); down = gridTarget(foundGrid, lastFound[0], memory, "found") },
                 )
+                if (found is Shown.Ready && found.data.isNotEmpty()) tv.roxy.tv.ui.components.ReadAs(readAs, soft = TvSubtle, strong = RoxyColors.onBackground, modifier = Modifier.padding(start = 20.dp + TvDims.FocusBorder, bottom = 10.dp), fontSize = 16.sp)
                 when (found) {
                     null -> PageMessage("Type a song's, an album's or an artist's name.")
                     Shown.Reading -> PageMessage("Searching\u2026")
                     is Shown.Failed -> PageMessage(found.message)
                     is Shown.Ready ->
-                        if (found.data.isEmpty()) PageMessage("No matches for \"${words.trim()}\".")
+                        if (found.data.isEmpty()) PageMessage("Nothing in your library for \u201c${words.trim()}\u201d.")
                         else TvTileGrid(found.data, now, hands, memory, key = "found", columns = TILE_COLUMNS, state = foundGrid, lastTile = lastFound, leftTarget = toShelf, upTarget = { memory.requester("found/field") })
                 }
             } else when (state) {

@@ -78,11 +78,11 @@ internal fun sideShown(saved: String, offered: List<Side>): Side = offered.first
  * Goes to [tab] of [side], in that side's own pages. The side's Home stays at their foot,
  * so Back on any other tab comes to Home first; each tab is back as it was left.
  */
-internal fun NavController.openTab(tab: Tab, side: Side) {
+internal fun NavController.openTab(tab: Tab, side: Side, /** With what was opened from the tab over it, as it was left; false: the tab's own page. */ asLeft: Boolean = true) {
     navigate(tab.route) {
         popUpTo(side.home.route) { saveState = true }
         launchSingleTop = true
-        restoreState = true
+        restoreState = asLeft
     }
 }
 

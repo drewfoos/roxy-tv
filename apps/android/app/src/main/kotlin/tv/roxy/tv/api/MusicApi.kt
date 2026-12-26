@@ -249,7 +249,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCa
         told({ api.read("/v1/music/discover", DiscoverPage.serializer()) }, tracks = { p -> songsOf(p.rows.flatMap { it.items }) + arrived(p.gets) })
 
     override suspend fun discoverSearch(words: String): DiscoverFound =
-        told({ api.read("/v1/music/discover/search" + query("q" to words), DiscoverFound.serializer()) }, tracks = { songsOf(it.songs) })
+        told({ api.read("/v1/music/discover/search" + query("q" to words), DiscoverFound.serializer()) }, tracks = { songsOf(it.songs) + it.here })
 
     override suspend fun discoverArtist(ref: String): DiscoverArtistPage =
         told({ api.read("/v1/music/discover/artists/" + ref.inPath(), DiscoverArtistPage.serializer()) }, tracks = { songsOf(it.songs) })
@@ -637,7 +637,11 @@ data class PlaylistList(val playlists: List<MusicPlaylist> = emptyList())
 data class PlaylistDetail(val playlist: MusicPlaylist, val tracks: List<MusicTrack> = emptyList())
 
 @Serializable
-data class MusicSearch(val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList(), val tracks: List<MusicTrack> = emptyList())
+data class MusicSearch(
+    val artists: List<MusicArtist> = emptyList(), val albums: List<MusicAlbum> = emptyList(), val tracks: List<MusicTrack> = emptyList(),
+    /** The words as the server read them, when one of them was spelled wrong; "" when they were taken as typed. */
+    val corrected: String = "",
+)
 
 /** What a profile's imported history came to (GET /v1/music/import, and the match's answer with [added]). */
 @Serializable

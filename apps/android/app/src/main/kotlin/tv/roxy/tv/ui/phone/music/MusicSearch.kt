@@ -354,7 +354,7 @@ internal fun MusicSearchBody(
             androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
             if (nothingHere) MusicAwayPage(onRetry = onAgain)
             else when (found) {
-                Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "Every word must be found; capitals and accents do not matter.")
+                Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "A name half typed or spelled wrong is found too.")
                 else RecentPanel(recent, bottomInset, onType, onSearchWords, onHoldWords, onOpenRecent, onHoldRecent, onClearRecent)
                 Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
                     repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
@@ -365,23 +365,28 @@ internal fun MusicSearchBody(
                     // What the source found for these very words, and whether it is still being asked about them.
                     val more = (beyond as? Beyond.Results)?.takeIf { it.words == found.words }?.found?.takeIf { !it.isEmpty }
                     val asking = beyond is Beyond.Asking && beyond.words == found.words
-                    val none = r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty()
+                    // The library's own songs that the source found for these words ("the opening of ...") are the library's:
+                    // under its songs, after the ones it found by their names.
+                    val here = (beyond as? Beyond.Results)?.takeIf { it.words == found.words }?.found?.here
+                    val tracks = remember(r.tracks, here) { r.tracks + here.orEmpty().filter { t -> r.tracks.none { it.id == t.id } } }
+                    val none = r.artists.isEmpty() && r.albums.isEmpty() && tracks.isEmpty()
                     if (found.onPhone) AwayNote(Modifier.padding(bottom = 8.dp))
                     if (none && more == null) {
                         // While the source is still asked, the page does not say "nothing found" and then find something after all.
                         if (asking) Hint("Nothing in your library", "Looking beyond it for “${found.words}”…", waiting = true)
                         else if (found.onPhone) Hint("Nothing on this phone", "No song, artist or album kept on this phone has all of “${found.words}” in its name.")
-                        else Hint("Nothing found", "No song, artist or album has all of “${found.words}” in its name.")
+                        else Hint("Nothing found", "No song, artist or album fits “${found.words}”. Try fewer words, or another spelling.")
                     } else {
                         // A found song plays the found songs from there.
-                        val marked = rememberMarked(r.tracks, null)
+                        val marked = rememberMarked(tracks, null)
                         // The reference's search: chips that say how many of each kind were found, and a press on one shows that kind alone.
                         var only by rememberSaveable(found.words) { mutableStateOf<String?>(null) }
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 8.dp).testTag("found-kinds"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for ((kind, name, n) in listOf(Triple("songs", "Songs", r.tracks.size), Triple("albums", "Albums", r.albums.size), Triple("artists", "Artists", r.artists.size), Triple(BEYOND_KIND, "Not in your library", more?.size ?: 0))) {
+                            for ((kind, name, n) in listOf(Triple("songs", "Songs", tracks.size), Triple("albums", "Albums", r.albums.size), Triple("artists", "Artists", r.artists.size), Triple(BEYOND_KIND, "Not in your library", more?.size ?: 0))) {
                                 if (n > 0) MusicChip("$name  $n", selected = only == kind, modifier = Modifier.testTag("found-$kind")) { only = if (only == kind) null else kind }
                             }
                         }
+                        tv.roxy.tv.ui.components.ReadAs(r.corrected, soft = look.soft, strong = look.text, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), fontSize = MusicType.medium)
                         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
                             if (r.albums.isNotEmpty() && showsKind(only, "albums")) item(key = "albums") {
                                 RowHead("Albums", Icons.Outlined.Album, count = r.albums.size)
@@ -395,9 +400,9 @@ internal fun MusicSearchBody(
                                     items(r.artists, key = { it.id }) { a -> SquareTile(a.name, plural(a.trackCount, "song"), 90.dp, round = true, onClick = { onOpenArtist(a) }) { Cover(a.art, a.name, it, shape = CircleShape) } }
                                 }
                             }
-                            if (r.tracks.isNotEmpty() && showsKind(only, "songs")) {
-                                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = r.tracks.size) }
-                                songs(r.tracks, null, marked, pressed = onPlayed)
+                            if (tracks.isNotEmpty() && showsKind(only, "songs")) {
+                                item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = tracks.size) }
+                                songs(tracks, null, marked, pressed = onPlayed)
                             }
                             // Under the library's own: what the music source has for the words that the library lacks. Songs
                             // each with their own Get; albums and artists lead to their pages at the source.

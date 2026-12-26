@@ -412,12 +412,17 @@ fun MinutesBadge(text: String, modifier: Modifier = Modifier) {
 
 /** A 2:3 poster with the dark caption box under it (home rows, browse, search). */
 @Composable
-fun PosterCard(item: Item, api: RoxyApi, width: Dp, captionHeight: Dp, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null) {
+fun PosterCard(
+    item: Item, api: RoxyApi, width: Dp, captionHeight: Dp, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null,
+    /** A line under the name, which then has one line and not two: why a search found the title ("Also called ..."). */
+    note: String? = null,
+) {
     TvCard(onClick = onClick, modifier = modifier, onFocused = onFocused, onLongClick = onLongClick) {
         Column(modifier = Modifier.width(width)) {
             RoxyImage(api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-            Box(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
-                CaptionTitle(item.title, lines = 2, fontSize = 14.sp, lineHeight = 18.sp)
+            Column(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                CaptionTitle(item.title, lines = if (note != null) 1 else 2, fontSize = 14.sp, lineHeight = 18.sp)
+                if (note != null) Text(note, color = TvSubtle, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
