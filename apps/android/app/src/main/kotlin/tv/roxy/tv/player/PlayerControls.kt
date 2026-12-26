@@ -362,6 +362,7 @@ fun PlayerControls(
     // In the page's 16:9 box everything is scaled down: smaller discs and icons, no clock,
     // tighter popups that stay inside the box.
     val compact = state.fullscreen == false
+    val length = lengthOf(state)
     // Where the top bar (back arrow) ends on screen: the upright settings page starts there.
     var barBottom by remember { mutableStateOf<Float?>(null) }
     // Keeps the card's text while it fades out (the state drops it at once).
@@ -500,9 +501,9 @@ fun PlayerControls(
                 // YouTube's: the chapter that plays after the time; a press opens the list.
                 if (state.chapters.isEmpty()) Spacer(Modifier.weight(1f))
                 else ChapterName(state.chapters, chapterNow, fontSize = if (compact) 11.sp else 13.sp, modifier = Modifier.weight(1f), onClick = { onInteraction(); onSheet(Sheet.Chapters) })
-                Text(fmtTime(state.durationSec), color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
+                Text(if (length > 0) fmtTime(length) else NO_TIME, color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
             }
-            SeekBar(state, position, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
+            SeekBar(state, length, position, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
         }
         // The TV: elapsed time, the bar, the time left, and nothing else (Crunchyroll's TV
         // app). Everything else (subtitles, audio, speed, quality, auto-skip) is under the
@@ -513,9 +514,9 @@ fun PlayerControls(
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvTimesSide, end = TvTimesSide, bottom = TvBarBottom).graphicsLayer()) {
                 ClockText({ position().positionSec }, fontSize = 17.sp)
-                SeekBar(state, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus)
-                val duration = state.durationSec
-                ClockText({ (duration - position().positionSec).coerceAtLeast(0.0) }, fontSize = 17.sp)
+                SeekBar(state, length, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus)
+                if (length > 0) ClockText({ (length - position().positionSec).coerceAtLeast(0.0) }, fontSize = 17.sp)
+                else Text(NO_TIME, color = Color.White, fontSize = 17.sp)
             }
         }
 
@@ -727,6 +728,21 @@ private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, c
     }
 }
 
+/** Where a time stands that is not known yet. */
+internal const val NO_TIME = "-:--"
+
+/**
+ * How long the video is, in seconds; 0 while that is not known. The player has none for a
+ * moment at every reload and reconnect: the last one known of the same video stands then
+ * (the bar's dot went to its end, and the time left said 0:00).
+ */
+@Composable
+private fun lengthOf(state: PlayerUiState): Double {
+    val known = remember(state.title, state.subtitle) { doubleArrayOf(0.0) }
+    if (state.durationSec > 0) known[0] = state.durationSec
+    return known[0]
+}
+
 /**
  * Seek bar drawn by hand (Material's slider insets the track for its thumb, which left
  * an un-red gap at the start and a bar narrower than the button row). YouTube red,
@@ -734,12 +750,19 @@ private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, c
  * the trickplay tile for the hovered time and seeks on release. Left/Right scrub: the
  * thumb and the tile move at once, the step grows while the key is held, and one seek
  * follows when the presses stop (or on OK; OK on a resting bar is play/pause).
+ * [length]: see [lengthOf]; with none known a finger on the bar asks for nothing.
  */
 @Composable
-private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, flush: Boolean = false, focusRequester: FocusRequester? = null) {
+private fun SeekBar(state: PlayerUiState, length: Double, position: () -> PlayerPosition, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, flush: Boolean = false, focusRequester: FocusRequester? = null) {
     var focused by remember { mutableStateOf(false) }
-    val dur = state.durationSec.takeIf { it > 0 } ?: 1.0
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val dur = length.takeIf { it > 0 } ?: 1.0
+    // A finger on the bar outlives a change of the length under it (a lower quality, a
+    // reconnect): its gesture is not begun again for one, or its end is never heard and the
+    // bar stands where the finger was, holding the controls up. It does not outlive the
+    // video: what it let go of was a place in the last one.
+    val lengthNow = androidx.compose.runtime.rememberUpdatedState(length)
+    val video = state.title to state.subtitle
+    var dragFraction by remember(video) { mutableStateOf<Float?>(null) }
     val dragging = dragFraction != null
     LaunchedEffect(dragging) { while (dragging) { onFocus(); kotlinx.coroutines.delay(1500) } }
 
@@ -767,7 +790,7 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                 modifier = Modifier.layout { measurable, _ ->
                     val p = measurable.measure(Constraints())
                     layout(0, 0) { p.placeRelative(x.roundToPx(), -(p.height + 6.dp.roundToPx())) }
-                }.width(previewW),
+                }.width(previewW).testTag("seek-preview"),
             ) {
                 if (trickplay != null) {
                     Box(modifier = Modifier.size(previewW, previewH).clip(RoundedCornerShape(6.dp)).background(Color(0xFF202026)).border(BorderStroke(2.dp, Color.White), RoundedCornerShape(6.dp))) {
@@ -788,6 +811,7 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                 .focusable()
                 // A drag from the screen's edge is the seek bar's, not Android's Back.
                 .systemGestureExclusion()
+                .testTag("seek-bar")
                 .onKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (ev.key) {
@@ -804,14 +828,14 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
                         else -> false
                     }
                 }
-                .pointerInput(dur, inset) {
-                    detectTapGestures { pos -> onSeek(seekFraction(pos.x, size.width.toFloat(), inset.toPx()).toDouble() * dur) }
+                .pointerInput(video, inset) {
+                    detectTapGestures { pos -> if (lengthNow.value > 0) onSeek(seekFraction(pos.x, size.width.toFloat(), inset.toPx()).toDouble() * lengthNow.value) }
                 }
-                .pointerInput(dur, inset) {
+                .pointerInput(video, inset) {
                     detectDragGestures(
-                        onDragStart = { pos -> dragFraction = seekFraction(pos.x, size.width.toFloat(), inset.toPx()) },
-                        onDrag = { change, _ -> dragFraction = seekFraction(change.position.x, size.width.toFloat(), inset.toPx()) },
-                        onDragEnd = { dragFraction?.let { onSeek(it * dur) }; dragFraction = null },
+                        onDragStart = { pos -> if (lengthNow.value > 0) dragFraction = seekFraction(pos.x, size.width.toFloat(), inset.toPx()) },
+                        onDrag = { change, _ -> if (lengthNow.value > 0) dragFraction = seekFraction(change.position.x, size.width.toFloat(), inset.toPx()) },
+                        onDragEnd = { dragFraction?.let { onSeek(it * lengthNow.value) }; dragFraction = null },
                         onDragCancel = { dragFraction = null },
                     )
                 },
@@ -825,6 +849,7 @@ private fun SeekBar(state: PlayerUiState, position: () -> PlayerPosition, trickp
             val x0 = inset.toPx()
             val w = (size.width - 2 * x0).coerceAtLeast(1f)
             drawRoundRect(Color(0x66FFFFFF), topLeft = Offset(x0, y - trackH / 2), size = Size(w, trackH), cornerRadius = r)
+            if (length <= 0) return@Canvas // no length: no place on it either
             drawRoundRect(Color(0x99FFFFFF), topLeft = Offset(x0, y - trackH / 2), size = Size(w * bufferedFraction, trackH), cornerRadius = r)
             drawRoundRect(color, topLeft = Offset(x0, y - trackH / 2), size = Size(w * shownFraction, trackH), cornerRadius = r)
             // Segment markers (intro/outro) as slightly brighter ticks on the track.
