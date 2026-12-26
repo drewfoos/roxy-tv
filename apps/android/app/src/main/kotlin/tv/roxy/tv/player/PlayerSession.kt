@@ -677,6 +677,7 @@ class PlayerSession(
             override fun stop() { reportProgress("stop"); host.back() }
             override fun duck(on: Boolean) = this@PlayerSession.duck(on)
             override fun isPlaying(): Boolean = !player.isPaused()
+            override fun onScreen(): Boolean = onScreen.value
         })
         runCatching { displayManager?.registerDisplayListener(displayListener, main) }
         // (Called once at once with the outputs that are there: nothing has changed then.)
@@ -817,7 +818,7 @@ class PlayerSession(
     fun hostStopped() { onScreen.value = false }
 
     /** The host is on screen again. */
-    fun hostStarted() { onScreen.value = true }
+    fun hostStarted() { onScreen.value = true; glue.cameBack() }
 
     private var duckJob: Job? = null
     /** mpv's volume as this session last set it (full, or on its way down or up: see [Duck]). */

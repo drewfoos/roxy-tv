@@ -36,6 +36,8 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
         /** Another app wants to speak briefly (navigation, a notification): lower the volume meanwhile. */
         fun duck(on: Boolean)
         fun isPlaying(): Boolean
+        /** The player is on screen (its page, the floating window), not left behind another app. */
+        fun onScreen(): Boolean = true
     }
 
     private val app = context.applicationContext
@@ -59,8 +61,15 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
     // ---- audio focus ----
 
     private var hasFocus = false
-    /** Paused because another app took focus for a while; resume when it gives it back. */
+    /**
+     * Paused because another app took focus for a while (a call); resumed when it gives it
+     * back, unless the viewer had a say meanwhile: the headphones came out, or they played it
+     * and paused it again. [lossShown]: the pause has been seen.
+     */
     private var pausedByLoss = false
+    private var lossShown = false
+    /** The focus came back with the app off screen, at this time: it plays if the app is back soon after. */
+    private var gainedAwayAt: Long? = null
 
     private val focusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
@@ -68,13 +77,15 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
         .setOnAudioFocusChangeListener({ change ->
             if (released) return@setOnAudioFocusChangeListener
             when (change) {
-                AudioManager.AUDIOFOCUS_LOSS -> { hasFocus = false; pausedByLoss = false; controls.pause() }
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { if (controls.isPlaying()) pausedByLoss = true; controls.pause() }
+                AudioManager.AUDIOFOCUS_LOSS -> { hasFocus = false; pausedByLoss = false; gainedAwayAt = null; controls.pause() }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> { if (controls.isPlaying()) { pausedByLoss = true; lossShown = false }; gainedAwayAt = null; controls.pause() }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> controls.duck(true)
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     hasFocus = true
                     controls.duck(false)
-                    if (pausedByLoss) { pausedByLoss = false; controls.play() }
+                    // Not with the app off screen: the call was over, the phone put away, and
+                    // the episode's sound went on from there with no picture to stop it at.
+                    if (pausedByLoss) { pausedByLoss = false; if (controls.onScreen()) controls.play() else gainedAwayAt = SystemClock.elapsedRealtime() }
                 }
             }
         }, main)
@@ -85,13 +96,24 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
         if (hasFocus || audio == null) return
         hasFocus = audio.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (!hasFocus) Timber.i("audio focus not granted")
+        else controls.duck(false) // (asked for and got: no word of a gain comes, and it could be down since before it was lost)
+    }
+
+    /** The app is on screen again: a call that ended as it came back is over, and the video goes on. */
+    fun cameBack() {
+        val at = gainedAwayAt ?: return
+        gainedAwayAt = null
+        if (!released && SystemClock.elapsedRealtime() - at < BACK_SOON_MS) controls.play()
     }
 
     // ---- becoming noisy ----
 
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && !released) controls.pause()
+            if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY || released) return
+            // During a call too: it went on aloud after it.
+            pausedByLoss = false; gainedAwayAt = null
+            controls.pause()
         }
     }
 
@@ -108,6 +130,7 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
     fun update(title: String, subtitle: String, durationSec: Double, positionSec: Double, playing: Boolean, buffering: Boolean, speed: Double, hasNext: Boolean) {
         if (released) return
         if (playing) requestFocus()
+        if (pausedByLoss) { if (!playing) lossShown = true else if (lossShown) pausedByLoss = false }
         val metaKey = "$title|$subtitle|${durationSec.toLong()}"
         if (metaKey != lastMeta) {
             lastMeta = metaKey
@@ -142,5 +165,10 @@ class PlaybackGlue(context: Context, private val controls: Controls) {
         runCatching { app.unregisterReceiver(noisy) }
         runCatching { audio?.abandonAudioFocusRequest(focusRequest) }
         runCatching { media.isActive = false; media.release() }
+    }
+
+    private companion object {
+        /** How long after a call that ended off screen the app is still "back from the call". */
+        const val BACK_SOON_MS = 10_000L
     }
 }
