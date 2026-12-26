@@ -42,6 +42,20 @@ class PlayerMomentsTest {
 
     // ---- a stream that is slow to begin ----
 
+    // Within three seconds of where it was to begin, the 0:00 mpv says of a conversion before its first picture was believed.
+    @Test fun aConversionFromTheFirstSecondsKeepsThePlace() {
+        val w = playing()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.plays(1.0)
+        w.session.actions.seekTo(2.0); w.quiet()
+        w.mpv.opened(); w.idle(4_000)
+        w.shows2("it has opened, and its picture is on its way")
+        w.mpv.picture(); w.settle()
+        w.shows2("its picture is there")
+    }
+
+    private fun PlayerWorld.shows2(why: String) = assertEquals(why, 2.0, shown, 0.6)
+
     // The server begins a conversion within 30 s at worst; after 20 the player had taken the
     // place back to 0:00, and said there was no such quality while it was on its way.
     @Test fun aConversionThatTakesHalfAMinuteToBeginKeepsThePlace() {
@@ -331,7 +345,8 @@ class PlayerMomentsTest {
         for (quality in listOf("original", "480")) {
             val w = playing(quality)
             w.away = true
-            w.mpv.lost(); w.settle(); w.idle(100); w.mpv.refused() // the first attempt; the next is two seconds away
+            w.mpv.lost(); w.settle(); w.idle(100)
+            w.answers { w.mpv.opening }; w.mpv.refused() // the first attempt; the next is two seconds away
             w.idle(200)
             w.session.actions.seekTo(700.0)
             w.shows(700.0)
@@ -419,7 +434,7 @@ class PlayerMomentsTest {
             val n = w.mpv.asked.size
             w.session.remoteSeekBy(-10); w.settle(); w.quiet()
             assertEquals("$way: ${w.mpv.asked}", n + 1, w.mpv.asked.size)
-            assertEquals(way, at - 10, w.askedAt, 0.3)
+            assertEquals(way, at - 10, w.askedAt, 0.6) // (the page looks at the clock twice a second)
             w.shows(at - 10, way)
             w.close(); world = null
         }

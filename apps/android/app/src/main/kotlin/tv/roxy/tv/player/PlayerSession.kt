@@ -392,9 +392,13 @@ class PlayerSession(
      */
     private var decided = 0
 
-    /** The open stream is where it was asked to begin ([want]), or has played on from somewhere else. */
+    /**
+     * The open stream is where it was asked to begin ([want]), or has played on from somewhere
+     * else. A conversion never before its first picture: mpv says 0:00 of it, which is near
+     * enough to a beginning at 0:02 to be taken for it.
+     */
     private fun begunThere(want: Double, timePos: Double): Boolean =
-        startReached(want, timePos, player.startedAtKeyframe) || player.begunFor(PLACE_OWN_MS)
+        (startReached(want, timePos, player.startedAtKeyframe) && (!transcoding || timePos > 0.0 || player.begunFor(0))) || player.begunFor(PLACE_OWN_MS)
     @Volatile var destroyed = false; private set
 
     // Next-episode queue (Netflix): resolved in the background once an episode starts;
