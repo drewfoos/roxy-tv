@@ -1,0 +1,195 @@
+package tv.roxy.tv.player
+
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.robolectric.Shadows.shadowOf
+import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.RecordingServer
+import tv.roxy.tv.data.PlayerSettings
+import tv.roxy.tv.data.Session
+import tv.roxy.tv.ui.PlayRequest
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** What a Roxy server answers about a show of three episodes (i1..i3), each a file of two sound and two subtitle tracks (s1..s3). */
+internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""") : AutoCloseable {
+    /** The server does not answer (its machine is there: an error of a stranger's, as a proxy's in its place). */
+    @Volatile var away = false
+    private val held = ConcurrentHashMap<String, CountDownLatch>()
+    /** The addresses that end in [path] are answered only once they are [free]. */
+    fun hold(path: String) { held[path] = CountDownLatch(1) }
+    fun free(path: String) { held.remove(path)?.countDown() }
+    /** Requests whose answer is held. */
+    val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+    /** What the server answers a HEAD of the file with (RoxyApi.whyRefused): the status, and its code. */
+    @Volatile var head: Pair<Int, String?> = 200 to null
+
+    private val streams = """[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
+        {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
+        {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
+    private val sourceFields = """"container":"matroska,webm","size":6000000000,"durationMs":1440000,"streams":$streams"""
+    private fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
+        "mediaSources":[{"id":"s$n","isPrimary":true,$sourceFields,"segments":$segments}]}"""
+    val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
+        held.entries.firstOrNull { r.path.endsWith(it.key) }?.value?.let { waiting.incrementAndGet(); it.await(30, TimeUnit.SECONDS); waiting.decrementAndGet() }
+        when {
+            away -> 503 to "gone"
+            r.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1","api":{"level":1,"minClient":0}}"""
+            r.method == "HEAD" -> head.first to ""
+            r.path.endsWith("/token") -> 200 to """{"token":"tok","expiresAt":"2099-01-01T00:00:00Z"}"""
+            r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${r.path.substringAfterLast('/')}",$sourceFields,"segments":$segments}"""
+            r.path == "/v1/items" -> 200 to """{"items":[${(1..3).joinToString(",") { item(it) }}],"total":3}"""
+            r.path.startsWith("/v1/items/i") && r.path.count { it == '/' } == 3 -> 200 to item(r.path.last().digitToInt())
+            r.path == "/v1/me/progress" || r.path.startsWith("/v1/me/") -> 204 to ""
+            else -> 404 to """{"error":"no"}"""
+        }
+    }
+
+    override fun close() { held.values.forEach { it.countDown() }; server.close() }
+}
+
+/**
+ * A player session of a show of three episodes over [SlowMpv] and a stand-in server, for tests
+ * of the moments between two states. The clock is the test's ([idle]); the server answers over
+ * the real loopback, at once unless it is [away] or told to [hold] an address.
+ */
+internal class PlayerWorld(
+    quality: String = "original", start: Int = 0, episode: Int = 1, fullscreen: Boolean? = null,
+    startPaused: Boolean = false, segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""",
+    /** What the settings are changed to first. */
+    settings: (PlayerSettings) -> PlayerSettings = { it },
+    /** The first item's saved tracks (the file's stream numbers). */
+    audioIndex: Int? = null, subtitleIndex: Int? = null,
+) : AutoCloseable {
+    val app: RoxyApp = ApplicationProvider.getApplicationContext()
+
+    private val show = ShowServer(segments)
+    val server: RecordingServer get() = show.server
+    var away by show::away
+    var head by show::head
+    fun hold(path: String) = show.hold(path)
+    fun free(path: String) = show.free(path)
+
+    /** What the host was asked for. */
+    val hostCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val session: PlayerSession
+    val mpv: SlowMpv
+    val lib: MPVLib
+    val holder = FakeHolder()
+
+    init {
+        // The process's queue of reports runs on the first test's application, whose main thread is gone: a new one.
+        ProgressReporter.SendQueue::class.java.getDeclaredField("shared").apply { isAccessible = true }.set(null, null)
+        runBlocking {
+            app.prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "p1", lastProfileId = "p1", serverId = "srv-1"))
+            app.prefs.saveSettings(settings(app.prefs.settings.value.copy(qualityWifi = quality, qualityMobile = quality, autoSkip = false)))
+        }
+        val host = object : PlayerSession.Host {
+            override fun back() { hostCalls += "back" }
+            override fun ended() { hostCalls += "ended" }
+            override fun nowPlaying(req: PlayRequest) { hostCalls += "now ${req.item.id}" }
+            override val fullscreen: Boolean? = fullscreen
+        }
+        val params = PlayerSession.Params(url = "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
+            startSeconds = start, local = false, hwdec = "auto", vo = "gpu", subMode = "full", forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
+            anime = true, showStats = false, startPaused = startPaused, audioIndex = audioIndex, subtitleIndex = subtitleIndex)
+        session = PlayerSession(app, app, params, scope, host)
+        lib = MPVLib.newest()
+        lib.nextTracks = listOf(
+            mapOf("id" to 1, "type" to "video", "codec" to "h264", "ff-index" to 0),
+            mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "jpn", "title" to "Japanese", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 1),
+            mapOf("id" to 2, "type" to "audio", "codec" to "aac", "lang" to "eng", "title" to "English", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 2),
+            mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Dialogue", "ff-index" to 3),
+            mapOf("id" to 2, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Signs", "ff-index" to 4),
+        )
+        mpv = SlowMpv(lib)
+    }
+
+    /** Everything asked of mpv made, its events heard, what they left for the main thread done; the clock stands. */
+    fun settle() {
+        repeat(3) {
+            if (!session.destroyed) { session.player.settled(); lib.settle() }
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    /** The clock goes on by [ms]; the video plays with it, when it plays. */
+    fun idle(ms: Long, step: Long = 100, each: () -> Unit = {}) {
+        settle()
+        var left = ms
+        while (left > 0) {
+            val by = minOf(step, left)
+            mpv.plays(by / 1000.0)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(by))
+            Thread.sleep(1)
+            settle()
+            each()
+            left -= by
+        }
+    }
+
+    /** The clock stands while the server's answers come in. */
+    fun answers(ms: Long = 3_000, until: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!until() && System.currentTimeMillis() < end) { settle(); Thread.sleep(3) }
+        settle()
+    }
+
+    /** Until nothing is asked of the server any more (the clock stands). */
+    fun quiet() {
+        var same = 0
+        var seen = -1
+        val end = System.currentTimeMillis() + 5_000
+        while (same < 5 && System.currentTimeMillis() < end) {
+            settle(); Thread.sleep(4)
+            val now = server.seen.size + mpv.asked.size
+            // (An answer that is held is not waited for: the test lets it go later.)
+            if (now == seen && app.api.http.dispatcher.runningCallsCount() <= show.waiting.get()) same++ else { same = 0; seen = now }
+        }
+        settle()
+    }
+
+    /** The surface is there and the first file is asked of mpv. */
+    fun shown(): PlayerWorld {
+        session.player.surfaceCreated(holder)
+        answers { mpv.asked.isNotEmpty() }
+        check(mpv.asked.isNotEmpty()) { "nothing was asked of mpv" }
+        quiet()
+        return this
+    }
+
+    /** The file being opened opens, has its picture and plays for [seconds]. */
+    fun plays(seconds: Double = 1.0): PlayerWorld {
+        mpv.opened(); settle()
+        mpv.picture(); settle()
+        idle((seconds * 1000).toLong())
+        return this
+    }
+
+    val shown: Double get() = session.position.positionSec
+    val lastAsked: String get() = mpv.asked.last().url
+    /** Where the last file asked for begins: a conversion's own start, a file's `start`. */
+    val askedAt: Double get() = mpv.asked.last().let { if (it.conversion) it.begins else lib.now("start").toString().toDoubleOrNull() ?: 0.0 }
+    val pausedNow: Boolean get() = lib.now("pause") == true
+
+    /** The reports the server was sent: (item, place in seconds). */
+    fun reports(): List<Pair<String, Double>> = server.seen.filter { it.path == "/v1/me/progress" }.map { r ->
+        Regex(""""itemId":"([^"]+)"""").find(r.body)!!.groupValues[1] to Regex(""""positionMs":(\d+)""").find(r.body)!!.groupValues[1].toLong() / 1000.0
+    }
+
+    override fun close() {
+        runCatching { session.destroy(); scope.cancel() }
+        shadowOf(Looper.getMainLooper()).idle()
+        show.close()
+        runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }
+    }
+}

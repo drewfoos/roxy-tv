@@ -64,6 +64,15 @@ class MPVLib private constructor() {
     @Volatile private var alive = true
     @Volatile var destroyed = false; private set
     @Volatile var initialised = false; private set
+    /**
+     * What a file does, step by step, for tests of the moments between two states: told of
+     * every command and set in place of the quick answers below (tv.roxy.tv.player.SlowMpv).
+     */
+    interface Core {
+        fun command(cmd: List<String>)
+        fun set(name: String, value: Any)
+    }
+    @Volatile var core: Core? = null
     /** While set, mpv's core is busy: every call into it waits until the latch opens. */
     @Volatile private var held: CountDownLatch? = null
 
@@ -105,6 +114,19 @@ class MPVLib private constructor() {
     fun say(name: String, value: Any?) {
         if (value == null) props.remove(name) else props[name] = value
         report(name)
+    }
+
+    /** What mpv's [name] is now, for a test. */
+    fun now(name: String): Any? = props[name]
+
+    /** The file's tracks as [nextTracks] has them, each kind opened on what the options ask, as mpv opens them. */
+    fun openTracks() {
+        tracks.clear()
+        for (t in nextTracks) tracks += t.toMutableMap().also { m ->
+            val asked = props[when (m["type"]) { "audio" -> "aid"; "sub" -> "sid"; else -> "vid" }]?.toString()
+            m["selected"] = when (asked) { "no" -> false; null, "auto" -> m["type"] != "sub" && m["id"] == 1; else -> asked == m["id"].toString() }
+        }
+        report("track-list")
     }
 
     fun send(id: Int) = events.put { synchronized(observers) { for (o in observers.toList()) o.event(id) } }
@@ -168,6 +190,7 @@ class MPVLib private constructor() {
         check(!destroyed) { "command after destroy: ${cmd.firstOrNull()}" }
         note("command", cmd.firstOrNull().orEmpty(), cmd.toList())
         core()
+        core?.let { if (cmd.firstOrNull() == "loadfile") loads++; it.command(cmd.toList()); return }
         when (cmd.firstOrNull()) {
             "loadfile" -> {
                 loads++
@@ -180,17 +203,12 @@ class MPVLib private constructor() {
                     return
                 }
                 send(MpvEvent.MPV_EVENT_START_FILE)
-                tracks.clear()
-                for (t in nextTracks) tracks += t.toMutableMap().also { m ->
-                    // Opened on what the options ask: "no" is none, a number that track, else the first of its kind.
-                    val asked = props[when (m["type"]) { "audio" -> "aid"; "sub" -> "sid"; else -> "vid" }]?.toString()
-                    m["selected"] = when (asked) { "no" -> false; null, "auto" -> m["type"] != "sub" && m["id"] == 1; else -> asked == m["id"].toString() }
-                }
+                openTracks()
                 props["idle-active"] = false; props["core-idle"] = false
                 props["time-pos"] = props["start"]?.toString()?.toDoubleOrNull() ?: 0.0
                 props["duration"] = 1440.0
                 props["container-fps"] = 23.976
-                report("idle-active"); report("track-list"); report("duration")
+                report("idle-active"); report("duration")
                 send(MpvEvent.MPV_EVENT_FILE_LOADED)
                 report("time-pos"); report("core-idle"); report("container-fps")
                 if (!holdsPicture) send(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
@@ -228,6 +246,7 @@ class MPVLib private constructor() {
             "vid" -> select("video", if (value == "no") 0 else 1)
         }
         report(name)
+        core?.set(name, value)
     }
 
     fun getPropertyInt(property: String): Int? = (get(property) as? Number)?.toInt()

@@ -1,0 +1,192 @@
+package tv.roxy.tv.player
+
+import dev.jdtech.mpv.MPVLib
+import dev.jdtech.mpv.MPVLib.MpvEvent
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * mpv step by step, for tests of the moments between two states. The stand-in's own answers
+ * are quick ones: a file asked for is open and playing at once. Here a test says when each
+ * step comes (the old file let go, the new one open, its first picture, the stream lost), and
+ * between them mpv says what the real one says, as read in its source (player/loadfile.c,
+ * playloop.c, command.c, 2026-12-26):
+ *
+ * - `time-pos` is not there at all while a file opens or nothing is loaded; open and with no
+ *   picture yet it is 0.0, or a file's `start` (its seek is made at once). A conversion is
+ *   not started anywhere by mpv, so it says 0.0 until its first picture, wherever it begins.
+ * - A `seek` with no file open is refused and forgotten.
+ * - A `loadfile` ends the file that is there first (END_FILE), then begins (START_FILE). One
+ *   that comes while the old file is still being let go takes the place of the one that was
+ *   waiting: that one never begins, and nothing is said of it.
+ * - At the end of a stream, cut short or not, mpv pauses by itself and holds the file (keep-open).
+ * - A conversion cannot be gone back in: a seek past what is held does nothing, and a picture
+ *   given up (`vid=no`) does not come back in it.
+ */
+internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
+    /** A file asked of mpv: [url], and where a conversion begins. */
+    class Asked(val url: String, val conversion: Boolean, val begins: Double) {
+        override fun toString() = url.substringAfter("/v1/").substringBefore("&mt=")
+    }
+
+    /** Everything asked for, in order; [skipped]: what never began. */
+    val asked = CopyOnWriteArrayList<Asked>()
+    val skipped = CopyOnWriteArrayList<Asked>()
+    /** Seeks mpv refused, for want of a file or of a way back in a conversion. */
+    val refusedSeeks = CopyOnWriteArrayList<String>()
+
+    /** How long the files are, in seconds. */
+    @Volatile var length = 1440.0
+    /** The old file is let go only when the test says so ([letGo]): a second `loadfile` in between takes the first one's place. */
+    @Volatile var holdLetGo = false
+    /** A file asked for is open and playing as soon as it has begun, as on a fast line. */
+    @Volatile var quick = false
+    /** A seek in a file has its picture at once. */
+    @Volatile var quickSeeks = true
+    /** Seconds held ahead of the picture. */
+    @Volatile var ahead = 30.0
+
+    private var file: Asked? = null
+    private var next: Asked? = null
+    private var ending = false
+    @Volatile var open = false; private set
+    @Volatile var picture = false; private set
+    @Volatile var stalled = false; private set
+    /** The picture is black though the file plays: given up, or opened without one. */
+    @Volatile var black = false; private set
+
+    /** The file mpv has, opening or open. */
+    val current: Asked? get() = synchronized(this) { file }
+    val opening: Boolean get() = synchronized(this) { file != null && !open }
+    val place: Double? get() = lib.now("time-pos") as? Double
+
+    init { lib.core = this; say("duration", null) }
+
+    private fun say(name: String, value: Any?) = lib.say(name, value)
+    private fun idle() = say("core-idle", !(picture && !stalled && lib.now("pause") != true && lib.now("eof-reached") != true))
+
+    override fun command(cmd: List<String>): Unit = synchronized(this) {
+        when (cmd.firstOrNull()) {
+            "loadfile" -> {
+                val url = cmd[1]
+                val conversion = "/transcode?" in url
+                val f = Asked(url, conversion, if (conversion) url.substringAfter("start=", "0").substringBefore('&').toDouble() else 0.0)
+                asked += f
+                next?.let { skipped += it }
+                next = f
+                if (file == null) begin() else { ending = true; if (!holdLetGo) letGo() }
+            }
+            "seek" -> {
+                val by = cmd[1].toDouble()
+                val at = place
+                if (file == null || !open || at == null) { refusedSeeks += cmd.toString(); return }
+                val to = if (cmd.getOrNull(2)?.startsWith("absolute") == true) by else at + by
+                if (file!!.conversion && (to < maxOf(file!!.begins, at - 60) || to > at + ahead)) { refusedSeeks += cmd.toString(); return }
+                say("eof-reached", false)
+                say("time-pos", to.coerceIn(0.0, length))
+                lib.send(MpvEvent.MPV_EVENT_SEEK)
+                picture = false
+                say("seeking", true); idle()
+                if (quickSeeks) picture()
+            }
+            "stop" -> { next = null; end(); say("idle-active", true) }
+        }
+    }
+
+    override fun set(name: String, value: Any): Unit = synchronized(this) {
+        when (name) {
+            "pause" -> idle()
+            "vid" -> if (open) { if (value == "no") black = true else if (file?.conversion == false) black = false }
+        }
+    }
+
+    // ---- what the test makes happen ----
+
+    /** The old file is let go of; what was asked for last begins. */
+    fun letGo(): Unit = synchronized(this) { if (ending) { end(); begin() } }
+
+    /** What there was is over (END_FILE): mpv has no place any more. */
+    private fun end() {
+        ending = false
+        if (file == null) return
+        file = null; open = false; picture = false; stalled = false; black = false
+        for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "seeking")) say(p, null)
+        idle()
+        lib.send(MpvEvent.MPV_EVENT_END_FILE)
+    }
+
+    private fun begin() {
+        file = next ?: return
+        next = null
+        say("idle-active", false); say("eof-reached", false)
+        lib.send(MpvEvent.MPV_EVENT_START_FILE)
+        if (quick) { opened(); picture() }
+    }
+
+    /** The file is open (FILE_LOADED), with no picture yet. */
+    fun opened(): Unit = synchronized(this) {
+        val f = file ?: return
+        if (open || ending) return
+        open = true
+        black = lib.now("vid") == "no"
+        lib.openTracks()
+        lib.say("time-pos", 0.0)
+        if (!f.conversion) say("duration", length)
+        say("seeking", true)
+        lib.send(MpvEvent.MPV_EVENT_FILE_LOADED)
+        // A file's `start` is a seek made at once, before anything is decoded.
+        if (!f.conversion) lib.now("start")?.toString()?.toDoubleOrNull()?.let { say("time-pos", it) }
+    }
+
+    /** The first picture of the file, or of the place it was sent to: the clock is its own from here. */
+    fun picture(): Unit = synchronized(this) {
+        val f = file ?: return
+        if (!open || picture || ending) return
+        picture = true
+        if (f.conversion && (place ?: 0.0) < f.begins) say("time-pos", f.begins)
+        cache()
+        say("seeking", false)
+        lib.send(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        idle()
+    }
+
+    private fun cache() {
+        val at = place ?: return
+        say("demuxer-cache-time", (at + ahead).coerceAtMost(length)); say("demuxer-cache-duration", ahead.coerceAtMost(length - at))
+    }
+
+    /** The file plays on for [seconds] of its own time, if it plays; at its length it has ended. */
+    fun plays(seconds: Double): Unit = synchronized(this) {
+        if (!open || !picture || stalled || ending || lib.now("pause") == true || lib.now("eof-reached") == true) return
+        val to = (place ?: return) + seconds
+        say("time-pos", to.coerceAtMost(length)); cache()
+        if (to >= length) ranOut(atBytes = 1_000_000_000.0)
+    }
+
+    /** Nothing more comes in: the picture stands and mpv waits for its stream. */
+    fun stall(on: Boolean): Unit = synchronized(this) {
+        if (file == null || (on && !picture)) return
+        stalled = on
+        say("paused-for-cache", on); idle()
+    }
+
+    /** An open stream is over before its end: the server went, the connection was cut. */
+    fun lost(): Unit = synchronized(this) { if (open && !ending) { if (!picture) picture(); ranOut(atBytes = 400_000_000.0) } }
+
+    private fun ranOut(atBytes: Double) {
+        stalled = false
+        say("paused-for-cache", false)
+        say("stream-end", 1_000_000_000.0); say("stream-pos", atBytes)
+        // keep-open: the last picture stands, and mpv pauses by itself.
+        say("eof-reached", true); say("pause", true); idle()
+    }
+
+    /** The file that is opening does not open: refused by the server with [status], or nobody there (null). */
+    fun refused(status: Int? = null): Unit = synchronized(this) {
+        if (file == null || open || ending) return
+        if (status != null) lib.log("ffmpeg", MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN, "http: HTTP error $status Refused")
+        file = null; black = false
+        for (p in listOf("time-pos", "duration", "seeking")) say(p, null)
+        lib.send(MpvEvent.MPV_EVENT_END_FILE)
+        say("idle-active", true); idle()
+    }
+}
