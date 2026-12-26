@@ -190,6 +190,15 @@ class MpvPlayer(
          * failure, and says so.
          */
         fun onNativeHdrFailed(atSec: Double): Boolean = false
+
+        /**
+         * A surface is back under a conversion whose picture was given up with the last one.
+         * For a file mpv goes back and reads the picture from where the sound is; a
+         * conversion cannot be gone back in, and what was read ahead while the picture was
+         * off has none: it stayed black, minutes long, with the sound playing on
+         * (2026-12-26). The listener asks for the conversion again from where it is.
+         */
+        fun onConversionPictureBack() {}
     }
 
     var listener: Listener? = null
@@ -1456,7 +1465,13 @@ class MpvPlayer(
         // And the picture, given up when the last surface went (see givePictureUp): only now
         // that there is an output for it, so its decoder is opened once, for this surface.
         // "auto", not the track's number: the option holds for the files after this one.
-        if (pictureAway && !closed) { pictureAway = false; mpv.setPropertyString("vid", "auto") }
+        if (pictureAway && !closed) {
+            pictureAway = false
+            mpv.setPropertyString("vid", "auto")
+            // A conversion's picture does not come back by that (see [Listener.onConversionPictureBack]).
+            // One that waited for this surface is loaded below, with its picture.
+            if (lastTranscoded && lastUrl != null && pendingUrl == null) listener?.onConversionPictureBack()
+        }
         applyFrameRate()
         loadPending()
     }

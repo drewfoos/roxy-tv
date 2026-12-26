@@ -596,6 +596,8 @@ class PlayerSession(
                 return true
             }
 
+            override fun onConversionPictureBack() = reopenConversionForItsPicture()
+
             override fun onPassthroughFailed(atSec: Double): Boolean {
                 // Reopened as a reload of this item: done by the player behind the session's
                 // back, the old file's end looked like a dropped stream ("Lost connection",
@@ -1988,6 +1990,21 @@ class PlayerSession(
         }
         app.api.cachedMediaToken(sid)?.let { reopenWith(it); return }
         scope.launch { runCatching { app.api.mediaToken(sid) }.onSuccess { reopenWith(it) }.onFailure { Timber.w("server address changed: no media token (%s); the stream stays", it.message) } }
+    }
+
+    /**
+     * The app is back on screen with a conversion open (see [MpvPlayer.Listener.onConversionPictureBack]):
+     * asked for again where it is, paused if it was paused. One that is being opened again
+     * already (a seek, a reconnect, the next episode) comes with its picture.
+     */
+    private fun reopenConversionForItsPicture() {
+        if (destroyed || !transcoding || switching || reconnecting || waitingAt != null || reloadTarget != null) return
+        if (life.phase != PlaybackLifecycle.Phase.Playing) return
+        val at = player.timePosSeconds() ?: return
+        Timber.i("back on screen: the conversion is asked for again, with its picture, from %.1f s", at)
+        stallWatch.reset()
+        if (ui.paused) player.startPaused()
+        restartTranscode(at)
     }
 
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */
