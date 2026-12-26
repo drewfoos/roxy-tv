@@ -646,4 +646,20 @@ class PlayerMomentsTest {
         val last = w.server.seen.last { it.path == "/v1/me/progress" }.body
         assertTrue(last, "\"audioIndex\":2" in last && "\"subtitleIndex\":4" in last)
     }
+
+    // ---- the picture ----
+
+    // The surface comes back in the moment the conversion has opened without it.
+    @Test fun aConversionThatOpenedWithoutItsPictureIsAskedForAgain() {
+        val w = playing("480")
+        w.session.actions.seekTo(900.0); w.quiet()
+        w.session.player.surfaceDestroyed(w.holder)
+        w.session.player.settled()
+        w.mpv.opened() // the app is still away: it opens with no picture; nobody has been told yet
+        w.session.player.surfaceCreated(w.holder)
+        w.quiet()
+        w.plays(1.0)
+        assertFalse("${w.mpv.asked}", w.mpv.black)
+        w.shows(901.0)
+    }
 }

@@ -1599,7 +1599,7 @@ class MpvPlayer(
     }
 
     /** The picture was given up for a surface that went ([givePictureUp]); a surface that comes brings it back. */
-    private var pictureAway = false
+    @Volatile private var pictureAway = false
 
     /**
      * The player is about to close for good: the picture is given up now, while its surface
@@ -1864,7 +1864,13 @@ class MpvPlayer(
                 keyframeLoaded = true
                 if (lastLoadUsedHeader) headerWorked = true
                 readLoaded()
-                postOfFile { onFileLoaded() }
+                val blind = pictureAway // (the app was left while it opened)
+                postOfFile {
+                    onFileLoaded()
+                    // The surface came back in the very moment it opened: the picture's return was
+                    // told while the stream was still on its way, and the conversion stayed black.
+                    if (blind && !pictureAway && lastTranscoded) listener?.onConversionPictureBack()
+                }
             }
             MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
                 val failed = loading && !fileOnItsWay
