@@ -596,8 +596,7 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 		}
 	}()
 	start := time.Now()
-	// What the frames go through before they are scaled: deinterlacing, then tone mapping.
-	pre := PictureFilters(src) + ToneMapFor(s.ff, src.Streams)
+	pre := before(s.ff, src)
 	frames, err := s.keyframes(ctx, tmp, path, pre, true)
 	if err == nil && len(frames) == 0 {
 		// No frame the decoder calls a keyframe (some streams flag none): decode everything
@@ -655,6 +654,12 @@ func (s *Service) generate(ctx context.Context, sourceID string) (err error) {
 	return nil
 }
 
+// before is what the frames go through before they are scaled: deinterlacing, then the tone
+// mapping or the names of their colours.
+func before(ff *ffmpeg.FFmpeg, src *model.MediaSource) string {
+	return PictureFilters(src) + ColorFilters(ff, src.Streams)
+}
+
 // framesDir (inside the work folder) holds the single pictures ffmpeg writes and the
 // list of their times.
 const (
@@ -684,14 +689,14 @@ type frame struct {
 // The scale keeps the picture's shape as it is shown: by display aspect, so a video with
 // non-square pixels is not squeezed. Full-range 4:2:0 before the JPEG encoder: it
 // refuses limited-range input it cannot map itself. pre: what the frames go through before
-// they are scaled, ending in a comma (PictureFilters, ToneMapFor), or "".
+// they are scaled, ending in a comma (before), or "".
 func (s *Service) keyframes(ctx context.Context, tmp, path, pre string, keysOnly bool) ([]frame, error) {
 	dir := filepath.Join(tmp, framesDir)
 	safefs.RemoveAll(dir)
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,%sscale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, pre, ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("metadata=mode=add:key=roxy:value=1,metadata=mode=print:file=%s,setpts=N/TB,%sscale=%s:out_range=full,setsar=1,format=yuvj420p", timesFile, pre, ScaleToWidth(TileWidth)+JPEGColors)
 	args := []string{"-y", "-v", "error"}
 	if keysOnly {
 		args = append(args, "-skip_frame", "nokey")
@@ -750,7 +755,7 @@ func staleTiles(frames []frame, picks []int, interval float64) []int {
 func (s *Service) fillGaps(ctx context.Context, tmp, path, pre string, frames []frame, picks []int, interval float64) ([]frame, []int) {
 	dir := filepath.Join(tmp, framesDir)
 	began := time.Now()
-	vf := fmt.Sprintf("%sscale=%s:out_range=full,setsar=1,format=yuvj420p", pre, ScaleToWidth(TileWidth))
+	vf := fmt.Sprintf("%sscale=%s:out_range=full,setsar=1,format=yuvj420p", pre, ScaleToWidth(TileWidth)+JPEGColors)
 	for _, n := range staleTiles(frames, picks, interval) {
 		if ctx.Err() != nil || time.Since(began) > fillBudget {
 			break
@@ -773,12 +778,13 @@ func (s *Service) fillGaps(ctx context.Context, tmp, path, pre string, frames []
 	return frames, picks
 }
 
-// ToneMapFor is the start of a picture's filters for a file whose video is HDR (or Dolby
-// Vision alone): the conversion's tone mapping (transcode.ToneMap), then a comma, so its
-// pictures look as it does converted. They were grey and washed out. "" for any other
-// file, and where this ffmpeg has no such filter (the conversion is not tone-mapped
-// there either).
-func ToneMapFor(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
+// ColorFilters is what the colours of a file's video need before a picture is taken of it,
+// ending in a comma. For a file whose video is HDR (or Dolby Vision alone) the conversion's
+// tone mapping (transcode.ToneMap), so its pictures look as it does converted: they were
+// grey and washed out. Nothing where this ffmpeg has no such filter (the conversion is not
+// tone-mapped there either). For any other file the names of its colours, for the scale
+// after it to go by (JPEGColors).
+func ColorFilters(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
 	for _, st := range streams {
 		if st.Type != model.StreamVideo {
 			continue
@@ -786,10 +792,18 @@ func ToneMapFor(ff *ffmpeg.FFmpeg, streams []model.MediaStream) string {
 		if st.NeedsToneMapping() && ff.HasFilter("tonemapx") {
 			return transcode.ToneMap + ","
 		}
+		if say := transcode.SayColors(st.ShownColors()); say != "" && !st.NeedsToneMapping() {
+			return say + ","
+		}
 		return ""
 	}
 	return ""
 }
+
+// JPEGColors is the end of the scale's arguments for a picture that becomes a JPEG. A JPEG
+// names no matrix and is always read with BT.601; HD video is BT.709, and written into one
+// as it was it showed other colours than the film (greens lighter, reds darker).
+const JPEGColors = ":out_color_matrix=bt601"
 
 // VideoStream is ffmpeg's name for the video a picture of a file is taken from: its first
 // video stream that is not a cover picture, the one the probe records and conversions

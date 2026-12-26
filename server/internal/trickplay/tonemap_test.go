@@ -49,7 +49,7 @@ func TestPreviewsOfHDRAreToneMapped(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(tmp, framesDir), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		s.fillGaps(context.Background(), tmp, video, ToneMapFor(s.ff, mustSource(t, s, id).Streams), []frame{{"x.jpg", 0}}, []int{0, 0, 0}, 10)
+		s.fillGaps(context.Background(), tmp, video, before(s.ff, mustSource(t, s, id)), []frame{{"x.jpg", 0}}, []int{0, 0, 0}, 10)
 		b, _ := os.ReadFile(args)
 		runs := strings.Split(strings.TrimSpace(string(b)), "\n")
 		if len(runs) < 2 {
