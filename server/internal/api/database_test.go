@@ -47,6 +47,9 @@ type databaseAnswer struct {
 	Slowest    []databaseStatement `json:"slowest"`
 }
 
+// testsBegan is when this run of the tests did.
+var testsBegan = time.Now()
+
 // The Database page's answer is the admin's alone, and it says what the database is
 // doing: its sizes, the waits for it, and the statements by what they cost.
 func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
@@ -102,8 +105,10 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 		t.Errorf("little was counted of a scan and its pages: %d statements, %d texts, %d transactions, since %q",
 			got.Statements, got.Texts, got.Transactions.Count, got.Since)
 	}
-	if at, err := time.Parse(time.RFC3339, got.Statistics.GatheredAt); err != nil || time.Since(at) > time.Minute {
-		t.Errorf("the planner's statistics of a database made a moment ago were gathered at %q", got.Statistics.GatheredAt)
+	// (Its database is a copy of one made when the first test asked for one, which can be minutes
+	// ago: the tests that convert films come before this one.)
+	if at, err := time.Parse(time.RFC3339, got.Statistics.GatheredAt); err != nil || at.Before(testsBegan.Truncate(time.Second)) || time.Until(at) > time.Second {
+		t.Errorf("the planner's statistics of a database made since %s were gathered at %q", testsBegan.UTC().Format(time.RFC3339), got.Statistics.GatheredAt)
 	}
 	if !got.Prepared.On || got.Prepared.Kept == 0 || got.Prepared.Reused == 0 || got.Prepared.Prepared < uint64(got.Prepared.Kept) {
 		t.Errorf("the statements kept prepared after a scan and its pages: %+v", got.Prepared)
