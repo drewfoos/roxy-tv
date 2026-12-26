@@ -24,6 +24,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   before it means the beginning: that is where the seek lands, whatever was asked for. Once
  *   the beginning was dropped (demuxer-max-back-bytes) such a seek does nothing.
  * - A picture given up (`vid=no`) does not come back in a conversion.
+ * - That it waits for its stream (`paused-for-cache`) is of one file: not there between two, and
+ *   false once the next is open.
  * - A file whose `start` is not sought exactly (`hr-seek=no`) says that place until its first
  *   picture, and then the keyframe's, before it.
  */
@@ -36,6 +38,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** Everything asked for, in order; [skipped]: what never began. */
     val asked = CopyOnWriteArrayList<Asked>()
     val skipped = CopyOnWriteArrayList<Asked>()
+    /** What has been open. */
+    val wereOpen = CopyOnWriteArrayList<Asked>()
     /** Seeks mpv refused, for want of a file or of a way back in a conversion. */
     val refusedSeeks = CopyOnWriteArrayList<String>()
 
@@ -70,6 +74,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     val current: Asked? get() = synchronized(this) { file }
     val opening: Boolean get() = synchronized(this) { file != null && !open }
     val place: Double? get() = lib.now("time-pos") as? Double
+    /** The picture moves. (Not that of a file which is being let go.) */
+    val moves: Boolean get() = synchronized(this) { open && picture && !stalled && !ending && lib.now("pause") != true && lib.now("eof-reached") != true }
 
     init { lib.core = this; say("duration", null) }
 
@@ -122,7 +128,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         ending = false
         if (file == null) return
         file = null; open = false; picture = false; stalled = false; black = false
-        for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "demuxer-cache-state", "seeking")) say(p, null)
+        for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "demuxer-cache-state", "seeking", "paused-for-cache")) say(p, null)
         idle()
         lib.send(MpvEvent.MPV_EVENT_END_FILE)
     }
@@ -140,13 +146,14 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         val f = file ?: return
         if (open || ending) return
         open = true
+        wereOpen += f
         first = true
         heldFrom = f.begins
         black = lib.now("vid") == "no"
         lib.openTracks()
         lib.say("time-pos", 0.0)
         if (!f.conversion) say("duration", length)
-        say("seeking", true)
+        say("seeking", true); say("paused-for-cache", false)
         lib.send(MpvEvent.MPV_EVENT_FILE_LOADED)
         // A file's `start` is a seek made at once, before anything is decoded.
         if (!f.conversion) lib.now("start")?.toString()?.toDoubleOrNull()?.let { say("time-pos", it) }
@@ -176,7 +183,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
 
     /** The file plays on for [seconds] of its own time, if it plays; at its length it has ended. */
     fun plays(seconds: Double): Unit = synchronized(this) {
-        if (!open || !picture || stalled || ending || lib.now("pause") == true || lib.now("eof-reached") == true) return
+        if (!moves) return
         val to = (place ?: return) + seconds
         say("time-pos", to.coerceAtMost(length)); cache()
         if (to >= length) ranOut(atBytes = 1_000_000_000.0)

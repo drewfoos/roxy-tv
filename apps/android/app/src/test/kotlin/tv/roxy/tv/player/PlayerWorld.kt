@@ -10,9 +10,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.robolectric.Shadows.shadowOf
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RecordingServer
 import tv.roxy.tv.data.PlayerSettings
 import tv.roxy.tv.data.Session
+import tv.roxy.tv.data.downloads.DownloadEntry
+import tv.roxy.tv.data.downloads.DownloadIndex
+import tv.roxy.tv.data.downloads.DownloadState
 import tv.roxy.tv.ui.PlayRequest
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -36,7 +40,7 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
         {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
     private val sourceFields = """"container":"matroska,webm","size":6000000000,"durationMs":1440000,"streams":$streams"""
-    private fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
+    fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
         "mediaSources":[{"id":"s$n","isPrimary":true,$sourceFields,"segments":$segments}]}"""
     val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
         held.entries.firstOrNull { r.path.endsWith(it.key) }?.value?.let { waiting.incrementAndGet(); it.await(30, TimeUnit.SECONDS); waiting.decrementAndGet() }
@@ -71,6 +75,8 @@ internal class PlayerWorld(
     settings: (PlayerSettings) -> PlayerSettings = { it },
     /** The first item's saved tracks (the file's stream numbers). */
     audioIndex: Int? = null, subtitleIndex: Int? = null,
+    /** The episodes are on the phone, and played from there. */
+    downloaded: Boolean = false,
 ) : AutoCloseable {
     val app: RoxyApp = ApplicationProvider.getApplicationContext()
 
@@ -107,8 +113,10 @@ internal class PlayerWorld(
             override fun nowPlaying(req: PlayRequest) { hostCalls += "now ${req.item.id}" }
             override val fullscreen: Boolean? = fullscreen
         }
-        val params = PlayerSession.Params(url = "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
-            startSeconds = start, local = false, hwdec = "auto", vo = "gpu", subMode = "full", forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
+        if (downloaded) onThePhone()
+        val file = if (downloaded) app.downloads.localFile("i$episode")!!.path else null
+        val params = PlayerSession.Params(url = file ?: "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
+            startSeconds = start, local = file != null, hwdec = "auto", vo = "gpu", subMode = "full", forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
             anime = true, showStats = false, startPaused = startPaused, audioIndex = audioIndex, subtitleIndex = subtitleIndex)
         session = PlayerSession(app, app, params, scope, host)
         lib = MPVLib.newest()
@@ -120,6 +128,22 @@ internal class PlayerWorld(
             mapOf("id" to 2, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Signs", "ff-index" to 4),
         )
         mpv = SlowMpv(lib)
+    }
+
+    /** The three episodes in the downloads' index, with a file each. */
+    private fun onThePhone() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val entries = (1..3).associate { n ->
+            "i$n" to DownloadEntry(itemId = "i$n", sourceId = "s$n", item = json.decodeFromString<Item>(show.item(n)), titleId = "show", seasonNumber = 1, state = DownloadState.Done)
+        }
+        index(DownloadIndex(entries = entries))
+        entries.values.forEach { app.downloads.videoFile(it).apply { parentFile?.mkdirs(); writeText("video") } }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun index(i: DownloadIndex) {
+        val f = app.downloads.javaClass.getDeclaredField("_index").apply { isAccessible = true }
+        (f.get(app.downloads) as kotlinx.coroutines.flow.MutableStateFlow<DownloadIndex>).value = i
     }
 
     /** Everything asked of mpv made, its events heard, what they left for the main thread done; the clock stands. */
@@ -206,11 +230,15 @@ internal class PlayerWorld(
         Regex(""""itemId":"([^"]+)"""").find(r.body)!!.groupValues[1] to Regex(""""positionMs":(\d+)""").find(r.body)!!.groupValues[1].toLong() / 1000.0
     }
 
+    /** The reports that wait on the phone for the server, the newest last: (item, place in seconds). */
+    fun queued(): List<Pair<String, Double>> = app.downloads.index.value.pendingProgress.sortedBy { it.at }.map { it.itemId to it.positionMs / 1000.0 }
+
     override fun close() {
         runCatching { session.destroy(); scope.cancel() }
         log?.let { timber.log.Timber.uproot(it) }
         shadowOf(Looper.getMainLooper()).idle()
         show.close()
+        index(DownloadIndex())
         runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }
     }
 }
