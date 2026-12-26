@@ -1,5 +1,6 @@
 package tv.roxy.tv.player
 
+import android.os.Looper
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -9,6 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
@@ -339,6 +341,31 @@ class PlayerMomentsTest {
         w.plays(1.0)
         w.shows(711.0)
         assertEquals("nothing mpv would not take", emptyList<String>(), w.mpv.refusedSeeks)
+    }
+
+    // mpv's first word of a file is where it was asked for: with that heard before the file was
+    // said to be open (paused, the page looks at once), the way back was taken for made.
+    @Test fun aSeekBackInAPausedFileThatOpensIsMade() {
+        val w = world(start = 300).shown()
+        w.session.actions.seekTo(158.0); w.quiet()
+        w.session.playPause(false); w.quiet()
+        w.mpv.opened(); w.quiet()
+        w.shows(158.0)
+        assertEquals("mpv", 158.0, w.mpv.place!!, 0.1)
+    }
+
+    // The other way about: mpv takes the seek made at the open a moment later, and until then the
+    // bar went back to where the file had been asked for.
+    @Test fun theSeekMadeAtTheOpenIsShownAtOnce() {
+        val w = world(start = 300).shown()
+        w.session.actions.seekTo(158.0); w.quiet()
+        w.mpv.opened(); w.lib.settle()
+        w.lib.hold() // mpv is busy
+        shadowOf(Looper.getMainLooper()).idle()
+        w.shows(158.0, "mpv has not taken it yet")
+        w.lib.release(); w.settle()
+        w.plays(1.0)
+        w.shows(159.0)
     }
 
     @Test fun aSeekWhileItReconnectsIsWhereItGoesOn() {

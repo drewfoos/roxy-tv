@@ -589,7 +589,7 @@ class PlayerSession(
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
                 addSidecars()
-                if (seekOnOpen) { seekOnOpen = false; place()?.let { Timber.i("sent to %.1f s while it opened", it); player.seekTo(it) } }
+                if (seekOnOpen) { seekOnOpen = false; place()?.let { Timber.i("sent to %.1f s while it opened", it); seekOpen(it) } }
                 // Ask the display for the film's rate (24p on a TV that has it): the server's,
                 // worked out from the whole file, else mpv's (a conversion: mpv's).
                 frameRateHint(if (transcoding) null else itemDisplayRate, itemVariableRate, player.containerFps())?.let { player.hintFrameRate(it) }
@@ -1858,7 +1858,8 @@ class PlayerSession(
         val wasPaused = ui.paused
         val timePos = player.timePosSeconds()
         if (!changingItem) place()?.let { notePosition(it) }
-        if (timePos != null && !switching) {
+        // (One the viewer has moved on from before it was open begins where it was asked for first.)
+        if (timePos != null && !switching && !seekOnOpen) {
             reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
             pendingStart?.let { if (begunThere(it, timePos)) pendingStart = null }
         }
