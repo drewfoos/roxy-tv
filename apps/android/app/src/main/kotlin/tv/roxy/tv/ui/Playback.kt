@@ -153,7 +153,14 @@ fun samePlayer(playingId: String?, itemId: String, fromStart: Boolean, startMs: 
     })
 }
 
-/** Starts [PlayerActivity] for an item (see [playRequest]). */
+/** Counts the plays asked for, so that one whose answer comes after a newer one was asked for knows it. */
+private val asked = java.util.concurrent.atomic.AtomicInteger()
+
+/**
+ * Starts [PlayerActivity] for an item (see [playRequest]). The title asked for last is the
+ * one that plays: on a slow line the one before it, answered later, opened over it, or said
+ * over it that it could not be played.
+ */
 suspend fun playItem(context: Context, item: Item, fromStart: Boolean = false, startMs: Long? = null): Result<Unit> {
     val app = RoxyApp.get(context)
     // A target device is set ("Play on"): the play happens there, this device stays a remote.
@@ -166,13 +173,17 @@ suspend fun playItem(context: Context, item: Item, fromStart: Boolean = false, s
     // The explicit start goes along: a "Play on" handover is acknowledged only once the
     // player is at the position the sender asked for.
     app.openPlayerPage?.let { open -> open(item, fromStart, startMs); return Result.success(Unit) }
+    val mine = asked.incrementAndGet()
+    fun overtaken(): Result<Unit>? = if (asked.get() == mine) null else Result.failure<Unit>(IllegalStateException("another title was asked for since")).also { Timber.i("play %s: another title was asked for since", item.id) }
     val req = playRequest(context, item, fromStart, startMs).getOrElse { t ->
+        overtaken()?.let { return it }
         // Server away: say so, rather than a Play button that does nothing.
         if (t !is kotlinx.coroutines.CancellationException) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
             android.widget.Toast.makeText(context.applicationContext, tv.roxy.tv.data.friendlyError(t), android.widget.Toast.LENGTH_LONG).show()
         }
         return Result.failure(t)
     }
+    overtaken()?.let { return it }
     Timber.i("play %s item=%s source=%s start=%ds local=%s", req.item.displayLabel, req.item.id, req.sourceId, req.startSeconds, req.local)
     val intent = PlayerActivity.intent(context, req, app.prefs.settings.value)
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) // started from the command poll, not a screen
