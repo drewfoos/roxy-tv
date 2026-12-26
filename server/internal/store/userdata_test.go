@@ -130,7 +130,10 @@ func TestProgressAsOf(t *testing.T) {
 	if ok, err := s.SetProgressAsOf(ctx, "u", "new", hourAgo, 90_000, nil, nil); err != nil || !ok {
 		t.Fatalf("first report not applied: %v %v", ok, err)
 	}
-	// Watched further live since: the older report must not wind it back.
+	// Watched again and further live since: the older report must not wind it back.
+	if err := s.FinishPlay(ctx, "u", "g"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SetProgress(ctx, "u", "g", 600_000, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +213,11 @@ func TestMarkPlayedAsOf(t *testing.T) {
 	if _, played, n := get("new"); !played || n != 1 {
 		t.Fatalf("first mark: played %v count %d", played, n)
 	}
-	// Finished offline an hour ago, rewatched part way on the TV since: kept as the TV left it.
+	// Finished offline an hour ago and on the TV after that, rewatched part way there since:
+	// kept as the TV left it.
+	if err := s.FinishPlay(ctx, "u", "g"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.SetProgress(ctx, "u", "g", 600_000, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +231,7 @@ func TestMarkPlayedAsOf(t *testing.T) {
 	if ok, err := s.MarkPlayedAsOf(ctx, "u", "g", time.Now().Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("newer mark not applied: %v %v", ok, err)
 	}
-	if p, played, n := get("g"); p != 0 || !played || n != 1 {
+	if p, played, n := get("g"); p != 0 || !played || n != 2 {
 		t.Fatalf("newer mark: position %d played %v count %d", p, played, n)
 	}
 }

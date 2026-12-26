@@ -17,8 +17,8 @@ import (
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
-// A phone finished an episode offline an hour ago; it has been rewatched part way on the
-// TV since. When the phone comes back and replays its watched mark with at, the TV's
+// A phone finished an episode offline an hour ago; it has been seen on the TV and
+// rewatched part way there since. When the phone comes back and replays its watched mark with at, the TV's
 // newer position stays. Without at (a live mark) it applies as always.
 func TestReplayedWatchedMarkDoesNotOverrideNewerActivity(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
@@ -65,7 +65,10 @@ func TestReplayedWatchedMarkDoesNotOverrideNewerActivity(t *testing.T) {
 		return d.PositionMs, d.Played
 	}
 
-	if err := st.SetProgress(ctx, scope, it.GUID, 600_000, nil, nil); err != nil { // the TV, just now
+	if err := st.FinishPlay(ctx, scope, it.GUID); err != nil { // the TV: seen, and begun again just now
+		t.Fatal(err)
+	}
+	if err := st.SetProgress(ctx, scope, it.GUID, 600_000, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	hourAgo := time.Now().Add(-time.Hour).UnixMilli()

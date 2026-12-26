@@ -152,6 +152,19 @@ func stampOr(asOf string) string {
 const unlessNewer = ` WHERE ? = '' OR ((user_item_data.last_played_at IS NULL OR user_item_data.last_played_at = '' OR user_item_data.last_played_at <= ?)
 	AND (user_item_data.marked_at IS NULL OR user_item_data.marked_at <= ?))`
 
+// orUnknown lets an end that comes late in after all where unlessNewer would not: the first
+// time the item was seen to its end (or marked watched), which happened before somebody
+// began it elsewhere and could not know (an episode finished on a phone on a plane, begun
+// on the TV at home before the phone was back: it stood in Continue Watching, unwatched,
+// at the TV's few minutes). It is watched, as it would be had the end come first and the
+// viewing that did not know after it (UnknowingRewatchMs): not past half its length, and
+// not after a mark of its own since. An item watched before is left as it is: whoever
+// began it again may have known. The newest activity stays the newest (last_played_at), so
+// no report older than it is let in after. Takes asOf once.
+const orUnknown = ` OR (user_item_data.played = 0 AND user_item_data.play_count = 0
+	AND user_item_data.position_ms * 2 < COALESCE((SELECT i.runtime_ms FROM items i WHERE i.guid = user_item_data.item_guid AND i.runtime_ms > 0 LIMIT 1), 9223372036854775807)
+	AND (user_item_data.marked_at IS NULL OR user_item_data.marked_at <= ?))`
+
 // setProgress writes a position. On a watched item one under [minMs] is a peek and
 // changes nothing, and one past it begins a rewatch: the item is in progress again and
 // counts at least the one play it had (a watched row brought in from elsewhere may count
@@ -275,7 +288,8 @@ func (s *Store) FinishPlay(ctx context.Context, userID, guid string) error {
 }
 
 // FinishPlayAsOf is FinishPlay for a report made at [at] and sent later; like
-// SetProgressAsOf it applies only if nothing newer was recorded meanwhile.
+// SetProgressAsOf it applies only if nothing newer was recorded meanwhile, but for a
+// beginning that did not know of it (orUnknown).
 func (s *Store) FinishPlayAsOf(ctx context.Context, userID, guid string, at time.Time) (bool, error) {
 	return s.finishPlay(ctx, userID, guid, asOfStamp(at))
 }
@@ -285,8 +299,8 @@ func (s *Store) finishPlay(ctx context.Context, userID, guid, asOf string) (bool
 		VALUES (?, ?, 0, 1, 1, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			play_count = user_item_data.play_count + CASE WHEN user_item_data.played = 1 AND user_item_data.position_ms = 0 THEN 0 ELSE 1 END,
-			position_ms = 0, played = 1, last_played_at = excluded.last_played_at`+unlessNewer,
-		userID, guid, stampOr(asOf), asOf, asOf, asOf)
+			position_ms = 0, played = 1, last_played_at = MAX(COALESCE(user_item_data.last_played_at, ''), excluded.last_played_at)`+unlessNewer+orUnknown,
+		userID, guid, stampOr(asOf), asOf, asOf, asOf, asOf)
 	return applied(res, err)
 }
 
@@ -301,17 +315,17 @@ func (s *Store) MarkPlayed(ctx context.Context, userID, guid string, played bool
 // MarkPlayedAsOf is MarkPlayed(played) for a mark made at [at] and sent later (a phone
 // replaying an episode it finished offline): like SetProgressAsOf it applies only if
 // nothing newer was recorded for the item meanwhile, so a rewatch on another device since
-// is not flipped back to watched. The check is part of the same statement. False when it
-// was not applied.
+// is not flipped back to watched (a beginning that did not know of the end is no rewatch:
+// orUnknown). The check is part of the same statement. False when it was not applied.
 func (s *Store) MarkPlayedAsOf(ctx context.Context, userID, guid string, at time.Time) (bool, error) {
 	asOf := asOfStamp(at)
 	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, play_count, played, last_played_at, marked_at)
 		VALUES (?, ?, 0, 1, 1, ?, ?)
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET position_ms = 0,
 			play_count = user_item_data.play_count + CASE WHEN user_item_data.played = 1 THEN 0 ELSE 1 END,
-			last_played_at = CASE WHEN user_item_data.played = 1 THEN user_item_data.last_played_at ELSE excluded.last_played_at END,
-			played = 1, marked_at = excluded.marked_at`+unlessNewer,
-		userID, guid, asOf, asOf, asOf, asOf, asOf)
+			last_played_at = CASE WHEN user_item_data.played = 1 THEN user_item_data.last_played_at ELSE MAX(COALESCE(user_item_data.last_played_at, ''), excluded.last_played_at) END,
+			played = 1, marked_at = excluded.marked_at`+unlessNewer+orUnknown,
+		userID, guid, asOf, asOf, asOf, asOf, asOf, asOf)
 	return applied(res, err)
 }
 

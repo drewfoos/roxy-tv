@@ -87,14 +87,7 @@ func TestReportsThatComeLateLeaveTheProfileWhereTheViewerIs(t *testing.T) {
 		again := false                      // and most of it once more where nothing can say so
 		away := map[string][]randomReport{} // a device with no connection: what it keeps to send
 		knows := map[string]bool{}          // what it last read before it went
-		var newest time.Time                // of what has come
 		deliver := func(r randomReport) {
-			// (An end that comes after something newer is dropped on purpose:
-			// TestReplayedWatchedMarkDoesNotOverrideNewerActivity.)
-			again = again || r.posMs >= runtime*9/10 && r.at.Before(newest)
-			if r.at.After(newest) {
-				newest = r.at
-			}
 			tell(came, r)
 			if rnd.Intn(5) == 0 {
 				tell(came, r)
