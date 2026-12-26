@@ -1,6 +1,7 @@
 package tv.roxy.tv.player
 
 import android.app.Activity
+import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -11,13 +12,19 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.platform.WindowRecomposerFactory
+import androidx.compose.ui.platform.WindowRecomposerPolicy
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -25,10 +32,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowSystemClock
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.RecordingServer
 import tv.roxy.tv.data.PlayerSettings
@@ -49,6 +59,8 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     class Shows(var chapters: Boolean = true, var outro: Boolean = true) : AutoCloseable {
         /** What the server says to a file's HEAD: its status, and the code in its headers. */
         @Volatile var head: Pair<Int, String?> = 200 to null
+        /** Closed: the server keeps an episode's facts to itself until it is opened (a slow line). */
+        @Volatile var facts: java.util.concurrent.CountDownLatch? = null
         val http = RecordingServer(answerHeaders = { s -> if (s.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { s ->
             val ep = Regex("/v1/items/e(\\d+)$").find(s.path)?.groupValues?.get(1)?.toInt()
             val src = Regex("/v1/sources/([0-9a-f-]{36})$").find(s.path)?.groupValues?.get(1)
@@ -57,7 +69,7 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
                 s.method == "HEAD" -> head.first to ""
                 s.path == "/v1/auth/me" -> 200 to """{"id":"u","name":"viewer"}"""
                 s.path.endsWith("/token") -> 200 to """{"token":"mt","expiresAt":"2099-01-01T00:00:00Z"}"""
-                ep != null -> 200 to episode(ep)
+                ep != null -> { facts?.await(20, java.util.concurrent.TimeUnit.SECONDS); 200 to episode(ep) }
                 src != null -> 200 to source(src)
                 s.path == "/v1/items" -> 200 to """{"items":[${(1..EPISODES).joinToString(",") { episode(it) }}],"total":$EPISODES}"""
                 s.path.endsWith("/trickplay") -> 404 to "{}"
@@ -104,7 +116,7 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
 
     /** What mpv does of itself in [LOOK_MS]: the first picture of a file that was opened, then its clock. */
     private fun mpvGoesOn() {
-        if (session.destroyed || !session.player.settled() || !lib.initialised || lib.destroyed) return
+        if (!::lib.isInitialized || session.destroyed || !session.player.settled() || !lib.initialised || lib.destroyed) return
         lib.settle()
         if (lib.loads != loadsSeen) { loadsSeen = lib.loads; pictureIn = if (lib.refuseLoads > 0) -1 else pictureAfterMs }
         if (pictureIn >= 0) {
@@ -129,7 +141,27 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
         lib.settle()
     }
 
+    /**
+     * The page is composed on this test's own clock. Compose has one dispatcher a process,
+     * which keeps in mind that it has asked for a turn: a test that ends in between
+     * (PipLeavingTest, whose activities are never closed) leaves it waiting for good, and no
+     * page after it was ever drawn anew. Its effects also waited by the wall's clock. Here a
+     * frame is a message a sixtieth of a second away, and so is a wait of a page's effect.
+     */
+    @OptIn(InternalComposeUiApi::class)
+    private fun composeOnThisClock() {
+        val main = Handler(Looper.getMainLooper())
+        val frames = object : MonotonicFrameClock {
+            override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = suspendCancellableCoroutine { waiting ->
+                main.postDelayed({ if (waiting.isActive) waiting.resumeWith(runCatching { onFrame(SystemClock.uptimeMillis() * 1_000_000) }) }, FRAME_MS)
+            }
+        }
+        val context = main.asCoroutineDispatcher() + frames
+        WindowRecomposerPolicy.setFactory { root -> root.createLifecycleAwareWindowRecomposer(context) }
+    }
+
     init {
+        composeOnThisClock()
         runBlocking {
             app.prefs.saveSession(Session(serverUrl = server.http.url, token = "t", userName = "viewer", profileId = "p", lastProfileId = "p", serverId = "srv"))
             app.prefs.saveSettings(settings)
@@ -165,6 +197,26 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
         return began(playing)
     }
 
+    /** The phone's player page itself, upright (the dock, the page under the video), on episode [n]; [arrived] once there is a player. */
+    val dock = tv.roxy.tv.ui.phone.PlayerDock()
+    fun page(n: Int = 1): PlayerScreen {
+        val c = Robolectric.buildActivity(ComponentActivity::class.java).setup().windowFocusChanged(true)
+        controller = c
+        dock.open("e$n", "Episode $n")
+        activity.setContent {
+            dock.request?.let { r -> androidx.compose.runtime.key(r.key) { tv.roxy.tv.ui.phone.PhoneTheme { tv.roxy.tv.ui.phone.PhoneEpisode(r.id, r.title, dock = dock, onOpenEpisode = {}) } } }
+        }
+        pass(100)
+        return this
+    }
+
+    fun arrived(): PlayerScreen {
+        check(until(15_000) { app.remote.activePlayer != null }) { "no player" }
+        session = app.remote.activePlayer!!
+        lib = MPVLib.newest().also { it.holdsPicture = true }
+        return this
+    }
+
     private fun began(playing: Boolean): PlayerScreen {
         pass(500)
         if (playing) { surfaceMade(); until(15_000) { lib.loads > 0 && session.ui.hasNext }; pass(1_000) }
@@ -196,19 +248,27 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     private fun run(ms: Long) {
         val looper = shadowOf(Looper.getMainLooper())
         val end = SystemClock.uptimeMillis() + ms
+        var tasks = 0
         fun layOut() { for (v in android.view.inspector.WindowInspector.getGlobalWindowViews()) for (r in roots(v)) if (r is ViewRootForTest && r.hasPendingMeasureOrLayout) r.measureAndLayoutForTest() }
+        Snapshot.sendApplyNotifications()
         while (true) {
             val next = looper.nextScheduledTaskTime.toMillis()
-            if (next == 0L || next > end) break
+            if (next > end || (next == 0L && looper.isIdle)) break // (0 is also what a message put at the front of the queue says)
             looper.runOneTask()
+            Snapshot.sendApplyNotifications()
             layOut()
+            check(tasks++ < 100_000) { "the main thread is never done" }
         }
-        looper.idleFor(Duration.ofMillis((end - SystemClock.uptimeMillis()).coerceAtLeast(0)))
+        // The rest of the time goes by with nothing in it. (Never `idleFor`: a frame of the
+        // system's here moves the clock itself, so what asks for them for ever is always due
+        // and it never returns.)
+        (end - SystemClock.uptimeMillis()).takeIf { it > 0 }?.let { ShadowSystemClock.advanceBy(Duration.ofMillis(it)) }
     }
 
     /** What was asked of mpv is made and heard; no time passes. */
     fun settle() {
         repeat(2) {
+            if (!::lib.isInitialized) { run(0); return@repeat }
             if (!session.destroyed) session.player.settled()
             if (lib.initialised && !lib.destroyed) lib.settle()
             run(0)
@@ -294,9 +354,11 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
         runCatching { controller?.pause()?.stop()?.destroy() }
         if (this::session.isInitialized) runCatching { session.destroy() }
         run(0)
+        @OptIn(InternalComposeUiApi::class) WindowRecomposerPolicy.setFactory(WindowRecomposerFactory.LifecycleAware)
         runCatching { server.close() }
         runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }
     }
 }
 
 internal const val LOOK_MS = 50L
+private const val FRAME_MS = 16L
