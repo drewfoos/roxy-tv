@@ -353,4 +353,20 @@ class DockScaffoldTest {
         val at = compose.onNodeWithTag("video").fetchSemanticsNode().boundsInRoot
         assertTrue("it is above the screen's top: $at", at.bottom <= 1f)
     }
+
+    // The phone turned (or the app left for the small window) with the finger still on the
+    // way down: the video is the whole window then, and what the finger did is over.
+    @Test fun aDragThatTheTurningPhoneBreaksOffLeavesThePlayerOpen() {
+        show()
+        compose.onNodeWithTag("dock-video").performTouchInput { down(center); repeat(10) { moveBy(Offset(0f, 25f), delayMillis = 30) } }
+        compose.runOnIdle { assertTrue("on its way: ${motion.progress.value}", motion.progress.value in 0.1f..0.6f) }
+        full = true
+        compose.waitForIdle()
+        compose.onNodeWithTag("dock-video").performTouchInput { up() }
+        compose.waitForIdle()
+        assertEquals("nothing of the way is left: the controls are kept off while there is", 0f, motion.progress.value)
+        full = false
+        assertAt(openBox, "upright again")
+        assertTrue("and it was not docked", !mini)
+    }
 }

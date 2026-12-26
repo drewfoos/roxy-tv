@@ -369,6 +369,9 @@ fun PhoneEpisode(
     // before it plays, so the box does not change size under the picture.
     val shape = playerBoxShape(ep?.primarySource?.streams?.firstOrNull { it.type == "video" })
     LaunchedEffect(shape) { main?.setPipShape(host, shape) }
+    // The server is asked for the title before there is a player: on a slow line that is
+    // seconds, with nothing on the page to say the video is coming.
+    val asking = tv.roxy.tv.player.spinnerShown(session == null && error == null)
     DockScaffold(
         motion = motion, mini = mini, full = full, aspect = shape.first.toFloat() / shape.second,
         ground = RoxyColors.background, bottomInset = bottomInset,
@@ -386,7 +389,7 @@ fun PhoneEpisode(
                 // Where the picture is in the whole window: what the system shrinks into the
                 // PiP window, and where it grows back to. In the PiP window the picture is
                 // the whole small window, which is not that place: the last one is kept.
-                s != null -> PlayerSurface(s, modifier = Modifier.fillMaxSize(), shape = shape, onPictureBounds = { r ->
+                s != null -> PlayerSurface(s, modifier = Modifier.fillMaxSize(), shape = shape, turning = asking, onPictureBounds = { r ->
                     if (main?.inPip != true && main?.pipLeaving != true && activity?.isInPictureInPictureMode != true) pictureBounds.value = r
                 })
                 error != null -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -395,6 +398,7 @@ fun PhoneEpisode(
                 ep != null -> RoxyImage(app.downloads.image(app.api, ep, "thumb", widthPx(420.dp) * 2) ?: app.api.imageUrl(ep, "backdrop", widthPx(420.dp) * 2), ep.episodeCode, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
                 else -> Box(Modifier.fillMaxSize().background(Color.Black))
             }
+            if (s == null) tv.roxy.tv.player.BufferingSpinner(asking && error == null, compact = true)
         },
         card = {
             val s = session

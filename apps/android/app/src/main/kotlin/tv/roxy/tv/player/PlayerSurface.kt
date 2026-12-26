@@ -58,6 +58,8 @@ fun PlayerSurface(
     modifier: Modifier = Modifier,
     shape: Pair<Int, Int>? = null,
     onPictureBounds: ((android.graphics.Rect) -> Unit)? = null,
+    /** The page's spinner turns already (it asked the server for the title): this one goes on with it. */
+    turning: Boolean = false,
 ) {
     val player = session.player
     // Both hosts keep the screen on through the view's own flag, and only while the video
@@ -136,7 +138,7 @@ fun PlayerSurface(
         // still loading there, or starved on a slow link, was a plain black window with
         // nothing to say it was coming. (One call for both, so going into PiP while it
         // turns does not start its wait again.)
-        val spinning = spinnerShown(session.ui.buffering)
+        val spinning = spinnerShown(session.ui.buffering, already = turning)
         // On the page with its controls up the spinner stands where Pause is (PlayerControls):
         // not a second one over it.
         val inTransport = session.ui.fullscreen != null && session.controlsVisible && session.sheet == Sheet.None && !session.host.inPip
@@ -243,11 +245,12 @@ private fun SurfaceView.applyRenderSize(size: Pair<Int, Int>?) {
 
 /**
  * Whether the spinner shows: the video has waited (the network, a seek, a load) longer than
- * a short grace, so a quick seek inside the cache shows nothing.
+ * a short grace, so a quick seek inside the cache shows nothing. [already]: it turned for
+ * the same wait before this (somewhere else on the page), so there is no grace to wait out.
  */
 @Composable
-internal fun spinnerShown(buffering: Boolean): Boolean {
-    var shown by remember { mutableStateOf(false) }
+internal fun spinnerShown(buffering: Boolean, already: Boolean = false): Boolean {
+    var shown by remember { mutableStateOf(already) }
     LaunchedEffect(buffering) {
         if (!buffering) { shown = false; return@LaunchedEffect }
         kotlinx.coroutines.delay(BUFFERING_GRACE_MS)
