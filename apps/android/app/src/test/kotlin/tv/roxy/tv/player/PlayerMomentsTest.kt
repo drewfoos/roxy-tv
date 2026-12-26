@@ -139,6 +139,21 @@ class PlayerMomentsTest {
         assertFalse(w.pausedNow)
     }
 
+    @Test fun aSeekWhileWaitingIsWhereItGoesOn() {
+        for (quality in listOf("original", "480")) {
+            val w = playing(quality)
+            w.serverGone()
+            w.session.actions.seekTo(700.0); w.idle(1_000)
+            w.shows(700.0, "$quality: the bar stays where it was let go")
+            if (w.mpv.opening) w.mpv.refused()
+            w.away = false
+            w.idle(90_000, step = 500) { if (w.mpv.opening && w.mpv.current?.begins == 0.0 && quality == "480") w.mpv.refused() }
+            w.quiet()
+            assertEquals("$quality: ${w.mpv.asked}", 700.0, w.askedAt, 1.1)
+            w.close(); world = null
+        }
+    }
+
     // The server does not answer for the token of the quality that was picked: the old stream
     // played on under a spinner, and then the menu named a quality nobody had asked for.
     @Test fun aQualityWhoseTokenDoesNotComeIsAskedForAgain() {
@@ -280,6 +295,53 @@ class PlayerMomentsTest {
         w.session.actions.next(); w.quiet(); w.plays(2.0)
         assertEquals("i2", w.session.itemId)
         assertFalse(w.pausedNow)
+    }
+
+    // ---- seeks ----
+
+    // Let go of at 12:00, the dot went back to where the video was for up to half a second.
+    @Test fun aSeekIsShownAtOnce() {
+        val w = playing()
+        w.mpv.quickSeeks = false
+        w.session.actions.seekTo(720.0)
+        w.shows(720.0, "at once")
+        w.session.actions.seekBy(10)
+        w.shows(730.0, "and from there on")
+        w.session.actions.seekBy(-30); w.session.actions.seekBy(-30)
+        w.shows(670.0)
+        w.idle(1_000)
+        w.mpv.picture(); w.idle(500)
+        w.shows(670.0)
+    }
+
+    @Test fun aSeekBeforeTheFileIsOpenIsMade() {
+        val w = world(start = 300)
+        w.session.player.surfaceCreated(w.holder)
+        w.session.actions.seekTo(700.0) // its facts are still asked for
+        w.shows(700.0)
+        w.quiet()
+        w.session.actions.seekBy(10) // asked of mpv, not open yet
+        w.shows(710.0)
+        w.plays(1.0)
+        w.shows(711.0)
+        assertEquals("nothing mpv would not take", emptyList<String>(), w.mpv.refusedSeeks)
+    }
+
+    @Test fun aSeekWhileItReconnectsIsWhereItGoesOn() {
+        for (quality in listOf("original", "480")) {
+            val w = playing(quality)
+            w.away = true
+            w.mpv.lost(); w.settle(); w.idle(100); w.mpv.refused() // the first attempt; the next is two seconds away
+            w.idle(200)
+            w.session.actions.seekTo(700.0)
+            w.shows(700.0)
+            w.away = false
+            w.idle(5_000); w.quiet()
+            assertEquals("$quality: ${w.mpv.asked}", 700.0, w.askedAt, 1.1)
+            w.plays(1.0)
+            w.shows(701.0)
+            w.close(); world = null
+        }
     }
 
     // ---- back in a conversion ----
@@ -463,5 +525,22 @@ class PlayerMomentsTest {
         assertNull(w.session.refused)
         assertFalse(w.pausedNow)
         w.shows(302.0)
+    }
+
+    // ---- the next episode ----
+
+    @Test fun gonebackFromTheEndTheStreamIsLookedAfterAgain() {
+        val w = world(start = 1420, episode = 3, settings = { it.copy(autoplay = false) }).shown().plays(25.0)
+        w.quiet()
+        assertTrue("${w.reports()} ${w.server.seen.map { it.method + " " + it.path }}", w.reports().isNotEmpty() && w.reports().last().second >= 1439.0)
+        val ends = w.reports().size
+        w.session.actions.seekTo(1300.0); w.idle(500)
+        w.session.playPause(true); w.idle(1_000)
+        w.shows(1301.0)
+        runBlocking { w.app.prefs.saveSession(w.app.prefs.session.value.copy(serverUrl = w.server.url.replace("127.0.0.1", "localhost"))) }
+        w.idle(300); w.quiet()
+        assertTrue("the stream follows the address: ${w.mpv.asked}", "//localhost:" in w.lastAsked)
+        w.plays(145.0); w.quiet()
+        assertTrue("its end is told again: ${w.reports()}", w.reports().size > ends && w.reports().last().second >= 1439.0)
     }
 }

@@ -116,6 +116,9 @@ class PlaybackLifecycle {
             else -> null
         }
 
+    /** There is nothing to seek in: the file is still on its way, or there is no stream of it (see [standsAt]). */
+    val opening: Boolean get() = phase is Phase.Opening || standsAt != null
+
     val ended: Boolean get() = phase is Phase.Ended
 
     val waitingForNext: Boolean get() = (phase as? Phase.Ended)?.waitingForNext == true
@@ -236,6 +239,24 @@ class PlaybackLifecycle {
         if (phase is Phase.Ended) return false
         phase = Phase.Ended(waitingForNext = false)
         return true
+    }
+
+    /** The viewer went back from the end: it plays again, and has its end before it. False when it had not ended. */
+    fun wentBack(): Boolean {
+        if (phase !is Phase.Ended) return false
+        phase = Phase.Playing
+        return true
+    }
+
+    /** The viewer went to [at] while there is no stream: that is where it goes on (see [standsAt]). */
+    fun movedTo(at: Double) {
+        phase = when (val p = phase) {
+            is Phase.Reconnecting -> Phase.Reconnecting(at)
+            is Phase.WaitingForServer -> Phase.WaitingForServer(at)
+            is Phase.Refused -> Phase.Refused(at)
+            is Phase.Opening -> if (p.resumeWait == null) p else p.copy(resumeWait = at)
+            else -> p
+        }
     }
 
     /** Start waiting for the next-episode lookup. False when already waiting (eof-reached after an end-file). */

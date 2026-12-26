@@ -151,7 +151,7 @@ class MainThreadMpvCallsTest {
             // (Had it called into mpv, the stand-in would have failed the test where it waited.)
             assertTrue("the main thread went on ($ms ms) while mpv answered nothing", ms < 4_000)
             assertTrue(session.ui.muted)
-            assertEquals("the place mpv last reported", 5.0, session.position.positionSec, 0.01)
+            assertEquals("the place it was sent to, shown before mpv has heard of it", 15.0, session.position.positionSec, 0.01)
         } finally {
             lib.release()
         }

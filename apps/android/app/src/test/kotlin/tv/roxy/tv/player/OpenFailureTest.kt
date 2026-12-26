@@ -106,7 +106,7 @@ class OpenFailureTest {
         val forget = reconnect.indexOf("if (tokenRefused(failedHttp)) sourceId?.let { app.api.forgetMediaToken(it) }")
         assertTrue("reconnect drops the refused token", forget >= 0)
         assertTrue("before the reopen asks for one", forget < reconnect.indexOf("app.api.mediaToken(sid)"))
-        assertTrue("and before a transcode is restarted", forget < reconnect.indexOf("restartTranscode(at)"))
+        assertTrue("and before a transcode is restarted", forget < reconnect.indexOf("restartTranscode(begins(at))"))
     }
 
     // A bare "(error 503)" told a person nothing (error audit TV-1, PV-2): words for the answer.

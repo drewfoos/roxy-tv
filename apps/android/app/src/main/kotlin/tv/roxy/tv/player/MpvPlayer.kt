@@ -1044,13 +1044,15 @@ class MpvPlayer(
     fun togglePause() = setPaused(!(bool("pause") ?: pausedFlag))
 
     /** Exact relative seek (the default for relative seeks lands on a keyframe, 7 or 13 s for a "10"). */
-    fun seekRelative(seconds: Int) = cmd("seek", seconds.toString(), "relative+exact")
-
     // ---- direct control (used by the on-screen controls) ----
 
     fun setPaused(paused: Boolean) { wantsPaused = paused; if (!destroyed) mpv.setPropertyBoolean("pause", paused) }
 
-    fun seekTo(seconds: Double) = cmd("seek", "%.3f".format(java.util.Locale.ROOT, seconds), "absolute")
+    /** To [seconds], exactly there also in the first second of a start at the keyframe (see [keyframeStart]). */
+    fun seekTo(seconds: Double) = cmd("seek", "%.3f".format(java.util.Locale.ROOT, seconds), "absolute+exact")
+
+    /** mpv has no file (it was closed at its end, or never opened): there is nothing to seek in. */
+    fun nothingOpen(): Boolean = bool("idle-active") == true
 
     /** mpv subtitle id (1-based) or 0 for off. */
     fun setSubtitleTrack(id: Int) {

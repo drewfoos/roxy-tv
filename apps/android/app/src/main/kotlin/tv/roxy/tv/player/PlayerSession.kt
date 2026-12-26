@@ -218,6 +218,8 @@ class PlayerSession(
         private const val SETTLE_MS = 5_000L
         /** A stream that began elsewhere than asked is shown where it is after playing this long. */
         private const val PLACE_OWN_MS = 2_000L
+        /** How long a seek is shown as made before mpv says so (see [soughtTo]): its core can be busy for most of a second. */
+        private const val SOUGHT_MS = 3_000L
     }
 
     val player: MpvPlayer
@@ -356,10 +358,29 @@ class PlayerSession(
      * server, refused) it is where that happened: mpv has no place then, and the bar stood at
      * 0:00 for as long as the server was away. Null when nothing is known.
      */
-    private fun place(): Double? = reloadTarget ?: pendingStart ?: life.standsAt ?: player.timePosSeconds()
+    private fun place(): Double? = reloadTarget ?: pendingStart ?: life.standsAt ?: soughtTo ?: player.timePosSeconds()
+
+    /**
+     * Where the viewer has just sent the picture, until mpv says the same: it hears of a seek
+     * a moment after the press, and what it says until then is from before it. The bar went
+     * back to where the video was each time it was let go of, for up to half a second. mpv
+     * says the new place once it has taken the seek (its picture may be seconds away); one it
+     * does not take is forgotten after [SOUGHT_MS].
+     */
+    @Volatile private var soughtTo: Double? = null
+    private var soughtAt = 0L
+
+    /**
+     * The viewer went somewhere else before the file was open: mpv takes no seek then, so it is
+     * made as soon as it is ([place] has where to), unless the file is asked for only now.
+     */
+    private var seekOnOpen = false
+
+    /** Where the file that is asked of mpv now begins: where it was meant to, or where the viewer has gone since. */
+    private fun begins(at: Double): Double = (place() ?: at).also { seekOnOpen = false }
 
     /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). Its number (see [decided]). */
-    private fun opensAt(at: Double): Int { reloadTarget = at; pendingStart = null; return ++decided }
+    private fun opensAt(at: Double): Int { reloadTarget = at; pendingStart = null; soughtTo = null; seekOnOpen = false; return ++decided }
 
     /**
      * Counts the streams decided on: an item's file, another quality, a seek that needs a
@@ -564,6 +585,7 @@ class PlayerSession(
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
                 applyTrackPicks()
                 addSidecars()
+                if (seekOnOpen) { seekOnOpen = false; place()?.let { Timber.i("sent to %.1f s while it opened", it); player.seekTo(it) } }
                 // Ask the display for the film's rate (24p on a TV that has it): the server's,
                 // worked out from the whole file, else mpv's (a conversion: mpv's).
                 frameRateHint(if (transcoding) null else itemDisplayRate, itemVariableRate, player.containerFps())?.let { player.hintFrameRate(it) }
@@ -951,6 +973,8 @@ class PlayerSession(
         if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }
         sourceDurationSec = null
         reloadTarget = null
+        soughtTo = null
+        seekOnOpen = false
         val mine = ++decided
         transcoding = false
         slowLink.reset()
@@ -1100,12 +1124,14 @@ class PlayerSession(
                 Timber.i("fonts: %s%s", if (fonts == null) "none apart" else if (itemFonts != null) "apart" else "in the file (not had apart)", if (itemApart && !transcoding) "; opened as the server's view for players" else "")
                 applyLanguageOverrides() // numbered as what is about to be opened numbers them
                 life.fileRequested()
-                if (mt != null) askConversion(sourceId, start.toDouble(), mt)
-                else player.play(url, start, sid = itemPreload.sid,
-                    aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
+                // (Where the viewer has gone meanwhile, exactly there.)
+                val resume = !seekOnOpen
+                val from = begins(start.toDouble())
+                if (mt != null) askConversion(sourceId, from, mt)
+                else player.play(url, from.toInt(), sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, fontsDir = itemFonts,
+                    picture = itemPicture, resume = resume,
                     audio = Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                    audioTracks = streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
-                    apart = itemApart, bytesPerSec = fileBytesPerSec)
+                    audioTracks = streams?.let { Sound.tracks(it) }, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
             }
         } else {
             life.fileRequested()
@@ -1229,25 +1255,26 @@ class PlayerSession(
                 val url = if (sid != null) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() else null
                 if (destroyed || mine != decided) return@launch
                 if (url != null) directUrl = url
-                reopenSameItem(at)
+                reopenSameItem(begins(at))
                 flashOsd(PLAYING_THE_ORIGINAL, 6000)
                 refreshUi()
                 return@launch
             }
+            val stands = begins(at) // (where the viewer went while the server was asked)
             when (step) {
-                OpenStep.Away -> reconnect(at, failedHttp = status)
-                is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(at, freshToken = step.freshToken) }
+                OpenStep.Away -> reconnect(stands, failedHttp = status)
+                is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(stands, freshToken = step.freshToken) }
                 is OpenStep.Wait -> {
                     refusedTries++
-                    val waits = opensAt(at)
+                    val waits = opensAt(stands)
                     if (step.words != null) flashOsd(step.words, 0)
                     delay(step.ms)
                     if (destroyed) return@launch
                     if (step.words != null && osd == step.words) flashOsd(null)
                     if (waits != decided) return@launch
-                    reopenAfterRefusal(at, freshToken = false)
+                    reopenAfterRefusal(begins(stands), freshToken = false)
                 }
-                is OpenStep.Refuse -> refuse(at, step.refusal)
+                is OpenStep.Refuse -> refuse(stands, step.refusal)
             }
         }
     }
@@ -1302,12 +1329,12 @@ class PlayerSession(
         player.goOn()
         scope.launch {
             if (destroyed || mine != decided || !life.reopening()) return@launch
-            if (transcoding) { restartTranscode(at); return@launch }
+            if (transcoding) { restartTranscode(begins(at)); return@launch }
             val url = if (sid != null && !local) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() ?: directUrl else directUrl
             if (destroyed || mine != decided) return@launch
             directUrl = url
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+            player.play(url, begins(at).toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         }
     }
 
@@ -1507,8 +1534,8 @@ class PlayerSession(
             if (destroyed) return@launch
             // Something else took over meanwhile (the stream came back, a reload): nothing to reopen.
             if (life.phase !is PlaybackLifecycle.Phase.Reconnecting) { Timber.i("reconnect at %.1f s no longer needed", at); return@launch }
-            Timber.i("reconnect %d at %.1f s", reconnects.used, at)
-            if (transcoding) { restartTranscode(at); return@launch }
+            Timber.i("reconnect %d at %.1f s", reconnects.used, place() ?: at)
+            if (transcoding) { restartTranscode(begins(at)); return@launch }
             // A fresh media token: a long session can outlive the one in the old URL, and a
             // restarted server has forgotten the old one.
             val sid = sourceId
@@ -1519,7 +1546,7 @@ class PlayerSession(
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
             val tracks = reloadTracks()
-            player.play(url, at.toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+            player.play(url, begins(at).toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
         }
     }
 
@@ -1533,6 +1560,7 @@ class PlayerSession(
      */
     private fun waitForServer(at: Double, usedUp: Boolean = false, failedHttp: Int? = null) {
         waitJob?.cancel()
+        seekOnOpen = false
         decided++ // (whatever was on its way before is not waited for)
         life.waitForServer(at)
         player.standStill()
@@ -1542,10 +1570,10 @@ class PlayerSession(
         waitJob = scope.launch {
             if (usedUp) {
                 val up = app.api.reachable()
-                if (destroyed || waitingAt != at) return@launch
+                if (destroyed || waitingAt == null) return@launch
                 reconnects.roundFailed(up)
                 if (afterAttemptsUsedUp(up, failedHttp, reconnects.failedRounds) == AfterAttempts.GiveUp) {
-                    Timber.w("the server answers but the stream does not open (http %s, round %d): giving up at %.1f s", failedHttp, reconnects.failedRounds, at)
+                    Timber.w("the server answers but the stream does not open (http %s, round %d): giving up at %.1f s", failedHttp, reconnects.failedRounds, waitingAt)
                     flashOsd(cannotOpenMessage(failedHttp), 0)
                     sayFailedStart(failedHttp?.let { "http $it" } ?: "broken", null)
                     return@launch
@@ -1558,7 +1586,7 @@ class PlayerSession(
                 // Off screen it waits for the page, then looks at once.
                 if (!onScreen.value) onScreen.first { it }
                 if (app.api.reachable()) {
-                    Timber.i("server back; resuming at %.1f s", at)
+                    Timber.i("server back; resuming at %.1f s", waitingAt)
                     resumeAfterWaiting()
                     return@launch
                 }
@@ -1820,6 +1848,7 @@ class PlayerSession(
             reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
             pendingStart?.let { if (begunThere(it, timePos)) pendingStart = null }
         }
+        soughtTo?.let { if ((timePos != null && kotlin.math.abs(timePos - it) <= 2.0) || SystemClock.elapsedRealtime() - soughtAt > SOUGHT_MS) soughtTo = null }
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
@@ -1936,16 +1965,46 @@ class PlayerSession(
         settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
         var t = target.coerceAtLeast(0.0)
         sourceDurationSec?.let { d -> t = t.coerceAtMost((d - 1.0).coerceAtLeast(0.0)) }
-        if (transcoding && !buffered(t)) restartTranscode(t) else player.seekTo(t)
+        when {
+            life.phase == PlaybackLifecycle.Phase.Failed -> return // (a download that would not open)
+            // No stream, or a file still on its way: that is where it opens, or goes at once when it has.
+            life.standsAt != null || (life.opening && !transcoding) -> moveOpening(t)
+            transcoding && !buffered(t) -> restartTranscode(t)
+            else -> seekOpen(t)
+        }
         reportAfterSeek()
     }
 
-    private fun seekRelative(seconds: Int) {
-        settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
-        if (!transcoding) { player.seekRelative(seconds); reportAfterSeek(); return }
-        val from = place() ?: return
-        seek(from + seconds)
+    /** To [t] in the stream that is open: shown there from now on (see [soughtTo]). */
+    private fun seekOpen(t: Double) {
+        if (life.ended && t < (endOfFile() ?: Double.MAX_VALUE) - 2.0) {
+            // Back from the end: it plays again, looked after as before (its end is told again,
+            // a lost stream is opened again), and nothing waits for the episode after it.
+            life.wentBack()
+            endWaitJob?.cancel()
+            if (player.nothingOpen()) { reopenSameItem(t); return }
+        }
+        // Not there yet, with its file open: it begins there now.
+        if (reloadTarget != null) reloadTarget = t
+        if (pendingStart != null) pendingStart = t
+        soughtTo = t
+        soughtAt = SystemClock.elapsedRealtime()
+        player.seekTo(t)
     }
+
+    /**
+     * To [t] while there is nothing to seek in: the file is still on its way, or the stream is
+     * lost, waited for or refused. The seek was dropped then, and the video went on where it
+     * had been, seconds after the bar was let go of somewhere else.
+     */
+    private fun moveOpening(t: Double) {
+        life.movedTo(t)
+        if (reloadTarget != null) reloadTarget = t else if (life.standsAt == null) pendingStart = t
+        seekOnOpen = true
+    }
+
+    /** From where the video is shown, or was just sent: a run of presses adds up. */
+    private fun seekRelative(seconds: Int) { place()?.let { seek(it + seconds) } }
 
     /**
      * Whether mpv can reach [t] in what it holds of the conversion that is open: ahead up to
@@ -2222,7 +2281,7 @@ class PlayerSession(
         // Mid-switch the player still holds the previous episode (see changingItem); only a
         // caller that names the position (a reconnect of the new file) may report.
         if (changingItem && atSec == null) return
-        val pos = reportPosition(atSec, reloadTarget, pendingStart, runCatching { player.timePosSeconds() }.getOrNull(), life.standsAt) ?: return
+        val pos = reportPosition(atSec, reloadTarget, pendingStart, soughtTo ?: runCatching { player.timePosSeconds() }.getOrNull(), life.standsAt) ?: return
         // Subtitles the viewer turned off (here or on an earlier watch) are reported as -1,
         // so the next start honours it. No track because the language policy chose none is
         // not a choice: null leaves the saved one unchanged. A transcode's stream numbers are
