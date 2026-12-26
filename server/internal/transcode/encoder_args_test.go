@@ -28,3 +28,17 @@ func TestVAAPILeavesCaptionsOut(t *testing.T) {
 		t.Errorf("videoCodec(VAAPI): %s", got)
 	}
 }
+
+// A film of 29.97 pictures a second (30000/1001) at 480p gave no picture on an AMD card: the
+// driver never came to the end of the stream's header (see videoCodec). An access unit
+// delimiter ahead of the header keeps it readable. Shown on the card itself by the API's
+// TestAConversionShowsTheFile with ROXY_CONVERT_ENCODER=vaapi ("a DVD of wide pixels").
+func TestVAAPIPutsADelimiterAheadOfTheHeader(t *testing.T) {
+	d := hardware(VAAPI, 0, 0)
+	for _, web := range []bool{false, true} {
+		args := strings.Join(d.Args(Request{Path: "/m/a.mkv", MaxHeight: 480, BitrateK: 1500, SrcWidth: 1920, SrcHeight: 1080, SrcFPS: 30000.0 / 1001, Web: web}), " ")
+		if !strings.Contains(args, "-c:v h264_vaapi") || !strings.Contains(args, " -aud 1 ") {
+			t.Errorf("web %v: a VAAPI conversion must begin its pictures with a delimiter (-aud 1): %s", web, args)
+		}
+	}
+}

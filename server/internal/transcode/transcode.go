@@ -1282,7 +1282,15 @@ func videoCodec(e Encoder, kbps int, vaapiVBR bool) []string {
 		// No A/53 captions: ffmpeg's VAAPI encoder writes those the decoder found in the
 		// file as SEI, and a frame with real captions can outgrow the driver's buffer
 		// ("Access unit too large"), which ends the conversion.
-		args := []string{"-c:v", "h264_vaapi", "-profile:v", "high", "-sei", "-a53_cc"}
+		// -aud 1: every picture begins with an access unit delimiter (two bytes the players
+		// pass over). It is here for what it does to the stream's header: Mesa's driver for
+		// AMD cards reads the header ffmpeg made, and a frame rate of 30000/1001 or
+		// 25000/1001 in it, at the place it has in a picture of SD size, was read wrong and
+		// never came to an end: the conversion sent its first 711 bytes and no picture, and
+		// so did every one after it. With the delimiter ahead the header lies elsewhere
+		// (83 of 360 made-up sizes, rates, shapes and colours stood still without it, none
+		// with it).
+		args := []string{"-c:v", "h264_vaapi", "-profile:v", "high", "-sei", "-a53_cc", "-aud", "1"}
 		if vaapiVBR {
 			args = append(args, "-rc_mode", "VBR")
 		}
