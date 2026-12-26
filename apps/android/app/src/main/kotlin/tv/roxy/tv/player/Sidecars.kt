@@ -25,7 +25,15 @@ private fun sidecarOf(s: SubtitleInfo, source: String) =
  */
 internal fun streamSidecars(baseUrl: String, sourceId: String, subs: List<SubtitleInfo>): List<Sidecar> =
     subs.filter { it.isExternal && it.codec.lowercase() in TEXT_SUBTITLES }
-        .map { sidecarOf(it, "$baseUrl/v1/sources/$sourceId/subtitles/${it.index}") }
+        .map { sidecarOf(it, subtitleAddress(baseUrl, sourceId, it.index)) }
+
+/**
+ * A text subtitle on the server, sent packed: mpv unpacks what comes packed but never says
+ * that it can, so it is said here. A styled track whose songs are drawn letter by letter is
+ * 3 to 11 MB of text, a tenth of that packed, and is waited for before its first line shows.
+ * A server from before it sends the file as it is.
+ */
+private fun subtitleAddress(baseUrl: String, sourceId: String, index: Int) = "$baseUrl/v1/sources/$sourceId/subtitles/$index?packed=1"
 
 /** An MP4 (or MOV, M4V) as the server names its container. */
 private fun mp4Family(container: String?): Boolean {
@@ -47,7 +55,7 @@ private fun mp4Family(container: String?): Boolean {
 internal fun streamCopies(baseUrl: String, sourceId: String, subs: List<SubtitleInfo>, container: String?): List<Sidecar> =
     if (!mp4Family(container)) emptyList()
     else subs.filter { !it.isExternal && it.codec.lowercase() in TEXT_SUBTITLES }
-        .map { sidecarOf(it, "$baseUrl/v1/sources/$sourceId/subtitles/${it.index}").copy(copyOf = it.mpvId) }
+        .map { sidecarOf(it, subtitleAddress(baseUrl, sourceId, it.index)).copy(copyOf = it.mpvId) }
 
 /**
  * The file's own subtitle tracks that play from the server's copy, for one load: the mpv id
@@ -156,7 +164,7 @@ internal fun localSidecars(videoPath: String, names: List<String>, subs: List<Su
 internal fun sidecarSource(source: String, streamUrl: String?, tokenInHeader: Boolean): String {
     if (tokenInHeader || !source.startsWith("http")) return source
     val token = streamUrl?.substringAfter('?', "")?.split('&')?.firstOrNull { it.startsWith("mt=") && it.length > 3 } ?: return source
-    return "$source?$token"
+    return source + (if ('?' in source) "&" else "?") + token
 }
 
 /** mpv's `sub-add` flags: listed, never shown by the add itself (the player chooses, see [sidecarPlan]). */

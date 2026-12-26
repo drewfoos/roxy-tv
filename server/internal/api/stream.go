@@ -401,10 +401,34 @@ func (s *Server) getSubtitle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", subtitleMime(mime))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if text, ok := subtitleAsUTF8(f, fi.Size(), subtitleLanguage(*st)); ok {
-		http.ServeContent(w, r, "", fi.ModTime(), strings.NewReader(text))
+		sendSubtitle(w, r, fi.ModTime(), strings.NewReader(text))
 		return
 	}
-	http.ServeContent(w, r, "", fi.ModTime(), f)
+	sendSubtitle(w, r, fi.ModTime(), f)
+}
+
+// sendSubtitle sends a subtitle file, packed (gzip) for a client that takes it so: a styled
+// track whose songs are drawn letter by letter is 3 to 11 MB of text, waited for on a slow
+// line before the first line shows, and packs to a tenth or less. A browser says so in
+// Accept-Encoding. The app's player unpacks what it is sent and never says that it can, and
+// asks for every file as "bytes=0-": the app says it in the address (?packed=1). A client
+// that asks for a part, or whether the file changed, is served the file as it is.
+func sendSubtitle(w http.ResponseWriter, r *http.Request, modified time.Time, content io.ReadSeeker) {
+	w.Header().Add("Vary", "Accept-Encoding")
+	part := r.Header.Get("Range")
+	asked := r.URL.Query().Get("packed") == "1" && (part == "" || part == "bytes=0-") ||
+		part == "" && web.AcceptsGzip(r.Header.Get("Accept-Encoding"))
+	if !asked || r.Method != http.MethodGet || r.Header.Get("If-Modified-Since") != "" {
+		http.ServeContent(w, r, "", modified, content)
+		return
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Last-Modified", modified.UTC().Format(http.TimeFormat))
+	z, _ := gzip.NewWriterLevel(w, 5)
+	if _, err := io.Copy(z, content); err != nil {
+		return // the client went away; without the end of the packed stream it is not taken for whole
+	}
+	_ = z.Close()
 }
 
 // subtitleAsUTF8 is the text of a subtitle file that is not UTF-8 (UTF-16, Windows-1252),

@@ -33,8 +33,8 @@ class SidecarsTest {
     @Test fun theTextFilesBesideAStreamAreAddedFromTheServer() {
         assertEquals(
             listOf(
-                Sidecar(1000, "http://box:8097/v1/sources/src1/subtitles/1000", "External", "eng", false),
-                Sidecar(1001, "http://box:8097/v1/sources/src1/subtitles/1001", "SDH", "eng", false),
+                Sidecar(1000, "http://box:8097/v1/sources/src1/subtitles/1000?packed=1", "External", "eng", false),
+                Sidecar(1001, "http://box:8097/v1/sources/src1/subtitles/1001?packed=1", "SDH", "eng", false),
             ),
             korraFiles,
         )
@@ -80,6 +80,7 @@ class SidecarsTest {
         assertEquals("$url?mt=SECRET", sidecarSource(url, "http://box:8097/v1/stream/src1?mt=SECRET", tokenInHeader = false))
         assertEquals("$url?mt=SECRET", sidecarSource(url, "http://box:8097/v1/transcode/src1?h=720&start=30.0&mt=SECRET", tokenInHeader = false))
         assertEquals("no token to give", url, sidecarSource(url, "http://box:8097/v1/stream/src1", tokenInHeader = false))
+        assertEquals("beside what the address asks already", "$url?packed=1&mt=SECRET", sidecarSource("$url?packed=1", "http://box:8097/v1/stream/src1?mt=SECRET", tokenInHeader = false))
     }
 
     @Test fun aFileOnTheDeviceIsReadAsItIs() {
@@ -183,7 +184,7 @@ class SidecarsTest {
 
     @Test fun anMp4sTextSubtitlesArePlayedFromTheServersCopy() {
         val copies = streamCopies("http://box:8097", "src1", avatar, "mp4")
-        assertEquals(listOf(Sidecar(2, "http://box:8097/v1/sources/src1/subtitles/2", "English", "eng", false, copyOf = 1)), copies)
+        assertEquals(listOf(Sidecar(2, "http://box:8097/v1/sources/src1/subtitles/2?packed=1", "English", "eng", false, copyOf = 1)), copies)
         assertEquals("not a file beside it: nothing for the plan of those", emptyList<Sidecar>(), streamSidecars("http://box:8097", "src1", avatar))
         val c = SubtitleCopies.forLoad(stream, transcoded = false, SubtitleCopies.of(copies))
 

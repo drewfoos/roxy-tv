@@ -1,7 +1,9 @@
 package api
 
 import (
+	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -128,6 +130,60 @@ func TestSubtitlesAreSentAsUTF8(t *testing.T) {
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusPartialContent || rec.Body.String() != srt(line)[30:] {
 		t.Errorf("a range: %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Packed for who takes it so: a browser says it in a header; the app's player never says
+	// it and asks for every file as "bytes=0-", so the app says it in the address.
+	for _, c := range []struct {
+		what, query string
+		headers     map[string]string
+		packed      bool
+		code        int
+	}{
+		{"a browser", "", map[string]string{"Accept-Encoding": "gzip, deflate, br"}, true, 200},
+		{"the app's player", "?packed=1", map[string]string{"Range": "bytes=0-"}, true, 200},
+		{"the app's player from before", "", map[string]string{"Range": "bytes=0-"}, false, 206},
+		{"a part, by a client that takes packed", "?packed=1", map[string]string{"Range": "bytes=30-", "Accept-Encoding": "gzip"}, false, 206},
+		{"a client that says nothing", "", nil, false, 200},
+		{"whether it changed", "?packed=1", map[string]string{"If-Modified-Since": "Tue, 01 Jan 2075 00:00:00 GMT"}, false, 304},
+	} {
+		for _, name := range []string{"ep.cp1252.srt", "ep.long.srt"} {
+			want := srt(line)
+			if name == "ep.long.srt" {
+				want = long
+			}
+			req := httptest.NewRequest(http.MethodGet, path(index[name])+c.query, nil)
+			for k, v := range c.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+			body := rec.Body.String()
+			if got := rec.Header().Get("Content-Encoding") == "gzip"; got != c.packed || rec.Code != c.code {
+				t.Errorf("%s, %s: %d, packed %v; want %d, %v", c.what, name, rec.Code, got, c.code, c.packed)
+				continue
+			}
+			if c.packed {
+				if name == "ep.long.srt" && len(body)*10 > len(want) {
+					t.Errorf("%s: %d bytes sent of %d", c.what, len(body), len(want))
+				}
+				z, err := gzip.NewReader(strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				whole, err := io.ReadAll(z)
+				if err != nil {
+					t.Fatalf("%s: %v", c.what, err)
+				}
+				body = string(whole)
+			}
+			if c.code == 200 && body != want {
+				t.Errorf("%s, %s: %q, want %q", c.what, name, clip(body), clip(want))
+			}
+			if rec.Header().Get("Vary") != "Accept-Encoding" {
+				t.Errorf("%s: a cache is not told that the answer depends on what is accepted", c.what)
+			}
+		}
 	}
 }
 
