@@ -2346,7 +2346,8 @@ class PlayerSession(
     fun remoteStop() { main.post { if (!destroyed) { reportProgress("stop"); host.back() } } }
     fun positionMs(): Long {
         // While the next episode loads, mpv's clock is still the previous one's.
-        if (changingItem) return ((pendingStart ?: 0.0) * 1000).toLong()
+        // Its own place is where it was asked to begin, or where the viewer has gone in it since.
+        if (changingItem) return ((reloadTarget ?: pendingStart ?: life.standsAt ?: 0.0) * 1000).toLong()
         return ((runCatching { place() }.getOrNull() ?: 0.0) * 1000).toLong()
     }
 

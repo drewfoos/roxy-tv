@@ -561,6 +561,30 @@ class PlayerMomentsTest {
         assertEquals("i2", w.session.itemId)
     }
 
+    // "Play on" another device, pressed while the next episode opens at a lower quality: it was
+    // told 0:00, and began there.
+    @Test fun aSeekWhileTheNextEpisodeOpensIsWhatOtherDevicesAreTold() {
+        val w = playing("480").knowsNext()
+        w.session.actions.next(); w.quiet()
+        assertEquals("the next one, at its beginning", 0L, w.session.positionMs())
+        w.session.actions.seekTo(600.0); w.quiet()
+        w.shows(600.0)
+        assertEquals(600_000.0, w.session.positionMs().toDouble(), 1000.0)
+    }
+
+    // The same once that one was refused: the page said 10:00 and Try again, the other device 0:00.
+    @Test fun aRefusedNextEpisodeIsWhereItWasLeft() {
+        val w = playing("480").knowsNext()
+        w.session.actions.next(); w.quiet()
+        w.session.actions.seekTo(600.0); w.quiet()
+        w.mpv.refused(500); w.quiet()
+        w.mpv.refused(500); w.quiet()
+        w.idle(30_000, step = 500) { if (w.mpv.opening) w.mpv.refused(500) }
+        assertTrue("refused", w.session.refused != null)
+        w.shows(600.0)
+        assertEquals(600_000.0, w.session.positionMs().toDouble(), 1000.0)
+    }
+
     // Over a slow line another quality takes its time: Next was not taken until it was open.
     @Test fun nextWhileAnotherQualityOpensPlaysTheNext() {
         val w = playing().knowsNext()
