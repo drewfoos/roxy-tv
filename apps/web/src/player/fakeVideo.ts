@@ -7,7 +7,9 @@
 //    file), drops every event not said yet, and says abort, emptied and timeupdate, then
 //    loadstart, each in a task of its own: a key pressed meanwhile is handled before them;
 //  - currentTime set before the header is in is where the file will start (it reads back at
-//    once), and the seek there begins when the header comes;
+//    once), and the seek there begins when the header comes. It outlives its stream: a new
+//    src opened before that header starts there too (Chrome cannot in a pipe, and starts at
+//    0; Firefox starts at the end of what it has of it by then);
 //  - play() before there is a picture says play and waiting, and its promise is settled only
 //    when playing starts; a new src or a pause refuses it (AbortError);
 //  - a stream from the server is a pipe: Chrome can seek nowhere in it but to its start,
@@ -33,7 +35,7 @@ export class FakeVideo {
 
   src = ''
   t = 0
-  /** Where the file is to start: a currentTime set before the header was in. */
+  /** Where the stream is to start: a currentTime set before the header was in, of whichever stream. */
   private startAt = 0
   paused = true
   ended = false
@@ -101,7 +103,6 @@ export class FakeVideo {
     if (refused.length) queueMicrotask(() => refused.forEach((p) => p.no(new DOMException('The play() request was interrupted by a new load request.', 'AbortError'))))
     this.src = src
     this.t = 0
-    this.startAt = 0
     this.paused = true
     this.ended = false
     this.seeking = false
@@ -151,11 +152,15 @@ export class FakeVideo {
     this.duration = duration
     this.readyState = 1
     this.add('loadedmetadata')
-    if (this.startAt) {
+    if (this.startAt && !this.goesToWhatItHas()) {
       const to = this.startAt
       this.startAt = 0
       this.seek(to)
     }
+  }
+  /** Firefox, told to start further on in a pipe: it waits for data, and goes to its end. */
+  private goesToWhatItHas(): boolean {
+    return this.kind === 'piped' && FakeVideo.browser === 'firefox'
   }
   /** Data for the next `sec` seconds is in: a picture, and playing starts if it is to. */
   data(sec: number) {
@@ -164,6 +169,12 @@ export class FakeVideo {
     this.loaded = Math.min(this.duration || Infinity, Math.max(this.loaded, this.t + sec))
     this.add('progress')
     if (this.readyState >= 3) return
+    if (this.startAt) {
+      this.t = Math.min(this.startAt, this.loaded)
+      this.startAt = 0
+      this.seeking = true
+      this.add('seeking')
+    }
     this.readyState = 4
     if (this.seeking) {
       this.add('timeupdate')

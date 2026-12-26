@@ -127,6 +127,35 @@ describe('the place while no stream holds it yet', () => {
 
   // A remux begins at the keyframe before the place, and its element at 0: each press was
   // counted from that keyframe, so quick presses went nowhere (keyframes 10 s apart).
+  // The file is told where to start before its header is in, and the element keeps that for
+  // the next stream too: a conversion opened then, from that very place, was read as twice as
+  // far in until its header came, and Firefox began it as far on as it had data.
+  for (const browser of ['chrome', 'firefox'] as const)
+    it(`another quality picked before the file's header is in goes on from its place, not further on: ${browser}`, async () => {
+      FakeVideo.browser = browser
+      await open(Player, episode('a', { at: 200 }))
+      await say()
+      await pick('Settings', '480p')
+      await say()
+      expect(film().src).toContain('start=200&')
+      expect(seen().time).toBe(200)
+      leave()
+      expect(server.saved.filter((s) => s.ms > 200_000)).toEqual([])
+    })
+  for (const browser of ['chrome', 'firefox'] as const)
+    it(`and is not played from further on, nor a skip counted from there: ${browser}`, async () => {
+      FakeVideo.browser = browser
+      await open(Player, episode('a', { at: 200 }))
+      await say()
+      await pick('Settings', '480p')
+      await say()
+      key('ArrowRight')
+      await say()
+      await comes(30)
+      expect(really()).toBe(210)
+      expect(seen().time).toBe(210)
+    })
+
   it('skips made before a remux shows anything are each ten seconds on', async () => {
     await open(Player, episode('a', { at: 205, codec: 'ac3' }))
     await comes()

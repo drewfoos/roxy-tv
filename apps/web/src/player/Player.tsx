@@ -510,8 +510,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const mp4 = prefersMp4(navigator.userAgent)
       const kind = chooseStream(q, audioTracks, audio, opensAsIs(source.container, mp4))
       const direct = kind === 'direct'
-      const give = (src: string) => {
+      const give = (src: string, at = 0) => {
         v.src = src
+        // Where it starts, by the standard, set before its header is in. Said of every stream:
+        // the element keeps what the last one was told if its header never came, and Firefox
+        // then began this one as far on as it had data (a conversion picked while the file
+        // opened: seconds lost, up to as much again as the viewer was in).
+        v.currentTime = at
         // Its clock starts again now. Left until the browser said so ('loadstart'), a second
         // press in the same moment added the time played of the last stream to this one's start.
         clock.current.reset(v)
@@ -524,11 +529,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       } else if (direct) {
         modeRef.current = { kind: 'direct' }
         // A Matroska file as a player reads it in one pass (see api.streamUrl).
-        give(api.streamUrl(source.id, tokenRef.current, isMatroska(source.container)))
+        // (Its place is set again when the header is in, for a browser that drops it: see onHeader.)
+        give(api.streamUrl(source.id, tokenRef.current, isMatroska(source.container)), startSec)
         subsRef.current?.setOffset(0)
-        // Its place, set before its header is in: where the file starts, by the standard. Set
-        // again when the header is in, for a browser that drops it (see onHeader).
-        if (startSec > 0) v.currentTime = startSec
         // (A header that is in already: no browser's, whose element knows nothing of a new file yet.)
         if (v.readyState >= 1) opening.current = null
       } else {
