@@ -242,7 +242,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // stopped when it does (the apps do the same). It used to give up at once, "Couldn't
   // reach the server", with nothing to try again by itself.
   const [away, setAway] = useState(false)
-  const resumeWhenBack = useRef<{ at: number; audio: number | null; play: boolean } | null>(null)
+  // (Where it goes on is `opening`, which the viewer may move meanwhile.)
+  const resumeWhenBack = useRef<{ play: boolean } | null>(null)
   // A media token lives a day: a tab left on a film for longer was told to reload the page.
   // A refused one is renewed once, here; a second refusal in a row is said.
   const tokenRenewed = useRef(false)
@@ -264,7 +265,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   }, [streamShape, sourceId])
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(false)
-  const [current, setCurrent] = useState(0)
+  // Where this title goes on from (see resumeFrom): said from the first moment on.
+  const startsAt = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
+  const [current, setCurrent] = useState(startsAt)
   const [buffered, setBuffered] = useState(0)
   const [volume, setVolume] = useState(savedVolume)
   const [muted, setMuted] = useState(false)
@@ -289,14 +292,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // see canPlay). When it cannot, "the file itself" is played as a conversion.
   const [playable, setPlayable] = useState(true)
   const playableRef = useRef(true)
-  /** Where the last stream was asked to start (seconds into the file). */
-  const askedStart = useRef(0)
-  // Where the file itself is to go on from, while its header is not in yet: a browser drops
-  // a seek made before that, so the element says 0:00 until then (seconds on a slow link).
-  // Its own time was taken for the viewer's place: back at Original quality the bar went to
-  // the start, "Skip intro" came up, and another quality picked meanwhile began the film
-  // again. (What the server makes begins where it was asked to: see absTime.)
-  const opening = useRef<number | null>(null)
+  /** Where the viewer last asked to be: where the last stream was asked to start, or the last seek (seconds into the file). */
+  const askedStart = useRef(startsAt)
+  // The viewer's place while no stream holds it: the element's own time is another one's
+  // then. It is so from the change to a new title until its stream is asked for, for the
+  // file itself until its header is in (the element says 0:00 until then: seconds on a slow
+  // link), and from a stream's failure until the next one. Read from the element, the bar
+  // went to the start with the intro's Skip button, another quality picked meanwhile began
+  // the film again, a skip made at once on the next episode opened it where the last one
+  // had been, and a seek made while the server was away was forgotten.
+  const opening = useRef<number | null>(startsAt)
   const autoplayRef = useRef(true)
   const [skip, setSkip] = useState<MediaSegment | null>(null)
   const [advisory, setAdvisory] = useState(true)
@@ -326,6 +331,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // waits for this item's. It is the only place subtitles are fetched: the start effect
   // fetched them too, in the same commit, megabytes of text and fonts beside the video.
   const [tracksOf, setTracksOf] = useState(item.id)
+  /** The place the bar and the time say (in that same commit: where the new title starts). */
+  const shown = tracksOf === item.id ? current : startsAt
   // The shown subtitle track's last load failed; counted up to load it again.
   const subsFailed = useRef(false)
   const [subsTry, setSubsTry] = useState(0)
@@ -340,7 +347,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // is; the last normal reading is (StreamClock). Reported, the jumped time marked the
     // episode watched (on leaving the page, or on the change of item).
     const elem = m.kind === 'server' && !clock.current.pauseIsReal(v, true) && !v.seeking ? clock.current.playedTo : v.currentTime
-    const t = (m.kind === 'server' ? m.offset : 0) + elem
+    // One that has shown nothing yet: where it was asked to start. A remux begins at the
+    // keyframe before that, and quick skips, each counted from there, went nowhere.
+    const t = m.kind !== 'server' ? elem : elem === 0 ? Math.max(m.offset, askedStart.current) : m.offset + elem
     lastAbs.current = t
     return t
   }, [])
@@ -444,14 +453,18 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const stale = () => my !== loadGen.current
       const v = videoRef.current
       if (!v || !source) return
+      // From here on the place is the one asked for, until the stream is there to hold it.
+      opening.current = askedStart.current = startSec
+      setCurrent(startSec)
+      setBuffered(startSec)
       if (!tokenRef.current) {
         const token = (await api.mediaToken(source.id)).token
         if (stale()) return // the item may have changed: its token must not be kept
         tokenRef.current = token
+        startSec = opening.current ?? startSec // the viewer may have moved on meanwhile
       }
       const first = audioTracks[0]
       const chosen = audioTracks.find((t) => t.index === audio) ?? first
-      askedStart.current = startSec
       const q = playedQuality(qualityRef.current, playableRef.current, srcHeight)
       // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
       // file is remuxed for them rather than played as it is (see prefersMp4); a container
@@ -465,7 +478,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // quick seeks while the zero was slow, and the last stream sat paused at 0.
       const wasPlaying = (!v.paused && !v.ended) || meantToPlay.current
       meantToPlay.current = wasPlaying || resume || firstLoad.current
-      opening.current = direct && startSec > 0 ? startSec : null
+      if (!direct) opening.current = null // (what the server makes begins where it was asked to: see absTime)
       if (q !== 'original') {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
         v.src = api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4)
@@ -475,28 +488,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         // A Matroska file as a player reads it in one pass (see api.streamUrl).
         v.src = api.streamUrl(source.id, tokenRef.current, isMatroska(source.container))
         subsRef.current?.setOffset(0)
-        if (startSec > 0) {
-          // A seek set before the metadata is in is dropped by the browser: wait for it.
-          await new Promise<void>((resolve) => {
-            if (v.readyState >= 1) return resolve()
-            const once = () => {
-              v.removeEventListener('loadedmetadata', once)
-              v.removeEventListener('error', once)
-              v.removeEventListener('emptied', replaced)
-              resolve()
-            }
-            // A newer load replaced the src: stop waiting (the check below then stops this
-            // one). Only then: setting this load's own src fires 'emptied' too.
-            const replaced = () => { if (stale()) once() }
-            v.addEventListener('loadedmetadata', once)
-            v.addEventListener('error', once)
-            v.addEventListener('emptied', replaced)
-          })
-          if (stale()) return
-          startSec = opening.current ?? startSec // the viewer may have moved on meanwhile
-          v.currentTime = startSec
-          opening.current = null
-        }
+        // Its place, set before its header is in: where the file starts, by the standard. Set
+        // again when the header is in, for a browser that drops it (see onHeader).
+        if (startSec > 0) v.currentTime = startSec
+        // (A header that is in already: no browser's, whose element knows nothing of a new file yet.)
+        if (v.readyState >= 1) opening.current = null
       } else {
         // The video is copied, so the remux begins at the keyframe the seek lands on (up to
         // a GOP before startSec, often 10 s): that is the stream's zero, which the server
@@ -528,8 +524,6 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           })
         }
       }
-      setCurrent(startSec)
-      setBuffered(startSec)
       v.playbackRate = rate
       let refused = false
       if (wasPlaying || resume || firstLoad.current)
@@ -562,7 +556,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       dropQuiet()
       setError(null) // a new try: an earlier failure's message no longer applies
       const play = resume || meantToPlay.current || (videoRef.current ? !videoRef.current.paused : false)
-      load(startSec, audio, resume).catch((e: unknown) => loadFailed(e, my, startSec, audio, play))
+      load(startSec, audio, resume).catch((e: unknown) => loadFailed(e, my, play))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [load],
@@ -574,23 +568,24 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    * passes (too many requests, Roxy busy), is asked again by itself after a moment; the
    * rest is said, in the table's words with its reference.
    */
-  const loadFailed = (e: unknown, my: number, at: number, audio: number | null, play: boolean) => {
+  const loadFailed = (e: unknown, my: number, play: boolean) => {
     if (my !== loadGen.current) return
     void connection.check().then((up) => {
       if (my !== loadGen.current) return
-      if (!up) return waitForServer(at, audio, play)
+      if (!up) return waitForServer(play)
       const err = e as { status?: number; code?: string; retryAfterSec?: number } | null
-      if (err?.status === 0) return later(at, audio, play, NO_ANSWER_WAIT_SEC, errorText(e), 'net')
-      if (BUSY_CODES.has(err?.code ?? '')) return later(at, audio, play, err?.retryAfterSec ?? BUSY_WAIT_SEC, errorText(e))
+      if (err?.status === 0) return later(play, NO_ANSWER_WAIT_SEC, errorText(e), 'net')
+      if (BUSY_CODES.has(err?.code ?? '')) return later(play, err?.retryAfterSec ?? BUSY_WAIT_SEC, errorText(e))
       setError(errorText(e))
     })
   }
 
   /**
    * Asks for the stream again after [waitSec], quietly (the spinner turns), up to
-   * QUIET_TRIES times in a row; then [words] are said, with Try again.
+   * QUIET_TRIES times in a row; then [words] are said, with Try again. It opens where the
+   * viewer is by then (see opening), with the sound picked by then.
    */
-  const later = (at: number, audio: number | null, play: boolean, waitSec: number, words: string, kind: ErrorKind = 'other') => {
+  const later = (play: boolean, waitSec: number, words: string, kind: ErrorKind = 'other') => {
     dropQuiet()
     if (quietTries.current >= QUIET_TRIES) {
       setError(words, kind)
@@ -604,18 +599,18 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     quietTimer.current = window.setTimeout(() => {
       quietTimer.current = null
       if (my !== loadGen.current) return // the viewer moved on meanwhile
-      reload(at, audio, play)
+      reload(absTime(), audioIndexRef.current, play)
     }, Math.max(0.25, Math.min(waitSec, 30)) * 1000)
   }
 
   /**
-   * The server does not answer: the player waits where the stream stopped ([at], on the
-   * [audio] track) and goes on from there by itself, playing if it was ([play]), once it
-   * answers again (the app's own look at the server: quick at first, then every 15 s).
+   * The server does not answer: the player waits where the stream stopped (see opening) and
+   * goes on from there by itself, playing if it was ([play]), once it answers again (the
+   * app's own look at the server: quick at first, then every 15 s). A seek, another sound or
+   * another quality meanwhile is what it goes on with.
    */
-  const waitForServer = (at: number, audio: number | null, play: boolean) => {
-    resumeWhenBack.current = { at, audio, play }
-    lastAbs.current = at
+  const waitForServer = (play: boolean) => {
+    resumeWhenBack.current = { play }
     setError(null)
     setAway(true)
     if (connection.get() === 'ok') connection.failed()
@@ -633,7 +628,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         resumeWhenBack.current = null
         setAway(false)
         reopens.current.reset() // the cuts were the server's absence, not the stream's
-        reload(w.at, w.audio, w.play)
+        reload(absTime(), audioIndexRef.current, w.play)
       }),
     [reload],
   )
@@ -649,7 +644,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     quietTries.current = 0
     tokenRenewed.current = false
     if (errorNow.current?.text === TOKEN_EXPIRED) tokenRef.current = ''
-    reload(started.current ? lastAbs.current : askedStart.current, audioIndexRef.current, true)
+    reload(absTime(), audioIndexRef.current, true)
   }
   const tryAgainRef = useRef(tryAgain)
   tryAgainRef.current = tryAgain
@@ -664,7 +659,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (!auto) for (const s of source?.segments ?? []) if (t * 1000 < s.startMs) skipped.current.delete(segKey(s))
       // Where the viewer is now, even before the stream gets there: leaving right after a
       // seek out of the buffer (the element still empty) saved the position before it.
-      lastAbs.current = t
+      lastAbs.current = askedStart.current = t
+      setCurrent(t)
       // Saved once the seeking settles (one report after a run of skips), not at the next
       // 10 s tick: a crash or a killed tab right after a skip resumed from before it.
       if (seekReport.current) window.clearTimeout(seekReport.current)
@@ -673,23 +669,17 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       reopens.current.reset()
       const m = modeRef.current
       if (opening.current !== null) {
-        // Not there yet: the file opens at the new place instead.
-        opening.current = askedStart.current = t
-        setCurrent(t)
+        // No stream holds the place: the one on its way (or the one asked for when the
+        // server is back) opens at the new one instead. After an error nothing is on its
+        // way: it is tried again there.
+        opening.current = t
+        if (errorNow.current) reload(t, audioIndexRef.current)
+        else if (m.kind === 'direct' && v.readyState === 0) v.currentTime = t
         return
       }
-      if (m.kind === 'direct') {
-        v.currentTime = t
-        setCurrent(t)
-        return
-      }
-      const rel = t - m.offset
-      if (seeksWithin(v, rel)) {
-        v.currentTime = rel
-        setCurrent(t)
-      } else {
-        reload(t, m.audio)
-      }
+      const rel = m.kind === 'server' ? t - m.offset : t
+      if (m.kind === 'direct' || seeksWithin(v, rel)) v.currentTime = rel
+      else reload(t, m.audio)
     },
     [duration, reload, source],
   )
@@ -711,8 +701,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     started.current = false
     firstLoad.current = true
     resumeWhenBack.current = null
-    opening.current = null
     setAway(false)
+    // Where it goes on from: a watched episode with a position is a rewatch under way, and
+    // resumed, as the apps do; from the start when the position is in the last seconds or
+    // past this file's end. No stream holds it yet, and the element (and the mode) still
+    // say where the last title was.
+    const at = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
+    opening.current = askedStart.current = at
+    modeRef.current = { kind: 'direct' }
+    setCurrent(at)
+    setBuffered(0)
     quietTries.current = 0
     dropQuiet()
     tokenRenewed.current = false
@@ -740,20 +738,18 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       setQuality(qualityRef.current)
     }
     setSkip(null)
-    // A watched episode with a position is a rewatch under way: resume it, as the apps do;
-    // from the start when the position is in the last seconds or past this file's end.
-    const at = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
     // Asked first: a file this browser has no decoder for starts as a conversion, not as
     // "This file cannot be played in this browser".
     canPlayVideo(srcVideo).then((ok) => {
       if (!live) return
       playableRef.current = ok
       setPlayable(ok)
-      const loading = load(at, tracks.audio)
+      // (From where the viewer went meanwhile, if anywhere.)
+      const loading = load(absTime(), tracks.audio)
       const my = loadGen.current
       // Opened while the server was away (its media token could not be had): wait for it.
       loading.catch((e: unknown) => {
-        if (live) loadFailed(e, my, at, tracks.audio, true)
+        if (live) loadFailed(e, my, true)
       })
     })
     api.trickplay(source.id).then((m) => live && setTrick(m)).catch(() => undefined)
@@ -818,7 +814,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // A jump nobody asked for (no seek): a server stream that ran out. Neither shown nor
       // reported (it would mark the episode watched); 'ended' follows and reopens it.
       if (!clock.current.tick(v, m.kind === 'server')) return
-      if (opening.current !== null) return // the element's 0:00, not the viewer's place
+      if (opening.current !== null) return // the element's time, not the viewer's place
       const t = absTime()
       reopens.current.progress(t) // real playback: far enough past a reopening, it recovered
       setCurrent(t)
@@ -849,6 +845,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (stallTimer != null) window.clearTimeout(stallTimer)
       stallTimer = null
     }
+    // The file's header is in: it goes to the place it was opened for (a browser may have
+    // dropped it, set before this), and holds it from here on.
+    const onHeader = () => {
+      const to = opening.current
+      if (to === null || modeRef.current.kind !== 'direct' || v.readyState < 1) return
+      opening.current = null
+      if (Math.abs(v.currentTime - to) > 0.01) v.currentTime = to
+    }
     const onStall = () => {
       stallTimer = null
       if (v.paused) return
@@ -856,9 +860,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // renewed; the file gone, said. Served, the stream is opened again where it was, as
       // a cut is, and said after a few in a row.
       askServer(() => {
-        const at = Math.max(absTime(), askedStart.current)
+        const at = absTime()
         if (reopens.current.used >= MAX_REOPENS) {
-          lastAbs.current = at
+          opening.current = at
           report(true, at)
           return STOPPED_SENDING
         }
@@ -895,6 +899,20 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       endWait()
       tokenRenewed.current = false // the token in use works: a later refusal may be renewed again
       quietTries.current = 0 // and a later refusal is asked again quietly from a fresh count
+      // A stream that had been given up went on by itself (a link that only lost packets for
+      // a while): the wait is over, and so is what was said about it. It went back to where
+      // it had stopped once the server was looked at again, up to 15 s later. Where the
+      // viewer went meanwhile is gone to.
+      const to = opening.current
+      if (to === null || !(resumeWhenBack.current || quietTimer.current !== null || errorNow.current)) return
+      resumeWhenBack.current = null
+      dropQuiet()
+      setAway(false)
+      setError(null)
+      opening.current = null
+      const m = modeRef.current
+      const here = (m.kind === 'server' ? m.offset : 0) + v.currentTime
+      if (Math.abs(to - here) > 1) seekTo(to)
     }
     // A server stream (transcode or remux) that ended or dropped well before the end of
     // the file is a lost connection, not the end: the server ends a stream nobody read for
@@ -911,14 +929,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const e = streamEnded(m, clock.current.playedTo, duration, reopens.current.used)
       if (e.kind === 'end' || m.kind !== 'server') return 'end'
       if (e.kind === 'lost') {
-        lastAbs.current = e.at
+        opening.current = askedStart.current = e.at
         report(true, e.at)
         const my = loadGen.current
         // Cut again and again: by a server that went away (it is waited for), or not.
         void connection.check().then((up) => {
           if (my !== loadGen.current) return
           if (up) setError('The connection to the server keeps dropping. Try again.')
-          else waitForServer(e.at, m.audio, true)
+          else waitForServer(true)
         })
         return 'lost'
       }
@@ -936,7 +954,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       playableRef.current = false
       setPlayable(false)
       // From where it was, or, when it never started, from where it was meant to.
-      reload(Math.max(absTime(), askedStart.current), audioIndexRef.current, true)
+      reload(absTime(), audioIndexRef.current, true)
       return true
     }
     // A picture that never comes: a browser with no decoder for a file's video but one for
@@ -961,8 +979,6 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
      */
     const askServer = (served: (length: number | null) => string | null, failedStream = false) => {
       const my = loadGen.current
-      const at = Math.max(absTime(), askedStart.current)
-      const audio = audioIndexRef.current
       const play = !v.paused || meantToPlay.current
       // The stream that failed, when it was the server's (a conversion or a remux refused:
       // its own answer says why); else the file itself, which says whether the server is
@@ -970,24 +986,30 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // taken for one this browser could not play (WP-5), and a busy remux was converted
       // instead, a dearer job for a busy server (WP-6).
       const server = failedStream && modeRef.current.kind === 'server' && !!v.src
+      // The stream is given up: it holds the viewer's place no longer.
+      const gone = () => {
+        opening.current ??= absTime()
+      }
       lookAtStream(server ? v.src : api.streamUrl(source.id, tokenRef.current), server).then((look) => {
         if (my !== loadGen.current) return // a newer load replaced this stream meanwhile
         if (look.kind === 'away') {
           void connection.check().then((up) => {
             if (my !== loadGen.current) return
-            if (up) later(at, audio, play, NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
-            else waitForServer(at, audio, play)
+            gone()
+            if (up) later(play, NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
+            else waitForServer(play)
           })
           return
         }
+        gone()
         if (look.kind === 'expired') {
           if (tokenRenewed.current) return setError(TOKEN_EXPIRED)
           tokenRenewed.current = true
           tokenRef.current = '' // the load asks for a new one
-          reload(at, audio, play)
+          reload(absTime(), audioIndexRef.current, play)
           return
         }
-        if (look.kind === 'busy') return later(at, audio, play, look.waitSec, look.words)
+        if (look.kind === 'busy') return later(play, look.waitSec, look.words)
         if (look.kind === 'refused') return setError(look.words, look.final ? 'final' : 'other')
         const text = served(look.length)
         if (text) setError(text)
@@ -1011,6 +1033,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (code === 2 && reconnect() !== 'end') return
       if (code === 3 && cutMidFragment()) return
       if (code === 3 && convertInstead()) return
+      opening.current ??= absTime()
       if (code === 2 && modeRef.current.kind === 'direct') {
         // The file itself, cut off (the server went away, or the link's token ran out at a
         // seek): asked about, before giving up on it. Another size than the file opened is
@@ -1049,6 +1072,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('timeupdate', lookForPicture)
     v.addEventListener('seeking', dropSkipTimer)
     v.addEventListener('ratechange', dropSkipTimer)
+    v.addEventListener('loadedmetadata', onHeader)
     v.addEventListener('timeupdate', onTime)
     v.addEventListener('play', onPlay)
     v.addEventListener('pause', onPause)
@@ -1068,6 +1092,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       v.removeEventListener('timeupdate', lookForPicture)
       v.removeEventListener('seeking', dropSkipTimer)
       v.removeEventListener('ratechange', dropSkipTimer)
+      v.removeEventListener('loadedmetadata', onHeader)
       v.removeEventListener('timeupdate', onTime)
       v.removeEventListener('play', onPlay)
       v.removeEventListener('pause', onPause)
@@ -1157,7 +1182,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
 
   // ---- chapters ----
   const chapters = useMemo(() => chaptersOf(source, duration), [source, duration])
-  const chapter = chapterAt(chapters, current)
+  const chapter = chapterAt(chapters, shown)
   const goToChapter = (c: ChapterMark) => {
     setMenu('none')
     seekTo(c.start)
@@ -1192,7 +1217,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     reopens.current.reset()
     setAudioIndex(idx)
     setMenu('none')
-    reload(absTime(), idx)
+    if (!resumeWhenBack.current) reload(absTime(), idx) // (else it goes on with it when the server is back)
     lastReport.current = 0
   }
   const changeQuality = (q: Quality) => {
@@ -1201,7 +1226,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     setQuality(q)
     setMenu('none')
     reopens.current.reset() // a new stream the viewer asked for: a fresh start
-    reload(absTime(), audioIndex)
+    if (!resumeWhenBack.current) reload(absTime(), audioIndex)
   }
   const qualities: Quality[] = offeredQualities(playable, srcHeight)
   const changeSub = (idx: number | null) => {
@@ -1232,7 +1257,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           {advisories.length > 0 && <span>{advisories.join(', ')}</span>}
         </div>
       )}
-      {skip && (
+      {skip && tracksOf === item.id && (
         <button className="btn btn--white player__skip" onClick={() => seekTo(skip.endMs / 1000)}>
           {skip.type === 'intro' ? 'Skip intro' : 'Skip outro'}
         </button>
@@ -1273,7 +1298,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       )}
 
       <div className="player__controls" onClick={(e) => e.stopPropagation()}>
-        <SeekBar sourceId={source.id} duration={duration} current={current} buffered={buffered} segments={source.segments ?? []} chapters={chapters} trick={trick} onSeek={seekTo} />
+        <SeekBar sourceId={source.id} duration={duration} current={shown} buffered={buffered} segments={source.segments ?? []} chapters={chapters} trick={trick} onSeek={seekTo} />
         <div className="controls">
           <button className="controls__btn" onClick={() => seekTo(absTime() - 10)} aria-label="Back 10 seconds">
             <IconReplay10 size={26} />
@@ -1291,7 +1316,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
             <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => { setVolume(Number(e.target.value)); setMuted(false) }} aria-label="Volume" />
           </div>
           <div className="controls__time">
-            {fmt(current)} / {fmt(duration)}
+            {fmt(shown)} / {fmt(duration)}
           </div>
           {chapters.length > 0 ? (
             <div className="controls__chapters">

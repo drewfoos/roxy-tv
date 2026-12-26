@@ -10,10 +10,13 @@ vi.mock('../api/client', async () => (await import('./fakeServer')).client)
 vi.mock('./subtitles', async () => (await import('./fakeServer')).subtitles)
 vi.mock('./canPlay', () => ({ canPlayVideo: async () => true }))
 
-import { Player } from './Player'
+import { act } from 'react'
+import { connection } from '../api/connection'
+import { BUSY_WAIT_SEC } from './look'
+import { Player, STALL_MS, WAITING_FOR_SERVER } from './Player'
 import { FakeVideo } from './fakeVideo'
 import { server } from './fakeServer'
-import { begin, comes, end, episode, film, key, leave, open, plays, really, say, seen } from './playerWorld'
+import { answer, begin, comes, end, episode, film, key, leave, open, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 beforeEach(begin)
 afterEach(end)
@@ -47,5 +50,214 @@ describe('a seek inside a stream the server makes', () => {
     await say()
     expect(film().opened).toHaveLength(1)
     expect(really()).toBe(290)
+  })
+})
+
+// Where the viewer is was read from the element also while no stream held the place yet: a
+// new item's before its file was asked for, a file's before its header was in, a lost
+// stream's after it was given up. It said 0:00 then, or the last episode's place.
+describe('the place while no stream holds it yet', () => {
+  it('an episode that goes on from 3:20 says so from the first moment', async () => {
+    server.quick = false
+    await open(Player, episode('a', { at: 200 }))
+    expect(seen()).toMatchObject({ time: 200, skip: null })
+    await answer() // its token: the file is asked for
+    await say()
+    expect(seen()).toMatchObject({ time: 200, skip: null })
+    await comes()
+    expect(really()).toBe(200)
+    expect(seen().time).toBe(200)
+  })
+
+  it('the next episode says its own place, not 0:00 nor the last one\'s', async () => {
+    for (const quality of ['original', 480] as const) {
+      prefs.set({ quality })
+      await open(Player, episode('a', { at: 480 }))
+      await comes()
+      await plays(20)
+      expect(seen().time).toBe(500)
+      server.quick = false
+      await turnTo(episode('b', { at: 120 }))
+      expect(seen(), String(quality)).toMatchObject({ time: 120, skip: null })
+      await say()
+      expect(seen(), String(quality)).toMatchObject({ time: 120, skip: null })
+      await answer()
+      await say()
+      await comes()
+      expect(really(), String(quality)).toBe(120)
+      expect(seen().time, String(quality)).toBe(120)
+      expect(server.saved.filter((r) => r.item === 'b')).toEqual([])
+      await end()
+      begin()
+    }
+  })
+
+  // It opened the next episode at the last one's place, plus ten seconds.
+  it('a skip made at once on the next episode is from its own place', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 480 }))
+    await comes()
+    server.quick = false
+    await turnTo(episode('b', { at: 120 }))
+    key('ArrowRight')
+    await say()
+    key('ArrowRight')
+    expect(seen().time).toBe(140)
+    await answer()
+    await say()
+    await comes()
+    expect(film().src).toContain('/src-b/')
+    expect(really()).toBe(140)
+  })
+
+  it('another quality picked at once on the next episode goes on from its own place', async () => {
+    await open(Player, episode('a', { at: 480 }))
+    await comes()
+    server.quick = false
+    await turnTo(episode('b', { at: 120 }))
+    await pick('Settings', '720p')
+    await answer()
+    await say()
+    await comes()
+    expect(film().src).toContain('height=720')
+    expect(really()).toBe(120)
+  })
+
+  // A remux begins at the keyframe before the place, and its element at 0: each press was
+  // counted from that keyframe, so quick presses went nowhere (keyframes 10 s apart).
+  it('skips made before a remux shows anything are each ten seconds on', async () => {
+    await open(Player, episode('a', { at: 205, codec: 'ac3' }))
+    await comes()
+    await plays(5) // (from its keyframe at 200)
+    for (let i = 1; i <= 4; i++) {
+      key('ArrowRight')
+      await settle()
+      await say()
+      expect(seen().time).toBe(205 + 10 * i)
+    }
+    await comes()
+    expect(film().src).toContain('start=245')
+  })
+
+  describe('with the stream lost', () => {
+    const lose = async () => {
+      server.up = false
+      act(() => film().fail(2))
+      await say()
+    }
+    const back = async () => {
+      server.up = true
+      await act(async () => { await connection.check() })
+      await settle()
+      await say()
+      await comes()
+    }
+
+    // It went on where the file had been opened, when that was further on.
+    it('goes on where it was after a seek back', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes()
+      for (let i = 0; i < 5; i++) key('ArrowLeft')
+      await say()
+      film().data(60)
+      await say()
+      await plays(10)
+      expect(seen().time).toBe(560)
+      await lose()
+      expect(seen().notes).toContain(WAITING_FOR_SERVER)
+      await back()
+      expect(really()).toBe(560)
+      expect(seen()).toMatchObject({ time: 560, notes: '', button: 'Pause' })
+    })
+
+    it('a seek made meanwhile is where it goes on', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes()
+      await lose()
+      for (let i = 0; i < 5; i++) key('ArrowRight')
+      expect(seen().time).toBe(650)
+      await back()
+      expect(really()).toBe(650)
+      expect(seen().time).toBe(650)
+    })
+
+    it('another sound or quality picked meanwhile is what it goes on with', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes()
+      await lose()
+      await pick('Audio and subtitles', 'English')
+      await say()
+      expect(seen().notes).toContain(WAITING_FOR_SERVER)
+      await back()
+      expect(film().src).toContain('/remux?start=600&audio=2')
+    })
+
+    it('a seek made while a refused stream is asked for again is where it opens', async () => {
+      prefs.set({ quality: 480 })
+      await open(Player, episode('a', { at: 600 }))
+      server.status = 503 // every conversion place taken
+      act(() => film().fail(4))
+      await say()
+      server.status = 200
+      key('ArrowRight')
+      expect(seen().time).toBe(610)
+      await wait(BUSY_WAIT_SEC * 1000)
+      await say()
+      await comes()
+      expect(really()).toBe(610)
+    })
+
+    it('a seek made while the server is asked about a stall is where it opens', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes(10)
+      await plays(10)
+      let answers: (() => void)[] = []
+      vi.stubGlobal('fetch', () => new Promise((ok) => answers.push(() => ok({ ok: true, status: 200, headers: new Headers(), json: async () => ({ status: 'ok' }) }))))
+      await wait(STALL_MS)
+      expect(answers).toHaveLength(1)
+      key('ArrowRight')
+      await say()
+      answers.splice(0).forEach((go) => go())
+      await settle()
+      expect(seen().time).toBe(620)
+      await say()
+      await comes()
+      expect(really()).toBe(620)
+    })
+
+    it('a stream that goes on by itself while it is to be asked for again is left alone', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes(10)
+      await plays(10)
+      server.status = 503
+      await wait(STALL_MS - 4000) // (it ran out of picture five seconds ago)
+      server.status = 200
+      film().data(60)
+      await say()
+      await plays(10)
+      await wait(BUSY_WAIT_SEC * 1000)
+      expect(film().opened).toHaveLength(1)
+      expect(seen()).toMatchObject({ time: 620, error: null })
+    })
+
+    // A link that only dropped packets: the stream goes on by itself before the server is
+    // looked at again, up to 15 s later. It then went back to where it had stopped.
+    it('a stream that goes on by itself is left alone when the server is back', async () => {
+      await open(Player, episode('a', { at: 600 }))
+      await comes(10)
+      await plays(10)
+      server.up = false
+      await wait(STALL_MS)
+      expect(seen().notes).toContain(WAITING_FOR_SERVER)
+      film().data(60)
+      await say()
+      await plays(10)
+      expect(seen()).toMatchObject({ time: 620, notes: '' })
+      server.up = true
+      await act(async () => { await connection.check() })
+      await say()
+      expect(film().opened).toHaveLength(1)
+      expect(seen().time).toBe(620)
+    })
   })
 })
