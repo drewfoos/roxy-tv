@@ -220,6 +220,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs },
             play = { tracks, index, from -> music.play(tracks, index, from = from) }, shuffle = music::playShuffled, playNext = music::playNext, playLast = music::playLast,
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
+            gaveWay = { music.gaveWay.value },
         )
     }
     // The menus of the music's side (music/Menus.kt): what they say in passing, the window
@@ -300,7 +301,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         pages.navigate(to) { launchSingleTop = true }
         musicGoTo = null
     }
-    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { music.pause(); playerOpen = false; sheet.close(); names.close() } }
+    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { playerOpen = false; sheet.close(); names.close() } }
+    // At every opening, and when a docked video is brought back to the front: music asked for before that and still on its way does not end it.
+    LaunchedEffect(dock.request?.key, dock.mini) { if (dock.isOpen && !dock.mini) music.giveWay() }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
     // The music's bar lies on the bottom bar, and so does a remote's while one is chosen: the tab pages end above them.

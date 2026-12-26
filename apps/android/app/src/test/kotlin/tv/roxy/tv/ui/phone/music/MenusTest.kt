@@ -67,7 +67,10 @@ class MenusTest {
         play = { list, i, of -> did += "play " + ids(list) + " from " + i + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
         shuffle = { list, of -> did += "shuffle " + ids(list) + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
         playNext = { did += "next " + ids(it) }, playLast = { did += "last " + ids(it) },
+        gaveWay = { videos },
     )
+    /** The videos opened so far: each takes the sound (MusicPlayer.gaveWay). */
+    private var videos = 0
     private val sheet = SheetHost()
     private val names = NameHost()
     private val toast = ToastHost()
@@ -170,6 +173,38 @@ class MenusTest {
         menus.song(a).choose("Start radio")
         assertEquals(listOf("radio of track:a x50", "play abc from 0 of nothing"), did)
         assertEquals("Radio started: 3 songs", said())
+    }
+
+    @Test fun songsThatComeAfterAVideoWasOpenedDoNotStartOverIt() {
+        // On a slow line: a radio is asked for, nothing comes, an episode is started; then the songs are there.
+        val line = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = object : MusicActions by server {
+            override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> { line.await(); return three }
+        }
+        val waiting = MusicMenus(hands, sheet, names, toast, go, slow, scope)
+        waiting.song(a).choose("Start radio")
+        val tile = waiting.songsOf("Morning light", "Kite", PlayedFrom.album("al1"), play = true) { line.await(); three }
+        for (entry in listOf("Play", "Shuffle", "Add to queue")) tile.choose(entry)
+        videos++
+        line.complete(Unit)
+        assertEquals("the video plays on: only what starts nothing was done", listOf("last abc"), did)
+        assertEquals("3 songs added to the queue", said())
+
+        // And asked for with the video there already: a song that starts takes its place, as it always has.
+        did.clear()
+        menus.song(a).choose("Start radio")
+        assertEquals(listOf("radio of track:a x50", "play abc from 0 of nothing"), did)
+    }
+
+    @Test fun aRadioThatWasNotStartedSaysSo() {
+        val line = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = object : MusicActions by server {
+            override suspend fun radio(of: RadioOf, limit: Int): List<MusicTrack> { line.await(); return three }
+        }
+        MusicMenus(hands, sheet, names, toast, go, slow, scope).song(a).choose("Start radio")
+        videos++
+        line.complete(Unit)
+        assertEquals(emptyList<String>() to "The music was not started: a video plays", did.toList() to said())
     }
 
     @Test fun anEmptyRadioOrOneThatCouldNotBeMadeLeavesTheQueueAsItIs() {

@@ -66,6 +66,8 @@ class PlayerHands(
     val clear: () -> Unit = {},
     val setShuffle: (Boolean) -> Unit = {},
     val cycleRepeat: () -> Unit = {},
+    /** How many videos have taken the sound (MusicPlayer.gaveWay): another count than when songs were asked for, and they came too late to be started. */
+    val gaveWay: () -> Int = { 0 },
 )
 
 /** The player's hands, for any page of the music's side. */

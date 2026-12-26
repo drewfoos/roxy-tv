@@ -41,6 +41,7 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -84,6 +85,9 @@ class MusicService : MediaLibraryService() {
 
     /** Follows whether the server answers, for what the player says while it is away. */
     private var serverWatch: Job? = null
+
+    /** Follows the videos that take the sound, for music that waits for the server. */
+    private var videoWatch: Job? = null
 
     /** Follows the levelling setting while the service lives. */
     private var levelling: Job? = null
@@ -331,6 +335,8 @@ class MusicService : MediaLibraryService() {
         val recovery = Recovery(now = android.os.SystemClock::elapsedRealtime)
         // The server back: the next time it goes away, the songs not on the phone that are passed over are said again.
         serverWatch = app.scope.launch { app.server.online.collect { if (it) recovery.serverHere() } }
+        // A video opened meanwhile has the sound: the music does not start over it when the server is back.
+        videoWatch = app.scope.launch { app.musicPlayer.gaveWay.drop(1).collect { recovery.giveWay() } }
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (!isPlaying) return
@@ -362,7 +368,8 @@ class MusicService : MediaLibraryService() {
                     val next = player.nextMediaItemIndex
                     // Away: the next song of the queue that is on the phone, which the music goes on to (OM-1).
                     val nextKept = if (there) null else nextKeptIndex(player.mediaItemCount, index, round = player.repeatMode == Player.REPEAT_MODE_ALL) { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }
-                    val step = recovery.gaveUp(index, song.mediaId, at, playing, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode), nextKept = nextKept)
+                    // (Paused while the server was asked, by the listener or for a video: it is not meant to play any more.)
+                    val step = recovery.gaveUp(index, song.mediaId, at, playing && player.playWhenReady, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode), nextKept = nextKept)
                     Timber.i("music: the server is %s: %s", if (there) "there" else "away", step::class.simpleName)
                     // With no network at all there is no server to blame (OA-6).
                     val hasNetwork = app.server.hasNetwork.value
@@ -486,6 +493,8 @@ class MusicService : MediaLibraryService() {
         asking = null
         serverWatch?.cancel()
         serverWatch = null
+        videoWatch?.cancel()
+        videoWatch = null
         levelling?.cancel()
         levelling = null
         hearting?.cancel()

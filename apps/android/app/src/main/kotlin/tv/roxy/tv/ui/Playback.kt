@@ -176,7 +176,7 @@ suspend fun playItem(context: Context, item: Item, fromStart: Boolean = false, s
     Timber.i("play %s item=%s source=%s start=%ds local=%s", req.item.displayLabel, req.item.id, req.sourceId, req.startSeconds, req.local)
     val intent = PlayerActivity.intent(context, req, app.prefs.settings.value)
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) // started from the command poll, not a screen
-    startVideo(context, intent, holdMusic = app.musicPlayer::pause)
+    startVideo(context, intent, holdMusic = app.musicPlayer::giveWay)
     return Result.success(Unit)
 }
 

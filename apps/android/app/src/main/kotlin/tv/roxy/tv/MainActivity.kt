@@ -620,6 +620,7 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
             play = { tracks, index, from -> music.play(tracks, index, from = from); openPlaying() }, shuffle = { tracks, from -> music.playShuffled(tracks, from); openPlaying() },
             playNext = music::playNext, playLast = music::playLast,
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
+            gaveWay = { music.gaveWay.value },
         )
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { nav.navigate(Route.MusicAlbum(it)) }, artist = { nav.navigate(Route.MusicArtist(it)) })
         tv.roxy.tv.ui.tv.TvMusicHands(

@@ -36,6 +36,13 @@ class PlayerLayerWiringTest {
         assertTrue("nothing opens the dock past it", Regex("""dock\.open\(""").findAll(root).count() == 2) // this rule's, and an old stack's page (below)
     }
 
+    // Music asked for before a video and still on its way (GivesWayTest, MenusTest) closed the video when it came.
+    @Test fun everyWayAVideoComesToTheFrontTakesTheSound() {
+        assertTrue("opened, or brought back from the dock", "LaunchedEffect(dock.request?.key, dock.mini) { if (dock.isOpen && !dock.mini) music.giveWay() }" in root)
+        assertTrue("the menus' songs know it", "gaveWay = { music.gaveWay.value }," in root)
+        assertTrue("and the TV's", "gaveWay = { music.gaveWay.value }," in source("MainActivity.kt") && "startVideo(context, intent, holdMusic = app.musicPlayer::giveWay)" in source("ui/Playback.kt"))
+    }
+
     // Leaving the app by Back is leaving it as the Home gesture does: a playing video goes on in the floating window.
     @Test fun backOnTheFirstPageWithAVideoPlayingInTheDockIsTheFloatingWindow() {
         assertTrue("BackHandler(enabled = dock.isOpen && dock.mini && entry != null && nav.previousBackStackEntry == null && linkActivity?.pipSupported == true && linkActivity.pipArmed) {\n                linkActivity?.enterPip()\n            }" in root)

@@ -190,6 +190,12 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
         return false
     }
 
+    /** A video was opened while the server is waited for: the music does not go on by itself any more (it waits for Play, as after any video). */
+    fun giveWay() {
+        resumeWhenBack = false
+        waitingSince = null
+    }
+
     /** The server answers again: where to play on from, if the player was playing when it went away and that was not too long ago (asked once). */
     fun serverBack(): Stalled? {
         val since = waitingSince

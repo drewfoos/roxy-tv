@@ -440,8 +440,20 @@ class MusicMenus(
         else SheetEntry("Keep on the phone") { with(tracks, { n -> keepingWords(songs(n), k.waitsNow()) }) { k.keep(it, group) } }
     }
 
-    /** Reads the songs and does [what] with them, saying [said] of it; a failed read is said instead, and nothing done. */
-    private fun with(tracks: suspend () -> List<MusicTrack>, said: ((Int) -> String)? = null, what: (List<MusicTrack>) -> Unit) {
+    /**
+     * Whether songs asked for when [asked] videos had been opened come too late to be started:
+     * one was opened since, and it plays on (on the phone a song that starts closes the
+     * video: on a slow line a mix pressed a while ago ended the episode started after it).
+     */
+    private fun tooLate(asked: Int): Boolean = (hands.gaveWay() != asked).also { if (it) toast.show("The music was not started: a video plays") }
+
+    /**
+     * Reads the songs and does [what] with them, saying [said] of it; a failed read is said
+     * instead, and nothing done. [starts]: it starts the music, so it is not done over a video
+     * opened meanwhile ([tooLate]).
+     */
+    private fun with(tracks: suspend () -> List<MusicTrack>, said: ((Int) -> String)? = null, starts: Boolean = false, what: (List<MusicTrack>) -> Unit) {
+        val asked = hands.gaveWay()
         scope.launch {
             val t = try {
                 tracks()
@@ -451,7 +463,7 @@ class MusicMenus(
                 toast.show("That could not be read from the server")
                 return@launch
             }
-            if (t.isEmpty()) return@launch
+            if (t.isEmpty() || (starts && tooLate(asked))) return@launch
             what(t)
             // Songs, each once: the queue and the phone take a song once (a list can hold one twice).
             said?.let { toast.show(it(t.distinctBy { s -> s.id }.size)) }
@@ -464,6 +476,7 @@ class MusicMenus(
      * one, or one that could not be made, leaves the queue as it is.
      */
     fun radio(of: RadioOf) {
+        val asked = hands.gaveWay()
         scope.launch {
             val r = try {
                 server.radio(of)
@@ -473,7 +486,7 @@ class MusicMenus(
                 toast.show("The radio could not be made")
                 return@launch
             }
-            if (r.isEmpty()) return@launch
+            if (r.isEmpty() || tooLate(asked)) return@launch
             hands.play(r, 0, null)
             toast.show("Radio started: " + songs(r.size))
         }
@@ -670,8 +683,8 @@ class MusicMenus(
         title, subtitle,
         buildList {
             if (play) {
-                add(SheetEntry("Play") { with(tracks) { hands.play(it, 0, from) } })
-                add(SheetEntry("Shuffle") { with(tracks) { hands.shuffle(it, from) } })
+                add(SheetEntry("Play") { with(tracks, starts = true) { hands.play(it, 0, from) } })
+                add(SheetEntry("Shuffle") { with(tracks, starts = true) { hands.shuffle(it, from) } })
             }
             add(SheetEntry("Play next") { with(tracks, { n -> if (n == 1) "Playing next" else songs(n) + " playing next" }) { hands.playNext(it) } })
             add(SheetEntry("Add to queue") { with(tracks, { n -> if (n == 1) "Added to the queue" else songs(n) + " added to the queue" }) { hands.playLast(it) } })

@@ -391,6 +391,30 @@ class MusicPlayer(
 
     fun pause() { controller?.pause() }
 
+    private val _gaveWay = MutableStateFlow(0)
+
+    /**
+     * How many times a video took the sound ([giveWay]). Music that starts only after a wait
+     * (the server back, songs that had to be asked for) looks at it: another count than when
+     * the wait began, and a video was opened since, which is what is wanted now.
+     */
+    val gaveWay: StateFlow<Int> = _gaveWay
+
+    /**
+     * A video is opened, or brought back to the front: the music stops for it, and what was
+     * still to start music does not. A pause alone was not enough of that: a song pressed
+     * while the player's service was starting began over the video, and the music that had
+     * lost the server went on when it was back, up to nine minutes later. On the phone a song
+     * that starts closes the video, so either ended what was being watched.
+     */
+    fun giveWay() {
+        _gaveWay.value++
+        when {
+            controller != null -> pause()
+            connecting != null -> waiting += { it.pause() } // after the song pressed before it: in the player, waiting for Play
+        }
+    }
+
     /**
      * The next song (a press always moves on, also on repeat-one), around the end when the
      * queue repeats. A paused player stays paused on it.
