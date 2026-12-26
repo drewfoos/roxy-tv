@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Item } from '../api/types'
 
@@ -18,7 +18,9 @@ const api = vi.hoisted(() => ({
   imageUrl: () => '',
 }))
 vi.mock('../api/client', () => ({ api, px: (n: number) => n, ApiError: class extends Error {} }))
-vi.mock('../player/Player', () => ({ Player: () => null }))
+/** What the page gave the player last. */
+const player = vi.hoisted(() => ({ props: null as null | { item: { id: string }; onNext: () => void; onEnded: () => void } }))
+vi.mock('../player/Player', () => ({ Player: (props: never) => ((player.props = props), null) }))
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 
@@ -64,5 +66,39 @@ describe('the watch page', () => {
   it('shows a date it cannot read as it came', async () => {
     await show(film('unknown'))
     expect(host.querySelector('.watch__date')?.textContent).toBe('Released on unknown')
+  })
+
+  // The episode plays on until the next one's facts are in, seconds on a slow link: each
+  // press meanwhile put the same page into the history once more, and Back did nothing.
+  it('goes to the next episode once, however often it is asked for, and Back comes back', async () => {
+    const ep = (id: string, n: number): Item => ({ id, type: 'episode', title: id, seriesId: 's', seasonNumber: 1, episodeNumber: n, mediaSources: [{ id: 'src-' + id, streams: [] }] }) as unknown as Item
+    const eps = [ep('e1', 1), ep('e2', 2)]
+    let let2: () => void = () => undefined
+    api.allItems.mockResolvedValue({ items: eps } as never)
+    api.item.mockImplementation((id: string) => (id === 'e2' ? new Promise((ok) => (let2 = () => ok(eps[1]))) : Promise.resolve(id === 'e1' ? eps[0] : { id: 's', type: 'series', title: 'S' })))
+    let back: () => void = () => undefined
+    const Back = () => {
+      const nav = useNavigate()
+      back = () => nav(-1)
+      return null
+    }
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/watch/e1']}>
+          <Back />
+          <Routes>
+            <Route path="/watch/:id" element={<Watch />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => {})
+    for (const ask of ['onNext', 'onNext', 'onEnded'] as const) await act(async () => player.props![ask]())
+    expect(player.props!.item.id).toBe('e1')
+    await act(async () => let2())
+    expect(player.props!.item.id).toBe('e2')
+    await act(async () => back())
+    await act(async () => {})
+    expect(player.props!.item.id).toBe('e1')
   })
 })

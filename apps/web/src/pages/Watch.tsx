@@ -59,6 +59,11 @@ export function Watch() {
 
   const at = siblings.findIndex((e) => e.id === item.id)
   const next = at >= 0 ? (siblings.slice(at + 1).find(isPlayable) ?? null) : null
+  // Once: this one plays on until the next one's facts are in, and is asked again meanwhile
+  // (Next pressed twice, or its end reached). Each time put that page into the history again.
+  const toNext = (replace: boolean) => {
+    if (next && next.id !== id) nav(`/watch/${next.id}`, { replace })
+  }
   const prev = at > 0 ? (siblings.slice(0, at).reverse().find(isPlayable) ?? null) : null
   const rating = item.officialRating ?? series?.officialRating
   const movie = isMovie(item)
@@ -72,7 +77,7 @@ export function Watch() {
     <div className="page">
       <TopBar />
       <div className="watch__band">
-        <Player item={item} series={series} next={next} onNext={() => next && nav(`/watch/${next.id}`)} onEnded={() => next && nav(`/watch/${next.id}`, { replace: true })} />
+        <Player item={item} series={series} next={next} onNext={() => toNext(false)} onEnded={() => toNext(true)} />
       </div>
       <div className="watch">
         <div>
