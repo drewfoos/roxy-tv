@@ -168,6 +168,8 @@ export class StreamClock {
   /** The element's time the stream really played to. */
   playedTo = 0
   private last = 0
+  /** Where it jumped to, until it moves on from there. */
+  private jumpedTo: number | null = null
 
   /** A jump larger than normal playback makes between two readings, with no seek. */
   jumped(v: VideoClock): boolean {
@@ -180,8 +182,10 @@ export class StreamClock {
    * second-guessed (the browser reads the file itself and seeks in it).
    */
   tick(v: VideoClock, server: boolean): boolean {
-    const jump = server && this.jumped(v)
+    const still = v.currentTime === this.jumpedTo // (said again where it jumped to: nothing played)
+    const jump = server && !v.seeking && (still || this.jumped(v))
     this.last = v.currentTime
+    this.jumpedTo = jump ? v.currentTime : null
     if (jump) return false
     this.playedTo = v.currentTime
     return true
@@ -196,6 +200,7 @@ export class StreamClock {
   reset(v: VideoClock): void {
     this.playedTo = v.currentTime
     this.last = v.currentTime
+    this.jumpedTo = null
   }
 }
 

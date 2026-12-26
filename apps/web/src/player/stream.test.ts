@@ -224,6 +224,18 @@ describe('StreamClock', () => {
     expect(reopenAt({ kind: 'server', audio: null, offset: 0 }, c.playedTo, 600, 0)).toBeCloseTo(13)
   })
 
+  // The browser says the time every quarter of a second and once more at the end: two said
+  // at the jump made it the viewer's place, and the episode watched.
+  it('does not take it said twice for playback either, and one that plays on from a jump it does', () => {
+    const c = new StreamClock()
+    play(c, 0, 13)
+    for (let i = 0; i < 3; i++) expect(c.tick(video(600), true)).toBe(false)
+    expect(c.playedTo).toBeCloseTo(13)
+    expect(c.pauseIsReal(video(600), true)).toBe(false)
+    expect(c.tick(video(600.25), true)).toBe(true) // (a clock that was not read for a while)
+    expect(c.playedTo).toBeCloseTo(600.25)
+  })
+
   it('takes a seek (and anything during it) as the new position', () => {
     const c = new StreamClock()
     play(c, 0, 5)
