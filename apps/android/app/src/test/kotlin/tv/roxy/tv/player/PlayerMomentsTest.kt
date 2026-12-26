@@ -157,4 +157,98 @@ class PlayerMomentsTest {
         assertNull(w.session.osd)
         w.shows(302.0)
     }
+
+    // ---- back in a conversion ----
+
+    /** At [at], in a 480p conversion that was asked to begin at [begins]. */
+    private fun converted(begins: Int, at: Double): PlayerWorld {
+        val w = playing(start = begins - 1)
+        w.session.actions.setQuality("480"); w.quiet()
+        assertEquals(begins.toDouble(), w.askedAt, 0.05)
+        w.plays(at - begins)
+        w.shows(at)
+        return w
+    }
+    private fun PlayerWorld.seeksToldMpv() = lib.told().count { it == "seek" }
+
+    // 2026-12-26, on a phone: 480p picked at 0:18, and "Back 10 seconds" went back to 0:18,
+    // every time. A conversion holds nothing from before it began.
+    @Test fun backPastAConversionsBeginningIsANewConversion() {
+        val w = converted(begins = 18, at = 20.0)
+        w.session.actions.seekBy(-10); w.quiet()
+        w.shows(10.0, "at once")
+        assertEquals("${w.mpv.asked}", 10.0, w.askedAt, 0.2)
+        w.session.actions.seekBy(-10); w.quiet()
+        assertEquals("and again, before that one is there: ${w.mpv.asked}", 0.0, w.askedAt, 0.2)
+        assertEquals("nothing for mpv to seek", 0, w.seeksToldMpv())
+        w.plays(3.0)
+        w.shows(3.0)
+        assertEquals("${w.mpv.asked}", 4, w.mpv.asked.size)
+    }
+
+    @Test fun backInsideAConversionIsASeekInIt() {
+        val w = converted(begins = 600, at = 625.0)
+        w.session.actions.seekBy(-10); w.quiet(); w.idle(600)
+        w.shows(615.0)
+        assertEquals("one seek, no new conversion: ${w.mpv.asked}", 1 to 2, w.seeksToldMpv() to w.mpv.asked.size)
+        // Just before its first picture is its first picture: not worth another conversion.
+        w.session.actions.seekTo(599.8); w.quiet(); w.idle(600)
+        w.shows(600.0)
+        assertEquals("${w.mpv.asked}", 2 to 2, w.seeksToldMpv() to w.mpv.asked.size)
+    }
+
+    // What lies behind the picture is held by its size (16 or 32 MiB): 15 s of 480p, less of
+    // a high bitrate, minutes of a low one.
+    @Test fun howFarBackAConversionCanBeSoughtIsWhatMpvHolds() {
+        val w = playing(start = 599)
+        w.mpv.behind = 5.0
+        w.session.actions.setQuality("480"); w.quiet()
+        w.plays(40.0)
+        w.session.actions.seekBy(-10); w.quiet()
+        assertEquals("only 5 s are held: ${w.mpv.asked}", 630.0, w.askedAt, 0.3)
+        w.mpv.behind = 90.0
+        w.plays(80.0)
+        w.session.actions.seekBy(-60); w.quiet(); w.idle(600)
+        w.shows(650.0)
+        assertEquals("a minute is held: ${w.mpv.asked}", 3, w.mpv.asked.size)
+        assertEquals(emptyList<String>(), w.mpv.refusedSeeks)
+    }
+
+    // However the conversion that is open was asked for: the player's first, one that was
+    // reopened after a lost connection, one asked for again for its picture, and by a remote,
+    // the headphones or the bar.
+    @Test fun everyConversionKnowsItsBeginning() {
+        val ways = mapOf<String, (PlayerWorld) -> Unit>(
+            "opened as one" to {},
+            "reconnected" to { it.mpv.lost(); it.settle(); it.idle(300); it.quiet(); it.plays(2.0) },
+            "its picture back" to { it.session.player.surfaceDestroyed(it.holder); it.settle(); it.session.player.surfaceCreated(it.holder); it.quiet(); it.plays(2.0) },
+            "sought far ahead" to { it.session.actions.seekTo(900.0); it.quiet(); it.plays(2.0) },
+        )
+        for ((way, make) in ways) {
+            val w = world("480", start = 300).shown().plays(2.0)
+            make(w)
+            val began = w.askedAt
+            val at = w.shown
+            assertTrue("$way: $began to $at", at - began in 1.0..4.0)
+            val n = w.mpv.asked.size
+            w.session.remoteSeekBy(-10); w.settle(); w.quiet()
+            assertEquals("$way: ${w.mpv.asked}", n + 1, w.mpv.asked.size)
+            assertEquals(way, at - 10, w.askedAt, 0.3)
+            w.shows(at - 10, way)
+            w.close(); world = null
+        }
+    }
+
+    @Test fun backInAFileIsASeekInIt() {
+        val w = playing(start = 17).also { it.idle(2_000) }
+        w.session.actions.seekBy(-10); w.quiet(); w.idle(600)
+        w.shows(10.0)
+        assertEquals("${w.mpv.asked}", 1 to 1, w.seeksToldMpv() to w.mpv.asked.size)
+        // And after a conversion: its beginning is not the file's.
+        w.session.actions.setQuality("480"); w.quiet(); w.plays(2.0)
+        w.session.actions.setQuality("original"); w.quiet(); w.plays(1.0)
+        w.session.actions.seekBy(-10); w.quiet(); w.idle(600)
+        w.shows(3.6)
+        assertEquals("${w.mpv.asked}", 2 to 3, w.seeksToldMpv() to w.mpv.asked.size)
+    }
 }

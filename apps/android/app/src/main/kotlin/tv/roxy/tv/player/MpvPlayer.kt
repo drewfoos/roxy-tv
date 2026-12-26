@@ -72,6 +72,8 @@ class MpvPlayer(
             "time-pos" to NUMBER, "duration" to NUMBER,
             "speed" to NUMBER, "panscan" to NUMBER, "mute" to FLAG,
             "demuxer-cache-time" to NUMBER, "demuxer-cache-duration" to NUMBER, "demuxer-cache-idle" to FLAG, "cache-speed" to WHOLE,
+            // As text too (JSON, four times a second at most): read only when somebody seeks in a conversion ([heldFromSeconds]).
+            "demuxer-cache-state" to TEXT,
             // As text mpv gives the whole list at once (JSON): MpvMirror reads its parts.
             MpvMirror.TRACKS to TEXT,
             "video-params/gamma" to TEXT, "video-params/w" to WHOLE, "video-params/h" to WHOLE, "video-params/dw" to WHOLE, "video-params/dh" to WHOLE,
@@ -1132,6 +1134,9 @@ class MpvPlayer(
 
     /** Demuxer cache end in seconds (how far ahead playback can go without buffering). */
     fun cacheEndSeconds(): Double? = dbl("demuxer-cache-time")
+
+    /** The earliest place the picture can be taken back to in what mpv holds of the stream; null when mpv has not said. */
+    fun heldFromSeconds(): Double? = heldFrom(str("demuxer-cache-state"), timePosSeconds() ?: return null)
 
     /** The file's frame rate (container), for the display's frame-rate hint. */
     fun containerFps(): Double? = dbl("container-fps")?.takeIf { it > 1.0 }

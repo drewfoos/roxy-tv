@@ -19,8 +19,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   that comes while the old file is still being let go takes the place of the one that was
  *   waiting: that one never begins, and nothing is said of it.
  * - At the end of a stream, cut short or not, mpv pauses by itself and holds the file (keep-open).
- * - A conversion cannot be gone back in: a seek past what is held does nothing, and a picture
- *   given up (`vid=no`) does not come back in it.
+ * - A conversion cannot be gone back in: a seek is made in what is held (demux.c,
+ *   find_cache_seek_range) or not at all. While its beginning is still held, every place
+ *   before it means the beginning: that is where the seek lands, whatever was asked for. Once
+ *   the beginning was dropped (demuxer-max-back-bytes) such a seek does nothing.
+ * - A picture given up (`vid=no`) does not come back in a conversion.
  */
 internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** A file asked of mpv: [url], and where a conversion begins. */
@@ -42,8 +45,11 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     @Volatile var quick = false
     /** A seek in a file has its picture at once. */
     @Volatile var quickSeeks = true
-    /** Seconds held ahead of the picture. */
+    /** Seconds held ahead of the picture, and behind it. */
     @Volatile var ahead = 30.0
+    @Volatile var behind = 60.0
+    /** What is held began at the stream's beginning when this is it. */
+    private var heldFrom = 0.0
 
     private var file: Asked? = null
     private var next: Asked? = null
@@ -80,7 +86,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
                 val at = place
                 if (file == null || !open || at == null) { refusedSeeks += cmd.toString(); return }
                 val to = if (cmd.getOrNull(2)?.startsWith("absolute") == true) by else at + by
-                if (file!!.conversion && (to < maxOf(file!!.begins, at - 60) || to > at + ahead)) { refusedSeeks += cmd.toString(); return }
+                if (file!!.conversion && (to > at + ahead || (to < heldFrom && heldFrom > file!!.begins))) { refusedSeeks += cmd.toString(); return }
                 say("eof-reached", false)
                 say("time-pos", to.coerceIn(0.0, length))
                 lib.send(MpvEvent.MPV_EVENT_SEEK)
@@ -109,7 +115,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         ending = false
         if (file == null) return
         file = null; open = false; picture = false; stalled = false; black = false
-        for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "seeking")) say(p, null)
+        for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "demuxer-cache-state", "seeking")) say(p, null)
         idle()
         lib.send(MpvEvent.MPV_EVENT_END_FILE)
     }
@@ -127,6 +133,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         val f = file ?: return
         if (open || ending) return
         open = true
+        heldFrom = f.begins
         black = lib.now("vid") == "no"
         lib.openTracks()
         lib.say("time-pos", 0.0)
@@ -151,7 +158,10 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
 
     private fun cache() {
         val at = place ?: return
-        say("demuxer-cache-time", (at + ahead).coerceAtMost(length)); say("demuxer-cache-duration", ahead.coerceAtMost(length - at))
+        val end = (at + ahead).coerceAtMost(length)
+        heldFrom = maxOf(heldFrom, at - behind)
+        say("demuxer-cache-time", end); say("demuxer-cache-duration", ahead.coerceAtMost(length - at))
+        say("demuxer-cache-state", """{"cache-end":$end,"reader-pts":$at,"bof-cached":${heldFrom == file?.begins},"seekable-ranges":[{"start":$heldFrom,"end":$end}]}""")
     }
 
     /** The file plays on for [seconds] of its own time, if it plays; at its length it has ended. */

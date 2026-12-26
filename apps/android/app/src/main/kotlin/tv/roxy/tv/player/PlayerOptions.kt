@@ -188,3 +188,20 @@ internal const val KEYFRAME_BACK_S = 20.0
  */
 internal fun startReached(want: Double, at: Double, atKeyframe: Boolean): Boolean =
     at >= want - 3.0 || (atKeyframe && at >= want - KEYFRAME_BACK_S && at <= want + 1.0)
+
+/**
+ * Where what mpv holds of a stream begins, around the picture at [at]: the start of the range
+ * of its `demuxer-cache-state` ([state], as mpv prints it: JSON) that the picture stands in.
+ * Null when it says none.
+ */
+internal fun heldFrom(state: String?, at: Double): Double? {
+    if (state.isNullOrEmpty()) return null
+    return runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(state) as kotlinx.serialization.json.JsonObject)["seekable-ranges"]
+            .let { it as kotlinx.serialization.json.JsonArray }.map { it as kotlinx.serialization.json.JsonObject }
+            .map { r -> r.number("start") to r.number("end") }
+            .firstOrNull { (from, to) -> at >= from - 1.0 && at <= to + 1.0 }?.first
+    }.getOrNull()
+}
+
+private fun kotlinx.serialization.json.JsonObject.number(name: String): Double = (getValue(name) as kotlinx.serialization.json.JsonPrimitive).content.toDouble()

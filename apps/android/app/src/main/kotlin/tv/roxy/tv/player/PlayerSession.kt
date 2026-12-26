@@ -323,6 +323,8 @@ class PlayerSession(
     /** What the item's file needs of the link, bytes per second (its size over its length); 0 when not known. */
     private var fileBytesPerSec = 0L
     private var transcoding = false
+    /** Where the conversion that was asked for last begins (see [askConversion]): it holds nothing from before that. */
+    private var conversionBegins = 0.0
     /**
      * Playing the downloaded file itself. A download at a lower quality is a server
      * transcode (local stays true), so a stream that drops there is a lost connection
@@ -1076,11 +1078,11 @@ class PlayerSession(
                 // The original file's numbering; a transcode is opened on mpv's own choice.
                 itemPreload = preloadTracks(streams.orEmpty())
                 itemPicture = knownPicture(streams)
-                player.play(if (use && mt != null) app.api.transcodeUrl(sourceId, quality.height, quality.kbps, start.toDouble(), mt, fontsApart = itemFonts != null) else url, start, transcoded = use && mt != null,
+                if (mt != null) askConversion(sourceId, start.toDouble(), mt)
+                else player.play(url, start,
                     sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, picture = itemPicture, resume = true,
-                    // A transcode's sound is what the server made of it: looked at once it is open.
-                    audio = if (use && mt != null) null else Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
-                    audioTracks = if (use && mt != null) null else streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
+                    audio = Sound.expected(streams.orEmpty(), itemPreload.aid, params.audioLangs),
+                    audioTracks = streams?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware,
                     apart = itemApart, bytesPerSec = fileBytesPerSec)
             }
         } else {
@@ -1914,14 +1916,29 @@ class PlayerSession(
     }
 
     /**
-     * Whether mpv can reach [t] in what it holds: ahead up to the end of the cache, behind
-     * a little (the back buffer is 16-32 MiB, about half a minute of an 8 Mb/s transcode).
+     * Whether mpv can reach [t] in what it holds of the conversion that is open: ahead up to
+     * the end of the cache, behind as far as mpv says it still holds (its back buffer goes by
+     * size: 16-32 MiB, half a minute of an 8 Mb/s conversion), or 15 s where it has not said.
+     * Never before where the conversion began: mpv takes any such place for its first
+     * picture, so "Back 10 seconds" at 0:20 of one asked for at 0:18 went to 0:18, every time
+     * (2026-12-26).
      */
     private fun buffered(t: Double): Boolean {
         if (reloadTarget != null || pendingStart != null) return false // (it is not there yet)
         val pos = player.timePosSeconds() ?: return false
         val end = player.cacheEndSeconds() ?: return false
-        return t >= pos - 15.0 && t <= end - 1.0
+        return t <= end - 1.0 && conversionHolds(t, conversionBegins, player.heldFromSeconds() ?: (pos - 15.0))
+    }
+
+    /**
+     * Every conversion is asked for here: of [sid] at the quality chosen, beginning at [at].
+     * The item's fonts, when they are had apart: the conversion carries none and mpv reads
+     * them from their folder (N1), at every restart as at the first open. (Its tracks and its
+     * sound are what the server made of them: looked at once it is open.)
+     */
+    private fun askConversion(sid: String, at: Double, mediaToken: String) {
+        conversionBegins = at
+        player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, mediaToken, fontsApart = itemFonts != null), 0, transcoded = true, fontsDir = itemFonts)
     }
 
     /** Ask the server for a new stream beginning at [at] (the old one is dropped; the server stops its ffmpeg). */
@@ -1933,16 +1950,13 @@ class PlayerSession(
         opensAt(at)
         life.reloadStarted(at) // the replaced stream's end is not the end of the episode
         val cached = app.api.cachedMediaToken(sid)
-        // The item's fonts, when it was opened with them apart: the conversion carries none and
-        // mpv reads them from their folder (N1), at this restart as at the first open.
-        val fonts = itemFonts
         if (cached != null) {
-            player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, cached, fontsApart = fonts != null), 0, transcoded = true, fontsDir = fonts)
+            askConversion(sid, at, cached)
         } else {
             // A download playing offline-first has no media token yet: fetch one, then switch.
             scope.launch {
                 runCatching { app.api.mediaToken(sid) }
-                    .onSuccess { player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, it, fontsApart = fonts != null), 0, transcoded = true, fontsDir = fonts) }
+                    .onSuccess { askConversion(sid, at, it) }
                     .onFailure {
                         Timber.w(it, "media token")
                         if (destroyed) return@onFailure
@@ -2294,6 +2308,14 @@ internal fun serverWaitMs(look: Int): Long {
  * it is carried to such a file again (see [sidecarPlan]).
  */
 internal data class TrackPick(val off: Boolean, val lang: String, val kind: String, val title: String, val sidecar: Int? = null)
+
+/**
+ * Whether a conversion that began at [begins] and is held from [heldFrom] on can be gone back
+ * in to [t]. A blink before its first picture is its first picture: not worth another
+ * conversion, as long as that one is still held.
+ */
+internal fun conversionHolds(t: Double, begins: Double, heldFrom: Double): Boolean =
+    t >= maxOf(begins, heldFrom) || (t >= begins - 0.3 && heldFrom <= begins + 0.1)
 
 /** mpv track ids to open a file on: null = mpv's own (alang/slang) choice; sid 0 = none. */
 /**
