@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -185,12 +186,32 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
 
     // ---- time ----
 
+    /**
+     * The main thread for [ms], a task at a time, with what a frame leaves to be laid out
+     * laid out right after it. Android does that in the same frame; Robolectric draws
+     * nothing, and Compose leaves a layout that changes no size to the drawing: a part put
+     * on the page (the seek bar, as a list closes) was not there until something else
+     * changed, and an effect that asked for its focus came before it.
+     */
+    private fun run(ms: Long) {
+        val looper = shadowOf(Looper.getMainLooper())
+        val end = SystemClock.uptimeMillis() + ms
+        fun layOut() { for (v in android.view.inspector.WindowInspector.getGlobalWindowViews()) for (r in roots(v)) if (r is ViewRootForTest && r.hasPendingMeasureOrLayout) r.measureAndLayoutForTest() }
+        while (true) {
+            val next = looper.nextScheduledTaskTime.toMillis()
+            if (next == 0L || next > end) break
+            looper.runOneTask()
+            layOut()
+        }
+        looper.idleFor(Duration.ofMillis((end - SystemClock.uptimeMillis()).coerceAtLeast(0)))
+    }
+
     /** What was asked of mpv is made and heard; no time passes. */
     fun settle() {
         repeat(2) {
             if (!session.destroyed) session.player.settled()
             if (lib.initialised && !lib.destroyed) lib.settle()
-            shadowOf(Looper.getMainLooper()).idle()
+            run(0)
         }
     }
 
@@ -199,7 +220,7 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
         var gone = 0L
         while (gone < ms) {
             mpvGoesOn()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(LOOK_MS))
+            run(LOOK_MS)
             Thread.sleep(2) // the network's threads
             gone += LOOK_MS
             each()
@@ -256,9 +277,9 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     fun tap(at: Offset) { finger(MotionEvent.ACTION_DOWN, at); pass(LOOK_MS); finger(MotionEvent.ACTION_UP, at); pass(400) }
     fun tap(what: String) = tap(middle(what))
     fun doubleTap(at: Offset) {
-        finger(MotionEvent.ACTION_DOWN, at); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)); finger(MotionEvent.ACTION_UP, at)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80))
-        finger(MotionEvent.ACTION_DOWN, at); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)); finger(MotionEvent.ACTION_UP, at)
+        finger(MotionEvent.ACTION_DOWN, at); run(20L); finger(MotionEvent.ACTION_UP, at)
+        run(80L)
+        finger(MotionEvent.ACTION_DOWN, at); run(20L); finger(MotionEvent.ACTION_UP, at)
         pass(LOOK_MS)
     }
 
@@ -272,7 +293,7 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     override fun close() {
         runCatching { controller?.pause()?.stop()?.destroy() }
         if (this::session.isInitialized) runCatching { session.destroy() }
-        shadowOf(Looper.getMainLooper()).idle()
+        run(0)
         runCatching { server.close() }
         runBlocking { app.prefs.clearSession(); app.prefs.saveSettings(PlayerSettings()) }
     }
