@@ -552,6 +552,57 @@ class PlayerMomentsTest {
 
     // ---- the next episode ----
 
+    @Test fun nextInTheCreditsFinishesTheEpisodeAlsoWhileAnotherQualityOpens() {
+        val w = playing(start = 1400).knowsNext()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.mpv.opened(); w.idle(300) // open, and mpv says 0:00
+        w.session.actions.next(); w.quiet()
+        assertTrue("marked watched: ${w.server.seen.map { it.path }.filter { "/me/" in it }}", w.server.seen.any { it.path.startsWith("/v1/me/played/i1") })
+        assertEquals("i2", w.session.itemId)
+    }
+
+    // Over a slow line another quality takes its time: Next was not taken until it was open.
+    @Test fun nextWhileAnotherQualityOpensPlaysTheNext() {
+        val w = playing().knowsNext()
+        w.session.actions.setQuality("480"); w.quiet()
+        w.hold("/v1/sources/s2")
+        w.session.actions.next(); w.settle()
+        assertEquals("i2", w.session.itemId)
+        w.mpv.refused(500); w.settle(); w.idle(500) // what was on its way for the episode left behind
+        w.free("/v1/sources/s2"); w.quiet()
+        w.plays(1.0)
+        assertEquals("${w.mpv.asked}", 3, w.mpv.asked.size)
+        assertTrue("${w.mpv.asked}", "s2" in w.lastAsked)
+        assertNull(w.session.refused)
+        w.shows(1.0)
+        assertTrue("the first was left at its place, not watched: ${w.reports()}", w.reports().any { it.first == "i1" && it.second in 300.0..303.0 } && w.server.seen.none { "/me/played/" in it.path })
+    }
+
+    @Test fun nextWhileTheStreamIsLostPlaysTheNext() {
+        val w = playing().knowsNext()
+        w.mpv.lost(); w.settle(); w.idle(100); w.mpv.refused(); w.idle(300)
+        assertTrue(w.session.osd.orEmpty().startsWith("Lost connection"))
+        w.session.actions.next(); w.quiet()
+        w.plays(1.0)
+        assertEquals("i2", w.session.itemId)
+        assertTrue("${w.mpv.asked}", "s2" in w.lastAsked)
+        w.idle(10_000); w.quiet()
+        assertTrue("nothing goes back to the first: ${w.mpv.asked}", "s2" in w.lastAsked)
+        assertNull(w.session.osd)
+    }
+
+    // The card counts down to 0 while the stream is being opened again: Next was not taken
+    // then, and the card stood at 0.
+    @Test fun aCountdownThatEndsWhileTheStreamOpensGoesOn() {
+        val w = world(start = 1427, settings = { it.copy(nextCard = true, autoplay = true) }).shown().plays(1.0)
+        w.knowsNext()
+        w.idle(500)
+        assertTrue("the card is up", w.session.nextCard != null)
+        w.session.actions.setQuality("480"); w.quiet()
+        w.idle(12_000); w.quiet()
+        assertEquals("went on", "i2", w.session.itemId)
+    }
+
     @Test fun gonebackFromTheEndTheStreamIsLookedAfterAgain() {
         val w = world(start = 1420, episode = 3, settings = { it.copy(autoplay = false) }).shown().plays(25.0)
         w.quiet()

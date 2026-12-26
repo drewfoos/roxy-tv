@@ -88,6 +88,9 @@ class PlaybackLifecycle {
     /** Positions read from mpv are not this item's (see [itemOpened]). */
     val changingItem: Boolean get() = !itemOpened
 
+    /** What mpv opens (or fails to) is still the previous episode's: this item's own file has not been asked for. */
+    val oldFileOnItsWay: Boolean get() = !itemOpened && !itemFileRequested
+
     /**
      * Moving on from this item finishes it (reported at its end, marked watched): only an
      * item that really opened. One that never did (a failed switch, a download that would
@@ -148,7 +151,7 @@ class PlaybackLifecycle {
      * watchdog, a token retry). Otherwise the item plays.
      */
     fun fileLoaded(): Boolean {
-        if (!itemOpened && !itemFileRequested) return false
+        if (oldFileOnItsWay) return false
         phase = Phase.Playing
         itemOpened = true
         itemLoaded = true

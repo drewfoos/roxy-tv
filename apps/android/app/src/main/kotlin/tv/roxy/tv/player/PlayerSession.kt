@@ -614,6 +614,7 @@ class PlayerSession(
             }
 
             override fun onLoadFailed() {
+                if (life.oldFileOnItsWay) { Timber.w("the old file did not open; the next one is on its way"); return }
                 if (startState.value == StartState.Loading) startState.value = StartState.Failed
                 if (fromDisk) { life.localFileFailed(); reloadTarget = null; flashOsd("This download could not be played", 6000); showControls(); sayFailedStart("local", null); return }
                 val at = place() ?: 0.0
@@ -1365,7 +1366,10 @@ class PlayerSession(
     /** Switch to the resolved next episode on the same player (no restart, no black gap). */
     fun playNext() {
         val req = next ?: return
-        if (switching) return
+        // On its way to it already. (This episode's own stream being opened again, at another
+        // quality or after it was lost, is no reason to stay with it: Next did nothing for as
+        // long as that took, and the card stood at 0.)
+        if (changingItem) return
         cancelScrub()
         countdownJob?.cancel()
         val cardWasUp = nextCard != null
@@ -1376,7 +1380,7 @@ class PlayerSession(
         // (a skip), it reports where it was left. Not one that never opened (a switch that
         // failed and gave up): skipping past it marked an unwatched episode watched.
         if (life.finishedByMovingOn) {
-            val pos = runCatching { player.timePosSeconds() }.getOrNull()
+            val pos = place()
             val outros = segments.filter { it.type == "outro" }.map { it.startSec }
             if (movingOnFinishes(pos, knownDuration(), outros, cardUp = cardWasUp, atEnd = endReported || atEnd())) {
                 if (!endReported) reportProgress("end")
