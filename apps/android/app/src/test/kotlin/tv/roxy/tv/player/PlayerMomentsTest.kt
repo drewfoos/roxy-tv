@@ -655,7 +655,8 @@ class PlayerMomentsTest {
         w.session.actions.seekTo(900.0); w.quiet()
         w.session.player.surfaceDestroyed(w.holder)
         w.session.player.settled()
-        w.mpv.opened() // the app is still away: it opens with no picture; nobody has been told yet
+        w.mpv.opened() // the app is still away: it opens with no picture
+        w.lib.settle() // (the player has heard of it, the page has not)
         w.session.player.surfaceCreated(w.holder)
         w.quiet()
         w.plays(1.0)
