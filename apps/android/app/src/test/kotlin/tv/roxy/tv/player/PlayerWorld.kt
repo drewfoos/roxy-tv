@@ -198,7 +198,7 @@ internal class PlayerWorld(
     val shown: Double get() = session.position.positionSec
     val lastAsked: String get() = mpv.asked.last().url
     /** Where the last file asked for begins: a conversion's own start, a file's `start`. */
-    val askedAt: Double get() = mpv.asked.last().let { if (it.conversion) it.begins else lib.now("start").toString().toDoubleOrNull() ?: 0.0 }
+    val askedAt: Double get() = mpv.asked.last().at
     val pausedNow: Boolean get() = lib.now("pause") == true
 
     /** The reports the server was sent: (item, place in seconds). */

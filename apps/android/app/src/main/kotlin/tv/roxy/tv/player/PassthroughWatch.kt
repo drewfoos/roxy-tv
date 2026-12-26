@@ -19,7 +19,7 @@ package tv.roxy.tv.player
  * network is the network's. From 0.5.0 to 0.6.66 no start counted at all, so the second
  * kind of failure was never caught and the player showed its spinner for good.
  */
-internal class PassthroughWatch(val url: String, val transcoded: Boolean, private val startPos: Double) {
+internal class PassthroughWatch(val url: String, val transcoded: Boolean, startPos: Double) {
     sealed interface Verdict {
         /** Poll again in [POLL_MS]. */
         data object Wait : Verdict
@@ -48,6 +48,15 @@ internal class PassthroughWatch(val url: String, val transcoded: Boolean, privat
         val read: Boolean get() = readDone || (readAhead ?: 0.0) >= READ_AHEAD_S
     }
 
+    /**
+     * Where the clock goes on from: the place asked for, until the file is seen before it. A
+     * resume on the TV starts at the keyframe before its place (up to 10 s before), and a
+     * viewer goes back 10 s as soon as they see where they are; the clock then ran for longer
+     * than [GIVE_UP_MS] without passing the place asked for, and a passthrough that played was
+     * taken for one that never started: the file was opened again, its sound decoded, and the
+     * second time the soundbar got no surround of that codec any more.
+     */
+    private var from = startPos
     private var tryingMs = 0L
     private var startingMs = 0L
     private var polls = 0
@@ -60,7 +69,8 @@ internal class PassthroughWatch(val url: String, val transcoded: Boolean, privat
     fun poll(now: Now): Verdict {
         if (cancelled) return Verdict.Done
         polls++
-        if (now.pos != null && now.pos > startPos + 0.5) return Verdict.Done // the audio clock runs
+        if (now.pos != null && now.pos > from + 0.5) return Verdict.Done // the audio clock runs
+        if (now.pos != null && now.pos < from) from = now.pos
         when {
             now.paused || now.buffering -> {}
             now.starting -> if (now.read) startingMs += POLL_MS
@@ -68,7 +78,7 @@ internal class PassthroughWatch(val url: String, val transcoded: Boolean, privat
         }
         if (tryingMs < GIVE_UP_MS && startingMs < START_GIVE_UP_MS) return if (polls < MAX_POLLS) Verdict.Wait else Verdict.Done
         cancelled = true
-        return Verdict.Failed(now.pos ?: startPos)
+        return Verdict.Failed(now.pos ?: from)
     }
 
     /** For the log: what the watch has counted so far. */

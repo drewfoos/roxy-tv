@@ -37,6 +37,19 @@ class PassthroughWatchTest {
         assertEquals(Verdict.Wait, stuck(w, 3))
     }
 
+    /** A resume that starts at the keyframe before its place, or a step back right after it: the clock runs, before the place asked for. */
+    @Test fun aClockThatRunsBeforeThePlaceAskedForEndsTheWatch() {
+        val w = watch()
+        assertEquals("the start is over, at the keyframe", Verdict.Wait, w.poll(Now(112.0)))
+        assertEquals("and it plays", Verdict.Done, w.poll(Now(113.5)))
+    }
+
+    @Test fun aClockThatStandsBeforeThePlaceAskedForFailsThere() {
+        val w = watch()
+        repeat(3) { assertEquals(Verdict.Wait, w.poll(Now(112.0))) }
+        assertEquals(Verdict.Failed(112.0), w.poll(Now(112.0)))
+    }
+
     @Test fun aRunningClockEndsTheWatch() {
         val w = watch()
         assertEquals(Verdict.Done, w.poll(Now(121.0)))

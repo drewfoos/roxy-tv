@@ -24,10 +24,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   before it means the beginning: that is where the seek lands, whatever was asked for. Once
  *   the beginning was dropped (demuxer-max-back-bytes) such a seek does nothing.
  * - A picture given up (`vid=no`) does not come back in a conversion.
+ * - A file whose `start` is not sought exactly (`hr-seek=no`) says that place until its first
+ *   picture, and then the keyframe's, before it.
  */
 internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
-    /** A file asked of mpv: [url], and where a conversion begins. */
-    class Asked(val url: String, val conversion: Boolean, val begins: Double) {
+    /** A file asked of mpv: [url], where it is to be played from ([at]: a conversion's own beginning, a file's `start`), and where a conversion begins. */
+    class Asked(val url: String, val conversion: Boolean, val begins: Double, val at: Double) {
         override fun toString() = url.substringAfter("/v1/").substringBefore("&mt=")
     }
 
@@ -47,6 +49,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     @Volatile var quickSeeks = true
     /** Seconds held ahead of the picture, and behind it. */
     @Volatile var ahead = 30.0
+    /** How far before its `start` a file's keyframe lies: a file opened with `hr-seek=no` begins there. */
+    @Volatile var keyframe = 0.0
     @Volatile var behind = 60.0
     /** What is held began at the stream's beginning when this is it. */
     private var heldFrom = 0.0
@@ -54,6 +58,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     private var file: Asked? = null
     private var next: Asked? = null
     private var ending = false
+    /** The file has had no picture yet. */
+    private var first = false
     @Volatile var open = false; private set
     @Volatile var picture = false; private set
     @Volatile var stalled = false; private set
@@ -75,7 +81,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
             "loadfile" -> {
                 val url = cmd[1]
                 val conversion = "/transcode?" in url
-                val f = Asked(url, conversion, if (conversion) url.substringAfter("start=", "0").substringBefore('&').toDouble() else 0.0)
+                val begins = if (conversion) url.substringAfter("start=", "0").substringBefore('&').toDouble() else 0.0
+                val f = Asked(url, conversion, begins, at = if (conversion) begins else lib.now("start")?.toString()?.toDoubleOrNull() ?: 0.0)
                 asked += f
                 next?.let { skipped += it }
                 next = f
@@ -133,6 +140,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         val f = file ?: return
         if (open || ending) return
         open = true
+        first = true
         heldFrom = f.begins
         black = lib.now("vid") == "no"
         lib.openTracks()
@@ -150,6 +158,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         if (!open || picture || ending) return
         picture = true
         if (f.conversion && (place ?: 0.0) < f.begins) say("time-pos", f.begins)
+        if (first && !f.conversion && lib.now("hr-seek") == "no") place?.let { say("time-pos", (it - keyframe).coerceAtLeast(0.0)) }
+        first = false
         cache()
         say("seeking", false)
         lib.send(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
