@@ -718,8 +718,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         return
       }
       const rel = m.kind === 'server' ? t - m.offset : t
-      if (m.kind === 'direct' || seeksWithin(v, rel)) v.currentTime = rel
-      else reload(t, audioIndexRef.current)
+      if (m.kind === 'direct' || seeksWithin(v, rel)) {
+        v.currentTime = rel
+        clock.current.reset(v) // (now, not once it has got there: a cut in between goes on from here)
+      } else reload(t, audioIndexRef.current)
     },
     [duration, reload, source],
   )

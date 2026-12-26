@@ -590,6 +590,19 @@ describe('a stream that breaks', () => {
     expect(seen().time).toBe(205)
   })
 
+  it('in the moment of a seek back goes on where the viewer went, not where it had played to', async () => {
+    FakeVideo.browser = 'firefox' // (it goes back inside what it has)
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    await plays(20)
+    key('ArrowLeft')
+    act(() => film().fail(2))
+    await say()
+    expect(film().src).toContain('start=210&')
+    expect(seen().time).toBe(210)
+  })
+
   // Asked for once: lost on a bad link, the subtitles ran up to ten seconds early (and the
   // time as far ahead) for as long as that stream played.
   it('or a lost word on where a remux begins does not leave its subtitles early', async () => {
