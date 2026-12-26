@@ -64,3 +64,22 @@ func TestAPlayerThatMovesOnIsWaitedForOnAFullServer(t *testing.T) {
 		t.Errorf("the tv has %d conversions, want the one it plays", n)
 	}
 }
+
+// A browser with two films open is one client: it may hold two conversions, and the third
+// ends one of its own. A seek in the second tab is for the stream that tab leaves behind; the
+// oldest of the two was the other tab's, whose film stopped and was opened again at every
+// seek in this one.
+func TestASeekInOneTabLeavesTheOtherTabsFilmAlone(t *testing.T) {
+	w := newPipeWorld(t)
+	first := w.openAs(t, "browser", "/v1/sources/src/transcode")
+	second := w.openAs(t, "browser", "/v1/sources/wide/transcode?height=480&bitrate=1500")
+	waitUntil(t, "both films to run", 5*time.Second, func() bool { return w.s.conv.count("transcode", "device|browser") == 2 && len(w.running()) == 2 })
+	w.openAs(t, "browser", "/v1/sources/wide/transcode?height=480&bitrate=1500&start=2")
+	waitUntil(t, "the second film's old stream to end", 5*time.Second, func() bool { return len(w.running()) == 2 })
+	if _, err := io.CopyN(io.Discard, first.Body, 4<<20); err != nil {
+		t.Errorf("a seek in the second tab ended the first tab's film: %v", err)
+	}
+	if n, err := io.CopyN(io.Discard, second.Body, 1<<30); err == nil {
+		t.Errorf("the stream the second tab left goes on (%d bytes)", n)
+	}
+}

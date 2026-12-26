@@ -29,9 +29,9 @@ import (
 //   - a client has at most half the server's places of a kind (clientShare: two of the
 //     four transcodes, four of the eight remuxes). A player plays one stream, and a seek
 //     or a change of quality asks for the next before the old one has gone, so a new
-//     one past the share is not refused: it ends that client's oldest, which the player
-//     has left behind anyway. (A browser with several tabs is one client: half the
-//     places lets a few of them play at once; a share of two had a third tab's stream
+//     one past the share is not refused: it ends that client's oldest of the same film,
+//     which the player has left behind anyway, or its oldest. (A browser with several tabs
+//     is one client: half the places lets a few of them play at once; a share of two had a third tab's stream
 //     end the first's, whose player reopened it and ended the second's, and so on.)
 type conversions struct {
 	mu      sync.Mutex
@@ -166,8 +166,15 @@ func (c *conversions) begin(parent context.Context, kind, client, source string,
 	}
 	list = kept
 	for len(list) >= share {
-		list[0].cancel()
-		list = list[1:]
+		at := 0 // the oldest, but for one of the same source: that is the one being left
+		for i, rc := range list {
+			if rc.source == source {
+				at = i
+				break
+			}
+		}
+		list[at].cancel()
+		list = append(list[:at:at], list[at+1:]...)
 		superseded = true
 	}
 	c.running[key] = append(list, mine)
