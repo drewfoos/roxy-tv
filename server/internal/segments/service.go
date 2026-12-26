@@ -474,7 +474,9 @@ func (s *Service) fillFromAniSkip(ctx context.Context, seasonID string, dry bool
 		}
 		var add []model.MediaSegment
 		for _, sg := range segs {
-			if !hasType(e.Segments, sg.Type) {
+			// Where the episode has something already, another type is a second button over
+			// the same scene (an ending sent in as an opening too).
+			if !hasType(e.Segments, sg.Type) && !overlaps(e.Segments, sg) && !overlaps(add, sg) {
 				add = append(add, sg)
 			}
 		}
@@ -532,6 +534,18 @@ func hasOrigin(segs []model.MediaSegment, o string) bool {
 func hasType(segs []model.MediaSegment, t string) bool {
 	for _, s := range segs {
 		if s.Type == t {
+			return true
+		}
+	}
+	return false
+}
+
+// overlaps says whether s and one of segs are the same scene: more than half of the shorter
+// lies in both. A recap that runs a second into the opening does not.
+func overlaps(segs []model.MediaSegment, s model.MediaSegment) bool {
+	for _, o := range segs {
+		both := min(s.EndMs, o.EndMs) - max(s.StartMs, o.StartMs)
+		if 2*both > min(s.EndMs-s.StartMs, o.EndMs-o.StartMs) {
 			return true
 		}
 	}

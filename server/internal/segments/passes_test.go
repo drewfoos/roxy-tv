@@ -198,6 +198,47 @@ func TestAniSkipCarriesOnPastOneFailedEpisode(t *testing.T) {
 	}
 }
 
+// AniSkip's lists are the viewers' own: an ending sent in as an opening too put a second
+// skip button over the same scene. What lies over a segment the episode has, or over
+// another of the same answer, is left out.
+func TestAniSkipAddsNothingOverWhatIsThere(t *testing.T) {
+	ctx := context.Background()
+	s, st, season := seasonFixture(t, 2)
+	if err := st.SetProviderIDs(ctx, season, map[string]string{"mal": "42"}); err != nil {
+		t.Fatal(err)
+	}
+	// Episode 1 has its opening from its own chapters.
+	if err := st.ReplaceSegmentsByOrigin(ctx, "src1", "chapters", []model.MediaSegment{{Type: "intro", StartMs: 60_000, EndMs: 150_000, Origin: "chapters"}}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/skip-times/42/1" { // an "ending" over that opening, and a recap a second into it
+			_, _ = w.Write([]byte(`{"found":true,"results":[{"interval":{"startTime":61,"endTime":151},"skipType":"ed","episodeLength":1440},{"interval":{"startTime":20,"endTime":61},"skipType":"recap","episodeLength":1440}],"statusCode":200}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"found":true,"results":[{"interval":{"startTime":1217,"endTime":1303},"skipType":"ed","episodeLength":1440},{"interval":{"startTime":1219.5,"endTime":1304.5},"skipType":"op","episodeLength":1440}],"statusCode":200}`))
+	}))
+	defer srv.Close()
+	s.aniskip = NewAniSkip()
+	s.aniskip.base = srv.URL
+
+	s.fillFromAniSkip(ctx, season, false, &Report{SeasonID: season})
+	eps, err := st.SeasonEpisodes(ctx, season)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range eps {
+		for j, a := range eps[i].Segments {
+			if overlaps(eps[i].Segments[j+1:], a) {
+				t.Errorf("episode %d: two segments over one scene: %+v", i+1, eps[i].Segments)
+			}
+		}
+	}
+	if !hasType(eps[0].Segments, "intro") || !hasType(eps[0].Segments, "recap") || len(eps[1].Segments) == 0 {
+		t.Errorf("what was there, a recap that only touches it, or the first of an answer, is gone: %+v, %+v", eps[0].Segments, eps[1].Segments)
+	}
+}
+
 // The drive is away (the files are not there): a pass that could fingerprint nothing is
 // not the files' doing. Three starts with the drive away gave every pending season up
 // "until the file changes", which a drive coming back does not do.
