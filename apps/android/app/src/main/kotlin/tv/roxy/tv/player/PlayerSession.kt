@@ -397,6 +397,16 @@ class PlayerSession(
     private var decided = 0
 
     /**
+     * mpv has begun the stream decided on, and what it says is of that one. It has not while a
+     * media token is waited for, or the last file is still being let go: the stream before it
+     * may play on, and its clock says nothing of where the next one begins. (Taken for that,
+     * the bar went back from where the viewer had just gone, and to 0:00 once the token was
+     * there.) Another quality goes on from wherever the picture is by then; a place the viewer
+     * went to stays.
+     */
+    private val mpvHasIt get() = player.lastAskedBegan
+
+    /**
      * The open stream is where it was asked to begin ([want]), or has played on from somewhere
      * else. A conversion never before its first picture: mpv says 0:00 of it, which is near
      * enough to a beginning at 0:02 to be taken for it.
@@ -1863,10 +1873,12 @@ class PlayerSession(
         val timePos = player.timePosSeconds()
         if (!changingItem) place()?.let { notePosition(it) }
         // (One the viewer has moved on from before it was open begins where it was asked for first.)
-        if (timePos != null && !switching && !seekOnOpen) {
+        if (timePos != null && !switching && !seekOnOpen && mpvHasIt) {
             reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
             pendingStart?.let { if (begunThere(it, timePos)) pendingStart = null }
         }
+        // (The stream before it plays on while a token is waited for: another quality goes on from there.)
+        if (timePos != null && !changingItem && !mpvHasIt) reloadTarget?.let { if (kotlin.math.abs(timePos - it) < 2.0) reloadTarget = timePos }
         soughtTo?.let { if ((timePos != null && kotlin.math.abs(timePos - it) <= 2.0) || SystemClock.elapsedRealtime() - soughtAt > SOUGHT_MS) soughtTo = null }
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
@@ -2068,14 +2080,15 @@ class PlayerSession(
             scope.launch {
                 val token = runCatching { app.api.mediaToken(sid) }
                 if (destroyed || mine != decided) return@launch // (back to the file, or on to another place, meanwhile)
-                token.onSuccess { askConversion(sid, at, it) }
+                val from = begins(at)
+                token.onSuccess { askConversion(sid, from, it) }
                     .onFailure {
                         Timber.w(it, "media token")
                         // A download goes back to its own file. For a stream it is an open that
                         // failed, whatever it was for: a change of quality with no token sat
                         // under a spinner for the reload's 20 s, and then the menu named a
                         // quality that was never asked for.
-                        if (local) backToDownload(at) else openFailed(at, (it as? tv.roxy.tv.api.ApiException)?.code)
+                        if (local) backToDownload(from) else openFailed(from, (it as? tv.roxy.tv.api.ApiException)?.code)
                     }
             }
         }

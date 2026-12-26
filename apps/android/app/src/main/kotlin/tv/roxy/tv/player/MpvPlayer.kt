@@ -856,6 +856,8 @@ class MpvPlayer(
     private var asked = 0
     @Volatile private var toldAsked = 0
     @Volatile private var begunAsked = 0
+    /** mpv has begun the file that was asked for last (see [play], [forgetComing]): what it says is of that one. */
+    val lastAskedBegan: Boolean get() = begunAsked == asked
     @Volatile private var loading = false
 
     /**

@@ -180,13 +180,15 @@ class PlayerMomentsTest {
         w.idle(300)
         assertTrue("said at once: ${w.session.osd}", w.session.osd.orEmpty().startsWith("Lost connection"))
         w.away = false
-        w.idle(20_000) // (a server that was away is asked again after ten seconds: AwayGate)
+        // (A server that was away is asked again after ten seconds: AwayGate. What was open plays on until then.)
+        var picture = 301.0
+        w.idle(20_000) { if (w.mpv.asked.size == 1) picture = w.mpv.place!! }
         w.quiet()
         assertTrue("${w.mpv.asked}", "height=480" in w.lastAsked)
-        assertEquals(301.0, w.askedAt, 1.1)
+        assertEquals(picture, w.askedAt, 1.1)
         w.plays(1.0)
         assertNull(w.session.osd)
-        w.shows(302.0)
+        w.shows(picture + 1.0)
     }
 
     // ---- paused stays paused ----
@@ -567,6 +569,59 @@ class PlayerMomentsTest {
         assertTrue("${w.mpv.asked}", "/stream/s1" in w.lastAsked)
         w.plays(1.0)
         assertEquals("original", w.session.ui.qualityKey)
+    }
+
+    // A stream needs a media token first, and over a slow line (or once the last one ran out)
+    // that takes its time. What was open plays on meanwhile, and its clock was taken for the
+    // new one's: the bar went back from where the viewer had just gone, and to 0:00 after that.
+    @Test fun aSeekWhoseTokenTakesItsTimeHolds() {
+        val w = playing("480")
+        w.app.api.forgetMediaToken("s1")
+        w.hold("/token")
+        w.session.actions.seekTo(900.0); w.settle()
+        w.shows(900.0)
+        w.idle(22_000)
+        w.shows(900.0, "the old stream plays on")
+        w.session.actions.seekBy(-10); w.idle(1_000)
+        w.shows(890.0)
+        w.free("/token"); w.quiet()
+        assertEquals(w.lastAsked, 890.0, w.askedAt, 0.1)
+        w.shows(890.0, "asked for")
+        w.mpv.opened(); w.idle(4_000)
+        w.shows(890.0, "open, with no picture yet")
+    }
+
+    // The same with a file mpv cannot be told of yet, because it is still letting the last one
+    // go: the next episode was shown at the place of the one before it.
+    @Test fun aStreamThatWaitsBehindTheLastOneIsWhereItBegins() {
+        val w = playing("480", start = 700).knowsNext()
+        w.mpv.holdLetGo = true
+        w.session.actions.setQuality("720"); w.quiet()
+        w.session.actions.next(); w.quiet()
+        w.session.actions.seekTo(578.0); w.quiet()
+        w.idle(22_000)
+        w.shows(578.0)
+        w.mpv.holdLetGo = false
+        w.mpv.letGo(); w.quiet()
+        w.plays(1.0)
+        assertTrue(w.lastAsked, "/s2/" in w.lastAsked)
+        w.shows(579.0)
+    }
+
+    // Another quality: the picture goes on until the token is there, and the new stream from it.
+    @Test fun aQualityWhoseTokenTakesItsTimeGoesOnFromThePicture() {
+        val w = playing()
+        w.app.api.forgetMediaToken("s1")
+        w.hold("/token")
+        w.session.actions.setQuality("480"); w.settle()
+        w.shows(301.0)
+        w.idle(4_000)
+        w.shows(305.0, "it plays on")
+        w.free("/token"); w.quiet()
+        assertEquals(w.lastAsked, 305.0, w.askedAt, 1.1)
+        w.shows(305.0, "asked for")
+        w.mpv.opened(); w.idle(4_000)
+        w.shows(305.0, "open, with no picture yet")
     }
 
     // Two streams on their way and a third picked, for which no token came: the second opened
