@@ -880,18 +880,25 @@ internal fun seekFraction(x: Float, width: Float, inset: Float): Float =
 internal fun seekDotX(fraction: Float, width: Float, inset: Float): Float =
     inset + fraction.coerceIn(0f, 1f) * (width - 2 * inset).coerceAtLeast(1f)
 
+/** How long a preview shows the last place's picture while the next one's is fetched. */
+private const val TILE_STANDS_MS = 1_000L
+
 /**
  * Draws the trickplay tile for [positionSec]: the tile's own picture, cut from its sheet off
  * the main thread (see [TrickplayPreview.tile]). The tile shown stays until the next one is
- * cut, so a scrub never flashes an empty box.
+ * cut, so a scrub never flashes an empty box; for [TILE_STANDS_MS] at most, then the box is
+ * empty: on a slow line the picture of one place stood under the time of another.
  */
 @Composable
 private fun TrickplayTile(trickplay: TrickplayPreview, positionSec: Double, modifier: Modifier) {
     val tile = trickplay.manifest.tileIndex(positionSec)
     val ready = trickplay.cachedTile(tile)
-    var last by remember(trickplay) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(trickplay, tile) { last = ready ?: trickplay.tile(tile) ?: last }
-    val img = ready ?: last ?: return
+    var last by remember(trickplay) { mutableStateOf<Pair<Int, ImageBitmap>?>(null) }
+    LaunchedEffect(trickplay, tile) { (ready ?: trickplay.tile(tile))?.let { last = tile to it } }
+    // (Counted from when the picture is another place's, however the finger goes on.)
+    val another = ready == null && last.let { it != null && it.first != tile }
+    LaunchedEffect(another) { if (another) { kotlinx.coroutines.delay(TILE_STANDS_MS); last = null } }
+    val img = ready ?: last?.second ?: return
     Canvas(modifier = modifier) {
         drawImage(image = img, dstSize = IntSize(size.width.toInt(), size.height.toInt()))
     }

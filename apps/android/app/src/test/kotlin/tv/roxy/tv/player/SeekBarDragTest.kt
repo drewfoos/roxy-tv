@@ -37,6 +37,7 @@ class SeekBarDragTest {
 
     private val seeks = mutableListOf<Double>()
     private var kept = 0
+    private var trickplay: TrickplayPreview? = null
     private var state by mutableStateOf(PlayerUiState(title = "One", subtitle = "Show  S01E01", durationSec = 1440.0, fullscreen = true))
     private var at by mutableStateOf(PlayerPosition(60.0))
     private val actions = object : PlayerActions {
@@ -57,7 +58,7 @@ class SeekBarDragTest {
     }
 
     private fun show() {
-        compose.setContent { Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { at }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = { kept++ }, actions = actions) } }
+        compose.setContent { Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { at }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = { kept++ }, actions = actions, trickplay = trickplay) } }
         compose.waitForIdle()
     }
 
@@ -164,5 +165,28 @@ class SeekBarDragTest {
         compose.waitForIdle()
         assertEquals("nothing is said of a length not known", 0f, drawnTo(), 0.05f)
         assertEquals("nor \"0:00\"", 0, compose.onAllNodesWithText("0:00").fetchSemanticsNodes().size)
+    }
+
+    // The picture of the last place stood under the new place's time for as long as the
+    // sheet took: seconds on a slow line, and for good when it never came.
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun thePreviewDoesNotKeepAnotherPlacesPicture() {
+        val manifest = tv.roxy.tv.api.TrickplayManifest(intervalMs = 10_000, width = 32, height = 18, columns = 10, rows = 8, count = 144, sheets = 2)
+        trickplay = TrickplayPreview(manifest) { n ->
+            if (n == 1) kotlinx.coroutines.awaitCancellation() // the sheet of the second half: on its way
+            val sheet = android.graphics.Bitmap.createBitmap(320, 144, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+            java.io.ByteArrayOutputStream().also { sheet.compress(android.graphics.Bitmap.CompressFormat.JPEG, 100, it) }.toByteArray()
+        }
+        show()
+        fun red() = compose.onNodeWithTag("seek-preview").captureToImage().toPixelMap().let { px -> px[px.width / 2, px.height / 4].let { it.red > 0.7f && it.blue < 0.3f } }
+        bar().performTouchInput { down(Offset(width / 4f, centerY)); moveTo(Offset(width * 0.3f, centerY)); moveTo(Offset(width * 0.35f, centerY)) }
+        compose.waitUntil(5_000) { red() }
+        bar().performTouchInput { moveTo(Offset(width * 0.75f, centerY)) }
+        compose.mainClock.advanceTimeBy(200); compose.waitForIdle()
+        assertTrue("no flash of an empty box", red())
+        // The finger goes on moving over the half that is on its way.
+        for (i in 1..12) { bar().performTouchInput { moveTo(Offset(width * (0.75f + 0.01f * i), centerY)) }; compose.mainClock.advanceTimeBy(150); compose.waitForIdle() }
+        assertTrue("another place's picture is not this one's", !red())
+        bar().performTouchInput { up() }
     }
 }

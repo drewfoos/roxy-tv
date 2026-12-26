@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.graphics.asAndroidBitmap
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -94,5 +96,29 @@ class TrickplayTileTest {
         assertNull(preview.cachedTile(3))
         assertNull("and makes nothing more", preview.tile(30))
         assertEquals(0, preview.sheetsDecoded)
+    }
+
+    // On a slow line one sheet that did not come (a timeout, the server busy) was given up
+    // for the whole playback: a quarter of an hour of the episode had no previews any more.
+    @Test fun aSheetThatDidNotComeIsAskedForAgain() = runBlocking {
+        var clock = 0L
+        var away = true
+        val p = TrickplayPreview(manifest, now = { clock }) { n -> if (away) { fetches += n; throw java.io.IOException("timeout") } else sheetBytes(n) }
+        assertNull(p.tile(1)); assertNull(p.tile(2))
+        assertEquals("not at every step of a scrub", listOf(0), fetches)
+        away = false
+        clock += TrickplayPreview.AGAIN_MS + 1
+        assertNear("there again", colourOf(2), p.tile(2)!!.asAndroidBitmap().getPixel(3, 3))
+    }
+
+    // A finger that moves asks for another tile many times a second, and each one gives the
+    // last up: what the line had brought of the sheet was thrown away and fetched again, so
+    // on a slow line the picture came only once the finger stood still for a whole fetch.
+    @Test fun aScrubKeepsTheSheetThatIsOnItsWay() = runBlocking {
+        // (As the app's own calls: a thread that waits for the answer, whoever still wants it.)
+        val p = TrickplayPreview(manifest) { n -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(300); sheetBytes(n) } }
+        for (tile in 0..5) { val asked = launch { p.tile(tile) }; delay(40); asked.cancel() }
+        assertNear("the tile the finger stopped on", colourOf(6), p.tile(6)!!.asAndroidBitmap().getPixel(3, 3))
+        assertEquals("fetched once", listOf(0), fetches.toList())
     }
 }

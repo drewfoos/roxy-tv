@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,15 +34,17 @@ import tv.roxy.tv.api.TrickplayManifest
  */
 class TrickplayPreview internal constructor(
     val manifest: TrickplayManifest,
+    private val now: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     /** The bytes of sheet n (a picture the platform decodes). */
     private val fetchSheet: suspend (Int) -> ByteArray,
 ) {
     constructor(api: RoxyApi, sourceId: String, manifest: TrickplayManifest) :
-        this(manifest, { n -> api.bytes(api.trickplaySheetUrl(sourceId, n)) })
+        this(manifest, fetchSheet = { n -> api.bytes(api.trickplaySheetUrl(sourceId, n)) })
 
     // Written on the IO thread, read from the main thread when the bar draws.
     private val fetched = ConcurrentHashMap<Int, ByteArray>()
-    private val failed: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    /** The sheets that did not come, and when. */
+    private val failed = ConcurrentHashMap<Int, Long>()
     private val lock = Mutex()
     @Volatile private var closed = false
     /** The sheets decoded lately, newest last (let go here, by [load], not by the map). */
@@ -88,18 +91,21 @@ class TrickplayPreview internal constructor(
     private suspend fun load(n: Int): Boolean {
         if (n < 0 || n >= manifest.sheets) return false
         if (synchronized(decoded) { decoded[n] } != null) return true
-        if (n in failed) return false
+        if (failed[n]?.let { now() - it < AGAIN_MS } == true) return false
         return lock.withLock {
             if (synchronized(decoded) { decoded[n] } != null) return@withLock true
             val sheet = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = fetched[n] ?: fetchSheet(n).also { if (!closed) fetched[n] = it }
+                    // Kept although nobody waits for it any more: a scrub gives a tile up at
+                    // every step, and the call goes on to its end in any case. On a slow line a
+                    // moving finger had the same sheet fetched again and again, and saw none.
+                    val bytes = fetched[n] ?: withContext(NonCancellable) { fetchSheet(n).also { if (!closed) fetched[n] = it } }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 })!!
                 }.onFailure {
                     // A cancelled load (the scrub moved to another sheet, the bar went away)
                     // is not a failure: the sheet must stay loadable for the next request.
                     if (it is CancellationException) throw it
-                    Timber.w(it, "trickplay sheet %d failed", n); failed += n
+                    Timber.w(it, "trickplay sheet %d failed", n); failed[n] = now()
                 }.getOrNull()
             } ?: return@withLock false
             synchronized(decoded) {
@@ -117,6 +123,8 @@ class TrickplayPreview internal constructor(
         const val SHEETS_DECODED = 2
         /** About 2.8 MB of 320x180 tiles: a long scrub's worth. */
         const val TILES_KEPT = 24
+        /** A sheet that did not come is asked for again after this long: not at every step of a scrub, and not never. */
+        const val AGAIN_MS = 10_000L
 
         private fun <T> kept(most: Int) = object : LinkedHashMap<Int, T>(most, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, T>?) = size > most
