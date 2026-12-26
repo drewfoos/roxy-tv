@@ -451,6 +451,8 @@ type Detector struct {
 	missing    []Encoder
 	missingAt  time.Time
 	missingGen int
+	// Files a hardware encoder stood still over, by path (see StuckOn).
+	stuck map[string]stuck
 
 	// Hardware encoders that work outside the fence around ffmpeg and not inside it (see
 	// test). A lock of its own: test runs with and without mu held.
@@ -635,6 +637,35 @@ const hwHeadroom = 1.5
 // measured with (measured on a 4K film: 0.37).
 const swRealContent = 0.4
 
+// stuck is a hardware encoder that stood still over a file, and when.
+type stuck struct {
+	encoder Encoder
+	at      time.Time
+}
+
+// stuckMost is how many files StuckOn remembers (past it, it begins again) and stuckFor
+// how long: what was taken for the encoder can have been a disk that stood still.
+const (
+	stuckMost = 1000
+	stuckFor  = 12 * time.Hour
+)
+
+// StuckOn is told that encoder e stood still over the file at path.
+// The CPU converts that file for the time being: an encoder that works can stand still
+// over one file (a driver that never came to the end of that stream's header), its test
+// passes, and every seek and every try again of a player met the same silence.
+func (d *Detector) StuckOn(e Encoder, path string) {
+	if e == Software {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stuck == nil || len(d.stuck) >= stuckMost {
+		d.stuck = map[string]stuck{}
+	}
+	d.stuck[path] = stuck{encoder: e, at: time.Now()}
+}
+
 // EncoderFor is the encoder for one request: the chosen hardware encoder when it can make
 // that picture comfortably faster than it plays, else the software encoder if that is the
 // quicker of the two here. Small GPUs are the reason: an RX 550 encodes about 90 million
@@ -648,7 +679,11 @@ func (d *Detector) EncoderFor(r Request) Encoder {
 	}
 	d.mu.Lock()
 	hw, sw := d.hwRate, d.swRate
+	over := d.stuck[r.Path]
 	d.mu.Unlock()
+	if over.encoder == e && time.Since(over.at) < stuckFor {
+		return Software
+	}
 	w, h := OutputSize(r.SrcWidth, r.SrcHeight, r.MaxHeight)
 	if w > hwMaxSide || h > hwMaxSide {
 		return Software

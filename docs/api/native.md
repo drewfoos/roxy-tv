@@ -274,14 +274,17 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   to the new one. A player that was only paused asks again when it plays on, as after any
   dropped connection.
 - One device has at most half of each (2 transcodes, 4 remuxes). One more from the same
-  device is not refused: it ends that device's oldest (a seek or a change of quality asks for the next stream before
-  the old one has gone), so a player never has to wait for its own leftovers, and no
+  device is not refused: it ends that device's oldest of the same film, else its oldest (a
+  seek or a change of quality asks for the next stream before the old one has gone), so a player never has to wait for its own leftovers, and no
   device can take every place. A device's new one also ends at once its own that has
   waited 30 s for its player (a phone back on another network asks again; its old
   stream is not coming back).
 - An ffmpeg that sends nothing for 30 s before its first bytes, or 60 s later, is ended
   and counted as its encoder failing: the encoder is tested again, and when nothing has
-  gone out yet the CPU answers in the same response. A hardware encoder that failed its
+  gone out yet the CPU answers in the same response. The stream's head (its tracks, under a
+  kilobyte) goes out with its first pictures and does not count as sent. A film a hardware
+  encoder stood still over is converted by the CPU for the next 12 hours, also when the
+  player left after waiting 10 s or more. A hardware encoder that failed its
   test (at start, or later) is tried again every 10 minutes while its device is there.
 - Starts are counted per device: 30 at once, then one a second. Past that the answer is
   `429` with `Retry-After`; a player that seeks about stays far under it.

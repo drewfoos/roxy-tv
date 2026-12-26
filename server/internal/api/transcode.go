@@ -130,14 +130,23 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		outW, outH := transcode.EncodedSize(e, req.SrcWidth, req.SrcHeight, req.MaxHeight)
 		return []any{"source", src.ID, "encoder", e, "height", height, "size", strconv.Itoa(outW) + "x" + strconv.Itoa(outH), "kbps", bitrate, "start", start}
 	}
-	sent, failed := s.pipeFFmpeg(w, r, "transcode", ffmpeg.LocalInputs(s.transcoder.ArgsWith(req, encoder)), attrs(encoder)...)
-	if !failed || encoder == transcode.Software {
+	came := s.pipeFFmpeg(w, r, "transcode", ffmpeg.LocalInputs(s.transcoder.ArgsWith(req, encoder)), attrs(encoder)...)
+	if encoder == transcode.Software {
+		return
+	}
+	if came.stuck {
+		// The CPU has this film now, also when the player left before the silence was over
+		// (a browser asks again after 15 seconds): the encoder's own test can pass, and it
+		// would stand still over the film again.
+		s.transcoder.StuckOn(encoder, req.Path)
+	}
+	if !came.failed {
 		return
 	}
 	// The hardware encoder failed: the server looks whether it still works at all, so the
 	// next conversion does not walk into the same wall (see transcode.Detector.Failed).
 	s.transcoder.Failed(encoder)
-	if sent > 0 {
+	if came.sent > 0 {
 		return // the player has part of the stream: it asks again from where that ended
 	}
 	// Nothing has gone out, so the player need not know: the same picture from the CPU.

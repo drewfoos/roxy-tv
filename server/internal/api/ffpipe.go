@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
@@ -37,6 +38,11 @@ var (
 	pipeSilence      = 60 * time.Second
 )
 
+// pipeLate is how long ffmpeg has been waited for when a player that goes away says
+// something of ffmpeg (piped.stuck): one that left sooner sought, or chose another quality;
+// one that waited this long was waiting for ffmpeg. A variable for tests.
+var pipeLate = 10 * time.Second
+
 // streamType is the Content-Type of what ffmpeg writes with args: the last -f is its
 // output's format (fragmented MP4 for a browser that asked for it, else Matroska).
 func streamType(args []string) string {
@@ -60,20 +66,45 @@ func streamType(args []string) string {
 // returned, and the transcode slot stayed taken; a few of those and no one could start
 // a transcode. WaitDelay caps the wait in any case.
 //
-// The answer says how many bytes went out and whether ffmpeg itself failed (it ended in
-// an error, or sent nothing for too long, with the player still there), so the caller
-// can try another way.
-func (s *Server) pipeFFmpeg(w http.ResponseWriter, r *http.Request, what string, args []string, attrs ...any) (sent int64, failed bool) {
+// What ffmpeg writes first is the stream's head (its tracks; no picture), and that waits
+// for what follows it (headOnly): an encoder that gives the head and then stands still or
+// fails has given nothing a player can show, and another way can still be tried in the same
+// answer. A head whose stream ended well is sent when it ended.
+//
+// The answer says what came of it, so the caller can try another way.
+func (s *Server) pipeFFmpeg(w http.ResponseWriter, r *http.Request, what string, args []string, attrs ...any) piped {
 	return s.pipe(w, r, what, args, false, attrs)
 }
 
 // pipeAgain is pipeFFmpeg for an answer that has begun: a first ffmpeg gave nothing and
 // failed, and this one takes its place. The player sees one answer.
-func (s *Server) pipeAgain(w http.ResponseWriter, r *http.Request, what string, args []string, attrs ...any) (sent int64, failed bool) {
+func (s *Server) pipeAgain(w http.ResponseWriter, r *http.Request, what string, args []string, attrs ...any) piped {
 	return s.pipe(w, r, what, args, true, attrs)
 }
 
-func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args []string, begun bool, attrs []any) (sent int64, failed bool) {
+// headMost is the most a stream's head is held back for. A conversion that carries its
+// file's fonts has them in its head, megabytes of them: those go out as they come.
+const headMost = 64 << 10
+
+// headOnly says whether b, the beginning of a stream, has nothing after the stream's head
+// yet: no cluster of a Matroska file, no fragment of an MP4.
+func headOnly(b []byte) bool {
+	return len(b) <= headMost && !bytes.Contains(b, []byte{0x1f, 0x43, 0xb6, 0x75}) && !bytes.Contains(b, []byte("moof"))
+}
+
+// piped is what came of a stream.
+type piped struct {
+	// sent: how many bytes went out.
+	sent int64
+	// failed: ffmpeg itself failed (it ended in an error, or sent nothing for too long)
+	// with the player still there.
+	failed bool
+	// stuck: ffmpeg stood still, also when the player did not wait for the end of that
+	// (pipeLate).
+	stuck bool
+}
+
+func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args []string, begun bool, attrs []any) (out piped) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	// Every input with what it may be opened through and read as, whoever made the command
@@ -87,14 +118,14 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 		if !begun {
 			serverError(w, r, err)
 		}
-		return 0, true
+		return piped{failed: true}
 	}
 	began := time.Now()
 	if err := cmd.Start(); err != nil {
 		if !begun {
 			serverError(w, r, fmt.Errorf("starting ffmpeg: %w", err))
 		}
-		return 0, true
+		return piped{failed: true}
 	}
 	slog.Info(what+": start", attrs...)
 	if !begun {
@@ -126,34 +157,46 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 	// The conversion's entry hears when the stream waits for its player: one that waits
 	// long gives way to a new conversion (conversions.giveWay).
 	conv := conversionOf(ctx)
+	send := func(piece []byte) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(pipeStall)) // not supported by every writer: then no limit
+		// Looked at after the deadline was set: an ending that comes from here on
+		// cuts the write short itself.
+		if ctx.Err() != nil {
+			return false
+		}
+		conv.writing(true)
+		defer conv.writing(false)
+		if _, werr := w.Write(piece); werr != nil {
+			cancel() // stop ffmpeg now; nothing reads its output any more
+			return false
+		}
+		out.sent += int64(len(piece))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return true
+	}
+	var head []byte // what came while it is the stream's head alone
 	for {
+		asked := time.Now()
 		n, rerr := stdout.Read(buf)
 		quiet.Stop()
+		out.stuck = n == 0 && time.Since(asked) >= pipeLate
 		if n > 0 {
-			_ = rc.SetWriteDeadline(time.Now().Add(pipeStall)) // not supported by every writer: then no limit
-			// Looked at after the deadline was set: an ending that comes from here on
-			// cuts the write short itself.
-			if ctx.Err() != nil {
-				playerGone = true
-				break
+			piece := buf[:n]
+			if out.sent == 0 {
+				head = append(head, piece...)
+				piece = head
 			}
-			conv.writing(true)
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				conv.writing(false)
-				playerGone = true
-				cancel() // stop ffmpeg now; nothing reads its output any more
-				break
+			if out.sent > 0 || !headOnly(head) {
+				playerGone = !send(piece)
+				head = nil
 			}
-			sent += int64(n)
-			if flusher != nil {
-				flusher.Flush()
-			}
-			conv.writing(false)
 		}
-		if rerr != nil {
+		if rerr != nil || playerGone {
 			break
 		}
-		if sent > 0 {
+		if out.sent > 0 {
 			silence = pipeSilence
 		}
 		quiet.Reset(silence)
@@ -161,12 +204,18 @@ func (s *Server) pipe(w http.ResponseWriter, r *http.Request, what string, args 
 	werr := cmd.Wait()
 	playerThere := !playerGone && r.Context().Err() == nil
 	if silenced.Load() {
-		slog.Warn(what+": ffmpeg sent nothing for "+silence.String()+"; it was stopped", append(attrs, "bytes", sent)...)
-		return sent, playerThere
+		slog.Warn(what+": ffmpeg sent nothing for "+silence.String()+"; it was stopped", append(attrs, "bytes", out.sent)...)
+		out.failed, out.stuck = playerThere, true
+		return out
+	}
+	if playerThere && werr == nil && len(head) > 0 {
+		send(head)
 	}
 	if playerThere && stderr.Len() > 0 {
 		slog.Warn(what+": ffmpeg", append(attrs, "err", strings.TrimSpace(tailString(stderr.String(), 600)))...)
 	}
-	slog.Info(what+": end", append(attrs, "bytes", sent, "took", time.Since(began).Round(time.Second))...)
-	return sent, playerThere && werr != nil
+	slog.Info(what+": end", append(attrs, "bytes", out.sent, "took", time.Since(began).Round(time.Second))...)
+	out.failed = playerThere && werr != nil
+	out.stuck = out.stuck && werr != nil
+	return out
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -112,5 +113,138 @@ func TestASlowPlayerIsNotTakenForASilentFFmpeg(t *testing.T) {
 	}
 	if n := len(w.running()); n != 1 {
 		t.Errorf("%d ffmpeg running, want the one", n)
+	}
+}
+
+// headOnlyGPUScript makes the fake ffmpeg's VAAPI encoder one that gives a stream's head
+// and never a picture, for the film alone (its test encode passes): the driver never came
+// to the end of that stream's header.
+const headOnlyGPUScript = `case "$*" in *testsrc2*) exit 0;; esac
+case "$*" in *Film.mkv*h264_vaapi*)
+  echo "$*" >> 'ARGS'; echo $$ >> 'BASE/pids'; head -c 711 /dev/zero | tr '\0' 'H'; exec sleep 600;;
+esac
+`
+
+// A stream's head is not a picture: a GPU that gives that and nothing more gives way to
+// the CPU in the same answer, as one that gives nothing does, and that film is the CPU's
+// from then on. The head went out at once and counted as part of the stream, so the
+// silence was a minute long, the answer ended there, and the next one was the same: the
+// GPU's own test passes.
+func TestAGPUThatGivesOnlyTheHeadOfAStreamGivesWayToTheCPU(t *testing.T) {
+	shortenSilence(t, 300*time.Millisecond, time.Minute)
+	w := newPipeWorldWith(t, "vaapi", headOnlyGPUScript)
+	const path = "/v1/sources/src/transcode?height=120&bitrate=300"
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", w.srv.URL+path, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 64<<10)
+	if _, err := io.ReadFull(resp.Body, got); err != nil {
+		t.Fatalf("no stream after the GPU's head: %v", err)
+	}
+	cancel()
+	resp.Body.Close()
+	if bytes.ContainsRune(got, 'H') {
+		t.Error("the head of the GPU's stream stands ahead of the CPU's")
+	}
+	if lines := w.allArgs(t); len(lines) != 2 || !strings.Contains(lines[0], "h264_vaapi") || !strings.Contains(lines[1], "libx264") {
+		t.Fatalf("want the GPU tried, then the CPU, in one answer; ffmpeg was run with:\n%s", strings.Join(lines, "\n"))
+	}
+	waitUntil(t, "both to stop", 5*time.Second, func() bool { return len(w.running()) == 0 })
+
+	w.getWithin(t, path+"&start=1", 10*time.Second, true).Body.Close()
+	if lines := w.allArgs(t); len(lines) != 3 || !strings.Contains(lines[2], "libx264") {
+		t.Errorf("the film the GPU gave no picture of was asked of it again:\n%s", strings.Join(lines[2:], "\n"))
+	}
+	w.getWithin(t, "/v1/sources/wide/transcode?height=480&bitrate=1500", 10*time.Second, true).Body.Close()
+	if got := w.lastArgs(t); !strings.Contains(got, "h264_vaapi") {
+		t.Errorf("another film is no longer the GPU's: %s", got)
+	}
+}
+
+// A player that waited long for a first picture and asks again (a browser does after 15 s)
+// is not sent to the same encoder: its going away hid the encoder's silence.
+func TestAPlayerThatAsksAgainForItsFirstPictureGetsItFromTheCPU(t *testing.T) {
+	shortenSilence(t, time.Minute, time.Minute)
+	late := pipeLate
+	pipeLate = 200 * time.Millisecond
+	t.Cleanup(func() { pipeLate = late })
+	w := newPipeWorldWith(t, "vaapi", headOnlyGPUScript)
+	const path = "/v1/sources/src/transcode?height=120&bitrate=300"
+	ask := func(wait time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, "GET", w.srv.URL+path, nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		waitUntil(t, "its ffmpeg to stop", 5*time.Second, func() bool { return len(w.running()) == 0 })
+	}
+	ask(50 * time.Millisecond) // gone at once (a seek): says nothing of the encoder
+	ask(600 * time.Millisecond)
+	w.getWithin(t, path, 10*time.Second, true).Body.Close()
+	lines := w.allArgs(t)
+	if len(lines) < 2 || !strings.Contains(lines[len(lines)-2], "h264_vaapi") {
+		t.Fatalf("a player gone at once was taken for a silent encoder:\n%s", strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(lines[len(lines)-1], "libx264") {
+		t.Errorf("the encoder that gave no picture was asked again:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// What came of a stream that ended well is sent, be it one piece: a head held back is not lost.
+func TestAStreamOfOnePieceIsSent(t *testing.T) {
+	w := newPipeWorldWith(t, "software", `case "$*" in *Film.mkv*) printf HEAD; exit 0;; esac
+`)
+	resp, err := http.Get(w.srv.URL + "/v1/sources/src/transcode?height=120")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != "HEAD" {
+		t.Errorf("%q, %v", got, err)
+	}
+}
+
+// What is held back is the head alone: a piece with the first pictures in it goes out at
+// once, and so does a head with a film's fonts in it (megabytes).
+func TestOnlyTheHeadOfAStreamIsHeldBack(t *testing.T) {
+	for _, c := range []struct {
+		what  string
+		begin string
+		held  bool
+	}{
+		{"Matroska's head", "\x1a\x45\xdf\xa3 tracks", true},
+		{"its head and first cluster", "\x1a\x45\xdf\xa3 tracks \x1f\x43\xb6\x75 pictures", false},
+		{"an MP4's head", "\x00\x00\x00\x1cftypiso5 moov", true},
+		{"its head and first fragment", "\x00\x00\x00\x1cftypiso5 moov \x00\x00\x01\x00moof", false},
+		{"a head with fonts", strings.Repeat("font", 20<<10), false},
+	} {
+		if got := headOnly([]byte(c.begin)); got != c.held {
+			t.Errorf("%s: held %v, want %v", c.what, got, c.held)
+		}
+	}
+}
+
+// A film the GPU stood still in the middle of is the CPU's when the player asks again from
+// there: the GPU's own test passes, and it would stand still at the same place.
+func TestAFilmTheGPUStoodStillInIsTheCPUsNext(t *testing.T) {
+	shortenSilence(t, 10*time.Second, 300*time.Millisecond)
+	w := newPipeWorldWith(t, "vaapi", strings.Replace(headOnlyGPUScript, "head -c 711", "head -c 200000", 1))
+	const path = "/v1/sources/src/transcode?height=120&bitrate=300"
+	w.getWithin(t, path, 10*time.Second, false).Body.Close() // read to its end: the server's, after the silence
+	if lines := w.allArgs(t); len(lines) != 1 || !strings.Contains(lines[0], "h264_vaapi") {
+		t.Fatalf("want the GPU alone in the answer it had begun:\n%s", strings.Join(lines, "\n"))
+	}
+	w.getWithin(t, path+"&start=100", 10*time.Second, true).Body.Close()
+	if got := w.lastArgs(t); !strings.Contains(got, "libx264") {
+		t.Errorf("asked of the GPU again: %s", got)
+	}
+	if e := w.s.transcoder.Encoder(); e != transcode.VAAPI {
+		t.Errorf("one film cost the server its GPU: encoder is now %s", e)
 	}
 }

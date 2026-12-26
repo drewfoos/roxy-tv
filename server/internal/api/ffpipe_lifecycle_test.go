@@ -475,7 +475,7 @@ func TestAStreamCutByALostGPUIsFollowedByTheCPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // the CPU's stream after it would have no end
 	resp.Body.Close()
 	if len(body) != 200000 {
 		t.Fatalf("the cut stream gave %d bytes, want the 200000 the GPU made (nothing may be added to a stream the player has part of)", len(body))
