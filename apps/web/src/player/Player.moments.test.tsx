@@ -261,3 +261,157 @@ describe('the place while no stream holds it yet', () => {
     })
   })
 })
+
+describe('what the player says and does while a stream opens', () => {
+  // The three waits before a browser has anything: the server's word on the stream (its
+  // token), on where a remux begins, and the stream's own header.
+  const opening = {
+    'the token is waited for': async () => {
+      server.quick = false
+      await open(Player, episode('a', { at: 200 }))
+    },
+    'a remux\'s start is waited for': async () => {
+      await open(Player, episode('a', { at: 200, codec: 'ac3' }))
+      await comes()
+      await plays(5)
+      server.quick = false
+      key('ArrowRight')
+      await say()
+    },
+    'the file\'s header is waited for': async () => {
+      await open(Player, episode('a', { at: 200 }))
+      await say()
+    },
+  }
+  const opens = async () => {
+    await answer()
+    await say()
+    await comes()
+  }
+  for (const [what, begins] of Object.entries(opening)) {
+    it(`the spinner turns and the button says Pause, until it plays: ${what}`, async () => {
+      await begins()
+      expect(seen()).toMatchObject({ spinner: true, button: 'Pause' })
+      await opens()
+      expect(film().paused).toBe(false)
+      expect(seen()).toMatchObject({ spinner: false, button: 'Pause' })
+    })
+
+    it(`paused meanwhile, it opens paused, and its picture ends the spinner: ${what}`, async () => {
+      await begins()
+      key(' ')
+      await say()
+      expect(seen().button).toBe('Play')
+      await opens()
+      expect(film().paused).toBe(true)
+      expect(seen()).toMatchObject({ spinner: false, button: 'Play' })
+      key(' ')
+      await say()
+      expect(film().paused).toBe(false)
+      expect(seen().button).toBe('Pause')
+    })
+
+    it(`paused and played again meanwhile, it plays: ${what}`, async () => {
+      await begins()
+      key(' ')
+      await say(1)
+      key(' ')
+      await opens()
+      expect(film().paused).toBe(false)
+      expect(seen()).toMatchObject({ spinner: false, button: 'Pause' })
+    })
+
+    it(`the speed picked meanwhile is the one it plays at: ${what}`, async () => {
+      await begins()
+      await pick('Playback speed', '1.5')
+      await opens()
+      expect(seen().speed).toContain('1.5')
+      expect(film().rate).toBe(1.5)
+    })
+  }
+
+  it('a paused film moved past what it has loads under the spinner, and stays paused', async () => {
+    prefs.set({ quality: 480 })
+    await open(Player, episode('a', { at: 200 }))
+    await comes()
+    await plays(5)
+    key(' ')
+    await say()
+    key('ArrowRight')
+    await say()
+    expect(seen()).toMatchObject({ time: 215, spinner: true, button: 'Play' })
+    await comes()
+    expect(film().paused).toBe(true)
+    expect(seen()).toMatchObject({ time: 215, spinner: false, button: 'Play' })
+  })
+
+  it('a browser that will not play by itself shows Play, and no spinner', async () => {
+    FakeVideo.blocked = true
+    await open(Player, episode('a', { at: 200 }))
+    await say()
+    await comes()
+    expect(seen()).toMatchObject({ time: 200, spinner: false, button: 'Play' })
+    FakeVideo.blocked = false
+    key(' ')
+    await say()
+    expect(film().paused).toBe(false)
+    expect(seen().button).toBe('Pause')
+  })
+
+  describe('and while the server is waited for', () => {
+    const lose = async () => {
+      server.up = false
+      act(() => film().fail(2))
+      await say()
+    }
+    const back = async () => {
+      server.up = true
+      await act(async () => { await connection.check() })
+      await say()
+      await comes()
+    }
+    it('paused meanwhile, it stays paused when the server is back', async () => {
+      await open(Player, episode('a', { at: 200 }))
+      await comes()
+      await lose()
+      expect(seen()).toMatchObject({ button: 'Pause', spinner: false })
+      key(' ')
+      await say()
+      expect(seen().button).toBe('Play')
+      await back()
+      expect(film().paused).toBe(true)
+      expect(seen()).toMatchObject({ time: 200, button: 'Play', spinner: false, notes: '' })
+    })
+
+    it('Play asks for the stream again, without waiting for the next look at the server', async () => {
+      await open(Player, episode('a', { at: 200 }))
+      await comes()
+      key(' ')
+      await say()
+      await lose()
+      expect(seen().button).toBe('Play')
+      server.up = true
+      key(' ')
+      await settle()
+      await say()
+      await comes()
+      expect(film().paused).toBe(false)
+      expect(seen()).toMatchObject({ time: 200, button: 'Pause', notes: '' })
+    })
+
+    it('Play after an error is Try again', async () => {
+      await open(Player, episode('a', { at: 200 }))
+      await comes()
+      act(() => film().fail(1))
+      await say()
+      expect(seen()).toMatchObject({ button: 'Play', spinner: false })
+      expect(seen().error).toContain('Try again')
+      key(' ')
+      await settle()
+      await say()
+      await comes()
+      expect(film().paused).toBe(false)
+      expect(seen()).toMatchObject({ time: 200, error: null, button: 'Pause' })
+    })
+  })
+})

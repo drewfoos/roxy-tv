@@ -199,17 +199,20 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // older one is still waiting (on the token, the metadata, play()), and the older one used
   // to go on and seek or flag the newer stream.
   const loadGen = useRef(0)
-  /** A load under way means to play when it is done (see load's wasPlaying). */
-  const meantToPlay = useRef(false)
+  // The viewer means the video to play, while its element stands still whatever they press:
+  // a stream asked for that does not play yet, one that failed, the server away. The button
+  // says it, Play and Pause change it, and it is read when the stream is there: Pause
+  // pressed while a stream opened was forgotten, and the video started. (Once it plays, the
+  // element itself says it: see togglePlay.)
+  const meantToPlay = useRef(true)
+  /** A load is on its way to its stream: the element has the last one still, or none. */
+  const asking = useRef(false)
+  /** The stream asked for has shown nothing yet: the spinner turns, paused or not. */
+  const awaiting = useRef(true)
   // True once this item's first load has put the stream at its start position. Until then
   // nothing is reported: a timeupdate or pause before the start seek would save a position
   // the viewer never reached over the one they left.
   const started = useRef(false)
-  // True from the start of an item until its first load has started playing: that load
-  // plays even though nothing is playing yet. It read the `ready` state of the render it
-  // was made in, which on the next episode (the Player stays mounted) was still the last
-  // episode's true, so Next and Autoplay left the new one paused.
-  const firstLoad = useRef(true)
   // Whether the audio / subtitle choice is this player's to save: the saved one was usable
   // here, or the viewer picked one here. Otherwise the reports leave the saved choice alone
   // (a PGS track picked on the TV is not listed here, and the web's own pick used to
@@ -229,6 +232,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     errorNow.current = text ? { text, kind } : null
     setErrorState(text)
     setErrorKind(kind)
+    if (!text) return
+    // It stands still, and Play is Try again.
+    asking.current = awaiting.current = false
+    setPlaying(false)
+    setWaiting(false)
   }, [])
   // Loads asked for again by themselves in a row (QUIET_TRIES), and the one waiting to be.
   const quietTries = useRef(0)
@@ -242,8 +250,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // stopped when it does (the apps do the same). It used to give up at once, "Couldn't
   // reach the server", with nothing to try again by itself.
   const [away, setAway] = useState(false)
-  // (Where it goes on is `opening`, which the viewer may move meanwhile.)
-  const resumeWhenBack = useRef<{ play: boolean } | null>(null)
+  // (Where it goes on is `opening`, and whether it plays `meantToPlay`: the viewer may
+  // change both meanwhile.)
+  const resumeWhenBack = useRef(false)
   // A media token lives a day: a tab left on a film for longer was told to reload the page.
   // A refused one is renewed once, here; a second refusal in a row is said.
   const tokenRenewed = useRef(false)
@@ -263,8 +272,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('resize', seen)
     return () => v.removeEventListener('resize', seen)
   }, [streamShape, sourceId])
-  const [playing, setPlaying] = useState(false)
-  const [waiting, setWaiting] = useState(false)
+  const [playing, setPlaying] = useState(true)
+  const [waiting, setWaiting] = useState(true)
   // Where this title goes on from (see resumeFrom): said from the first moment on.
   const startsAt = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
   const [current, setCurrent] = useState(startsAt)
@@ -272,6 +281,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const [volume, setVolume] = useState(savedVolume)
   const [muted, setMuted] = useState(false)
   const [rate, setRate] = useState(1)
+  const rateRef = useRef(1) // read by a load when its stream is asked for
   const [visible, setVisible] = useState(true)
   const [menu, setMenu] = useState<'none' | 'chapters' | 'tracks' | 'quality' | 'speed'>('none')
   // Account > Preferences sets the defaults; the gear menu overrides them. The saved
@@ -453,6 +463,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const stale = () => my !== loadGen.current
       const v = videoRef.current
       if (!v || !source) return
+      // Playing, or meant to by a load this one replaces: a new src pauses the element, so
+      // a seek made while the last one still waits (for its media token or a remux's zero)
+      // saw it paused and left the video stopped. Found by the CI e2e: six quick seeks while
+      // the zero was slow, and the last stream sat paused at 0.
+      if (resume || (!v.paused && !v.ended)) meantToPlay.current = true
+      asking.current = awaiting.current = true
+      setPlaying(meantToPlay.current)
+      setWaiting(true)
       // From here on the place is the one asked for, until the stream is there to hold it.
       opening.current = askedStart.current = startSec
       setCurrent(startSec)
@@ -472,12 +490,6 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const mp4 = prefersMp4(navigator.userAgent)
       const kind = chooseStream(q, audioTracks, audio, opensAsIs(source.container, mp4))
       const direct = kind === 'direct'
-      // Playing, or meant to by a load this one replaces: a new src pauses the element, so
-      // a seek made while the last one still waits (for its media token, its metadata or
-      // a remux's zero) saw it paused and left the video stopped. Found by the CI e2e: six
-      // quick seeks while the zero was slow, and the last stream sat paused at 0.
-      const wasPlaying = (!v.paused && !v.ended) || meantToPlay.current
-      meantToPlay.current = wasPlaying || resume || firstLoad.current
       if (!direct) opening.current = null // (what the server makes begins where it was asked to: see absTime)
       if (q !== 'original') {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
@@ -524,25 +536,36 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           })
         }
       }
-      v.playbackRate = rate
-      let refused = false
-      if (wasPlaying || resume || firstLoad.current)
+      v.playbackRate = rateRef.current
+      asking.current = false // (Play and Pause are the element's again)
+      if (meantToPlay.current) {
+        let refused = false
         await v.play().catch(() => {
           refused = true
         })
-      // play() settles only once playback starts (seconds on a slow link): a seek made
-      // meanwhile started a newer load, which still needs the intent. Only the newest
-      // load clears it, and only when it played: a stream that could not load (the server
-      // away) refuses play() and pauses the element, and the viewer's intent read after
-      // that was "paused". A second seek while the server was away then opened paused, and
-      // back from the outage the film sat paused under the spinner though the player had
-      // said it would go on by itself (audit 2026-12-20 WP-3).
-      if (!stale() && !refused) meantToPlay.current = false
-      if (stale()) return
-      firstLoad.current = false
+        // play() settles only once playback starts (seconds on a slow link): a seek made
+        // meanwhile started a newer load, which still needs the intent. Only the newest load
+        // clears it. A stream that could not load (the server away) refuses play() too, and
+        // the intent stands: read as "paused", a second seek while the server was away
+        // opened paused, and back from the outage the film sat paused under the spinner
+        // though the player had said it would go on by itself (audit 2026-12-20 WP-3).
+        if (stale()) return
+        if (!refused) {
+          meantToPlay.current = false
+          if (awaiting.current) {
+            awaiting.current = false
+            setWaiting(false)
+          }
+        } else if (!v.error) {
+          // The browser plays nothing by itself before a press, or a media key paused it.
+          meantToPlay.current = false
+          setPlaying(false)
+          if (!awaiting.current) setWaiting(false)
+        }
+      }
       started.current = true
     },
-    [source, audioTracks, rate],
+    [source, audioTracks],
   )
 
   /**
@@ -555,8 +578,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const my = loadGen.current + 1 // the number this load takes
       dropQuiet()
       setError(null) // a new try: an earlier failure's message no longer applies
-      const play = resume || meantToPlay.current || (videoRef.current ? !videoRef.current.paused : false)
-      load(startSec, audio, resume).catch((e: unknown) => loadFailed(e, my, play))
+      load(startSec, audio, resume).catch((e: unknown) => loadFailed(e, my))
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [load],
@@ -568,14 +590,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    * passes (too many requests, Roxy busy), is asked again by itself after a moment; the
    * rest is said, in the table's words with its reference.
    */
-  const loadFailed = (e: unknown, my: number, play: boolean) => {
+  const loadFailed = (e: unknown, my: number) => {
     if (my !== loadGen.current) return
     void connection.check().then((up) => {
       if (my !== loadGen.current) return
-      if (!up) return waitForServer(play)
+      if (!up) return waitForServer()
       const err = e as { status?: number; code?: string; retryAfterSec?: number } | null
-      if (err?.status === 0) return later(play, NO_ANSWER_WAIT_SEC, errorText(e), 'net')
-      if (BUSY_CODES.has(err?.code ?? '')) return later(play, err?.retryAfterSec ?? BUSY_WAIT_SEC, errorText(e))
+      if (err?.status === 0) return later(NO_ANSWER_WAIT_SEC, errorText(e), 'net')
+      if (BUSY_CODES.has(err?.code ?? '')) return later(err?.retryAfterSec ?? BUSY_WAIT_SEC, errorText(e))
       setError(errorText(e))
     })
   }
@@ -583,9 +605,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   /**
    * Asks for the stream again after [waitSec], quietly (the spinner turns), up to
    * QUIET_TRIES times in a row; then [words] are said, with Try again. It opens where the
-   * viewer is by then (see opening), with the sound picked by then.
+   * viewer is by then (see opening), with the sound picked by then, and plays if they mean
+   * it to.
    */
-  const later = (play: boolean, waitSec: number, words: string, kind: ErrorKind = 'other') => {
+  const later = (waitSec: number, words: string, kind: ErrorKind = 'other') => {
     dropQuiet()
     if (quietTries.current >= QUIET_TRIES) {
       setError(words, kind)
@@ -593,24 +616,28 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     quietTries.current++
     setError(null)
+    asking.current = awaiting.current = true
+    setPlaying(meantToPlay.current)
     setWaiting(true)
     const my = loadGen.current
-    meantToPlay.current = meantToPlay.current || play
     quietTimer.current = window.setTimeout(() => {
       quietTimer.current = null
       if (my !== loadGen.current) return // the viewer moved on meanwhile
-      reload(absTime(), audioIndexRef.current, play)
+      reload(absTime(), audioIndexRef.current)
     }, Math.max(0.25, Math.min(waitSec, 30)) * 1000)
   }
 
   /**
    * The server does not answer: the player waits where the stream stopped (see opening) and
-   * goes on from there by itself, playing if it was ([play]), once it answers again (the
-   * app's own look at the server: quick at first, then every 15 s). A seek, another sound or
-   * another quality meanwhile is what it goes on with.
+   * goes on from there by itself, playing if it was, once it answers again (the app's own
+   * look at the server: quick at first, then every 15 s). A seek, another sound or quality,
+   * Pause or Play meanwhile is what it goes on with.
    */
-  const waitForServer = (play: boolean) => {
-    resumeWhenBack.current = { play }
+  const waitForServer = () => {
+    resumeWhenBack.current = true
+    asking.current = awaiting.current = false
+    setPlaying(meantToPlay.current)
+    setWaiting(false)
     setError(null)
     setAway(true)
     if (connection.get() === 'ok') connection.failed()
@@ -618,17 +645,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   useEffect(
     () =>
       connection.onBack(() => {
-        const w = resumeWhenBack.current
-        if (!w) {
+        if (!resumeWhenBack.current) {
           // An error that said the server could not be reached is over: the stream is
           // opened again by itself (it stayed beside the strip's "Back online": WP-4).
           if (errorNow.current?.kind === 'net') tryAgainRef.current()
           return
         }
-        resumeWhenBack.current = null
+        resumeWhenBack.current = false
         setAway(false)
         reopens.current.reset() // the cuts were the server's absence, not the stream's
-        reload(absTime(), audioIndexRef.current, w.play)
+        reload(absTime(), audioIndexRef.current)
       }),
     [reload],
   )
@@ -699,8 +725,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     lastMoved.current = { pos: -1, at: 0, tracks: '' }
     if (seekReport.current) window.clearTimeout(seekReport.current) // a seek in the last item is not this one's
     started.current = false
-    firstLoad.current = true
-    resumeWhenBack.current = null
+    // It plays by itself, whatever the last title did (a next episode was left paused once).
+    meantToPlay.current = asking.current = awaiting.current = true
+    setPlaying(true)
+    setWaiting(true)
+    resumeWhenBack.current = false
     setAway(false)
     // Where it goes on from: a watched episode with a position is a rewatch under way, and
     // resumed, as the apps do; from the start when the position is in the last seconds or
@@ -749,7 +778,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const my = loadGen.current
       // Opened while the server was away (its media token could not be had): wait for it.
       loading.catch((e: unknown) => {
-        if (live) loadFailed(e, my, true)
+        if (live) loadFailed(e, my)
       })
     })
     api.trickplay(source.id).then((m) => live && setTrick(m)).catch(() => undefined)
@@ -876,11 +905,23 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // had stopped (WP-3).
     const endWait = () => {
       dropStall()
+      awaiting.current = false
       setWaiting(false)
     }
+    // (The events of the stream before are said after the next one is asked for, and a
+    // stream that opens paused has no picture yet either: the spinner is not theirs to end.)
+    const noWait = () => {
+      dropStall()
+      if (!awaiting.current) setWaiting(false)
+    }
+    // A picture is there. One that is to play ends the wait when it plays.
+    const onPicture = () => {
+      awaiting.current = false
+      if (v.paused && !meantToPlay.current) setWaiting(false)
+    }
     const onPause = () => {
-      setPlaying(false)
-      endWait()
+      if (!v.error) setPlaying(false) // (a failure decides that itself: it may go on)
+      noWait()
       dropSkipTimer()
       // A pause of the viewer's (the media keys, the system's controls) ends the intent to
       // play, as the player's own button does; a stream that failed pauses with its error
@@ -905,10 +946,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       // viewer went meanwhile is gone to.
       const to = opening.current
       if (to === null || !(resumeWhenBack.current || quietTimer.current !== null || errorNow.current)) return
-      resumeWhenBack.current = null
+      resumeWhenBack.current = asking.current = false
       dropQuiet()
       setAway(false)
       setError(null)
+      setPlaying(true)
       opening.current = null
       const m = modeRef.current
       const here = (m.kind === 'server' ? m.offset : 0) + v.currentTime
@@ -930,13 +972,14 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (e.kind === 'end' || m.kind !== 'server') return 'end'
       if (e.kind === 'lost') {
         opening.current = askedStart.current = e.at
+        meantToPlay.current = true
         report(true, e.at)
         const my = loadGen.current
         // Cut again and again: by a server that went away (it is waited for), or not.
         void connection.check().then((up) => {
           if (my !== loadGen.current) return
           if (up) setError('The connection to the server keeps dropping. Try again.')
-          else waitForServer(true)
+          else waitForServer()
         })
         return 'lost'
       }
@@ -979,7 +1022,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
      */
     const askServer = (served: (length: number | null) => string | null, failedStream = false) => {
       const my = loadGen.current
-      const play = !v.paused || meantToPlay.current
+      if (!v.paused) meantToPlay.current = true // it is to go on by itself
       // The stream that failed, when it was the server's (a conversion or a remux refused:
       // its own answer says why); else the file itself, which says whether the server is
       // there and the file still is. Only the file was asked, so a busy conversion was
@@ -996,8 +1039,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           void connection.check().then((up) => {
             if (my !== loadGen.current) return
             gone()
-            if (up) later(play, NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
-            else waitForServer(play)
+            if (up) later(NO_ANSWER_WAIT_SEC, "Couldn't reach the server. Check the connection and try again.", 'net')
+            else waitForServer()
           })
           return
         }
@@ -1006,10 +1049,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           if (tokenRenewed.current) return setError(TOKEN_EXPIRED)
           tokenRenewed.current = true
           tokenRef.current = '' // the load asks for a new one
-          reload(absTime(), audioIndexRef.current, play)
+          reload(absTime(), audioIndexRef.current)
           return
         }
-        if (look.kind === 'busy') return later(play, look.waitSec, look.words)
+        if (look.kind === 'busy') return later(look.waitSec, look.words)
         if (look.kind === 'refused') return setError(look.words, look.final ? 'final' : 'other')
         const text = served(look.length)
         if (text) setError(text)
@@ -1080,11 +1123,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     v.addEventListener('playing', onPlaying)
     v.addEventListener('error', onError)
     v.addEventListener('ended', onEnd)
-    v.addEventListener('emptied', endWait)
+    v.addEventListener('emptied', noWait)
+    v.addEventListener('loadeddata', onPicture)
     return () => {
       dropSkipTimer()
       dropStall()
-      v.removeEventListener('emptied', endWait)
+      v.removeEventListener('emptied', noWait)
+      v.removeEventListener('loadeddata', onPicture)
       v.removeEventListener('seeked', onSeeked)
       v.removeEventListener('loadstart', onSeeked)
       v.removeEventListener('loadstart', newStream)
@@ -1117,6 +1162,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   }, [volume, muted])
   useEffect(() => {
     const v = videoRef.current
+    rateRef.current = rate
     if (v) v.playbackRate = rate
   }, [rate])
   // ---- subtitles follow the picked track and the on / off switch ----
@@ -1167,11 +1213,20 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    if (v.paused) void v.play().catch(() => undefined)
-    else {
-      meantToPlay.current = false // the viewer's own pause: no load under way plays after it
-      v.pause()
+    if (errorNow.current) {
+      if (errorNow.current.kind !== 'final') tryAgainRef.current()
+      return
     }
+    // By what the viewer means, which between two streams is not what the element does.
+    if (meantToPlay.current || !v.paused) {
+      meantToPlay.current = false // no load under way plays after it
+      setPlaying(false)
+      v.pause()
+    } else if (asking.current || resumeWhenBack.current || v.error) {
+      meantToPlay.current = true
+      setPlaying(true)
+      if (resumeWhenBack.current) void connection.check() // looked at now, not at its next turn
+    } else void v.play().catch(() => undefined)
   }, [])
   const toggleFullscreen = useCallback(() => {
     const box = boxRef.current
