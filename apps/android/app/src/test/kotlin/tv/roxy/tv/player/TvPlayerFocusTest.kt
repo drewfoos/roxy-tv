@@ -8,11 +8,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +37,7 @@ class TvPlayerFocusTest {
         override fun seekBy(seconds: Int) {}
         override fun selectSubtitle(id: Int) {}
         override fun selectAudio(id: Int) {}
-        override fun setSpeed(speed: Double) {}
+        override fun setSpeed(speed: Double) { did += "speed" }
         override fun toggleMute() {}
         override fun toggleCaptions() {}
         override fun toggleAutoSkip() {}
@@ -42,6 +46,7 @@ class TvPlayerFocusTest {
         override fun toggleFullscreen() {}
         override fun next() { did += "next" }
         override fun back() {}
+        override fun openDetails() { did += "details" }
     }
     private val intro = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null, hasNext = true,
         segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
@@ -84,5 +89,76 @@ class TvPlayerFocusTest {
         compose.waitForIdle()
         press(listOf(Key.DirectionCenter))
         assertEquals(listOf("pause"), did)
+    }
+
+    // The next episode's card came up over an open list and took the remote: OK on the row
+    // the viewer was on ended the episode.
+    @Test fun theNextCardDoesNotTakeAnOpenListsFocus() {
+        var sheet by mutableStateOf(Sheet.Speed)
+        var card by mutableStateOf(false)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                PlayerControls(state = intro.copy(nextCardShown = card), position = { PlayerPosition(1400.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
+                if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits" }, sheetOpen = sheet != Sheet.None)
+            }
+        }
+        compose.waitForIdle()
+        card = true
+        compose.waitForIdle()
+        val panel = compose.onNodeWithText("Playback speed").getUnclippedBoundsInRoot()
+        val shown = compose.onNodeWithTag("next-card").getUnclippedBoundsInRoot()
+        assertTrue("beside the list, not on it: ${shown.right} and ${panel.left}", shown.right < panel.left)
+        press(listOf(Key.DirectionCenter))
+        assertEquals("OK is the list's", listOf("speed"), did)
+        assertEquals("which closed", Sheet.None, sheet)
+        press(listOf(Key.DirectionCenter))
+        assertEquals("and the card has the remote now", listOf("speed", "play now"), did)
+    }
+
+    // "Watch credits": the card went with the focus on it, Android gave it to the first thing
+    // on the page, "Go to Details", and the next OK left the player.
+    @Test fun theSeekBarHasTheFocusWhenTheCardLeaves() {
+        var card by mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                PlayerControls(state = intro.copy(nextCardShown = card), position = { PlayerPosition(1400.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits"; card = false })
+            }
+        }
+        compose.waitForIdle()
+        press(listOf(Key.DirectionRight, Key.DirectionCenter, Key.DirectionCenter))
+        assertEquals("OK after it is play/pause", listOf("credits", "pause"), did)
+    }
+
+    // Play/Pause with the card up: the controls came and took the remote from it.
+    @Test fun theControlsLeaveTheCardItsFocus() {
+        var visible by mutableStateOf(false)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                PlayerControls(state = intro.copy(nextCardShown = true), position = { PlayerPosition(1400.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = {})
+            }
+        }
+        compose.waitForIdle()
+        visible = true
+        compose.waitForIdle()
+        press(listOf(Key.DirectionCenter))
+        assertEquals(listOf("play now"), did)
+    }
+
+    // The episode moves on with its chapters listed: the list was left empty, with nothing
+    // on it to press and no focus anywhere.
+    @Test fun theChaptersListGoesWithItsEpisode() {
+        var sheet by mutableStateOf(Sheet.Chapters)
+        var state by mutableStateOf(intro.copy(segments = emptyList(), chapters = listOf(ChapterMark(0.0, "Prologue"), ChapterMark(300.0, "Part A"))))
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = state, position = { PlayerPosition(10.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions) }
+        }
+        compose.waitForIdle()
+        state = state.copy(title = "U", subtitle = "S  S01E15", chapters = emptyList())
+        compose.waitForIdle()
+        assertEquals("the empty list closes", Sheet.None, sheet)
+        press(listOf(Key.DirectionCenter))
+        assertEquals("and the seek bar has the remote", listOf("pause"), did)
     }
 }

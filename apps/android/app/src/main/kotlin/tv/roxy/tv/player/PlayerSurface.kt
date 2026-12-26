@@ -153,9 +153,14 @@ fun PlayerSurface(
             RefusedPanel(refusal, tv = session.ui.fullscreen == null, onAction = { session.refusalAction() }, onClose = { session.host.back() })
             return@Box
         }
+        // Whether the next episode's card is up, as of now: the controls' own look (twice a
+        // second) let Skip outro stand under the card for its first half second, and on the
+        // TV take the remote with it when it went.
+        val card = session.nextCard
+        val ui = session.ui.let { if (it.nextCardShown == (card != null)) it else it.copy(nextCardShown = card != null) }
         PlayerControls(
             spinning = spinning,
-            state = session.ui,
+            state = ui,
             position = { session.position },
             visible = session.controlsVisible,
             sheet = session.sheet,
@@ -165,12 +170,13 @@ fun PlayerSurface(
             trickplay = session.trickplay,
             onLeaving = { session.hideControls(); session.host.leaving() },
         )
-        session.nextCard?.let { card ->
+        // Not over the phone's settings, which fill the player: it is there again when they close.
+        if (card != null && !(session.ui.fullscreen != null && session.sheet != Sheet.None)) {
             NextEpisodeCard(
                 card = card,
                 onPlayNow = { session.playNext() },
                 onDismiss = { session.dismissNextCard() },
-                compact = session.ui.fullscreen == false, pageHost = session.ui.fullscreen != null,
+                compact = session.ui.fullscreen == false, pageHost = session.ui.fullscreen != null, sheetOpen = session.sheet != Sheet.None,
             )
         }
         session.osd?.let { text ->

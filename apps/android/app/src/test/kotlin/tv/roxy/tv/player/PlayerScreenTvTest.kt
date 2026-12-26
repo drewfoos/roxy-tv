@@ -82,6 +82,21 @@ class PlayerScreenTvTest {
         assertTrue("Try again asked for the video", s.lib.loads > loads)
     }
 
+    // The credits begin: the next episode's card and Skip outro came up together, one on
+    // the other, and Skip took the remote with it when it went.
+    @Test fun theNextCardHasTheCornerAndTheRemote() {
+        val s = screen(PlayerSettings(nextCard = true)).tv(start = 1340)
+        s.pass(5_000)
+        var both = 0
+        s.pass(8_000) { if (s.shows("next-card") && s.shows("tv-skip")) both++ }
+        assertTrue("the card is up at ${s.session.position} of ${s.session.ui.durationSec}: ${s.texts()}", s.shows("next-card"))
+        assertEquals("never Skip and the card in one place", 0, both)
+        assertTrue("the card has the remote: ${s.focus()}", "Play now" in s.focus().orEmpty())
+        s.key(KeyEvent.KEYCODE_DPAD_CENTER)
+        s.until(5_000) { s.session.itemId == "e2" }
+        assertEquals("e2", s.session.itemId)
+    }
+
     @Test fun nothingIsRefusedOfAVideoThatPlays() {
         val s = screen().tv()
         assertNull(s.session.refused)

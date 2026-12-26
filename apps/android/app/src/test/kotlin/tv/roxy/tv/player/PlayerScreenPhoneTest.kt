@@ -61,4 +61,16 @@ class PlayerScreenPhoneTest {
         s.pass(6_000)
         assertFalse("the controls go", s.session.controlsVisible)
     }
+
+    // The next episode's card was laid over the settings: a press on Autoplay was "Play".
+    @Test fun theCardWaitsForTheSettingsToClose() {
+        val s = screen(PlayerSettings(nextCard = true)).phone(start = 1340)
+        s.session.openSheet(Sheet.Settings)
+        s.until(20_000) { s.session.nextCard != null }
+        s.pass(500)
+        assertTrue("the settings are up", s.shows("Playback speed"))
+        assertFalse("nothing over them", s.shows("next-card"))
+        s.session.openSheet(Sheet.None); s.pass(300)
+        assertTrue("the card is there again", s.shows("next-card"))
+    }
 }

@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -63,12 +65,14 @@ data class NextCard(
  * Netflix's end-of-episode card, bottom-right over the video: the next episode's thumb and
  * name, "Next episode in 8 s", then Play now and Watch credits. Shows when the outro
  * starts (or in the last 15 s without a marker) and stays until it fires or is dismissed.
- * D-pad: Play now has focus on arrival; Right moves to Watch credits.
+ * D-pad: Play now has focus on arrival; Right moves to Watch credits. With a list open
+ * ([sheetOpen], the TV's panel down the right side) it stands beside the panel and takes the
+ * focus when the list closes: over it, OK on the row the viewer was on ended the episode.
  */
 @Composable
-fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, pageHost: Boolean = false) {
+fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, pageHost: Boolean = false, sheetOpen: Boolean = false) {
     val playFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
+    LaunchedEffect(sheetOpen) { if (!sheetOpen) runCatching { playFocus.requestFocus() } }
     // In the page's 16:9 box the card is one slim row: countdown and name, Play, dismiss.
     if (compact) {
         Box(modifier = Modifier.fillMaxSize().padding(end = 10.dp, bottom = 44.dp), contentAlignment = Alignment.BottomEnd) {
@@ -94,7 +98,8 @@ fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit
     }
     // On the TV the card has one place, where Skip sits: just above the bar's end. It used
     // to move between two heights as the controls came and went.
-    Box(modifier = Modifier.fillMaxSize().padding(end = if (pageHost) 32.dp else TvTimesSide, bottom = if (pageHost) 56.dp else TvSkipBottom), contentAlignment = Alignment.BottomEnd) {
+    val besidePanel = sheetOpen && !pageHost
+    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(if (besidePanel) 1f - TvPanelShare else 1f).padding(end = if (pageHost) 32.dp else if (besidePanel) 24.dp else TvTimesSide, bottom = if (pageHost) 56.dp else TvSkipBottom), contentAlignment = Alignment.BottomEnd) {
         Column(
             modifier = Modifier.testTag("next-card").width(340.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(12.dp),
         ) {

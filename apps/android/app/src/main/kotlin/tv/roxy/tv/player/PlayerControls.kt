@@ -417,12 +417,14 @@ fun PlayerControls(
             else SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = if (compact) 44.dp else if (cr) 56.dp else if (visible) 118.dp else 40.dp))
         }
     }
+    // The episode moved on with its chapters listed: an empty list, with nothing on it to press.
+    LaunchedEffect(sheet, state.chapters.isEmpty()) { if (sheet == Sheet.Chapters && state.chapters.isEmpty()) onSheet(Sheet.None) }
     if (!visible) return
     val playFocus = remember { FocusRequester() }
     // The TV opens on the seek bar (YouTube / Netflix): Left/Right scrub the timeline, Down
     // reaches the buttons. A phone (touch, or a keyboard) starts on play/pause.
     val seekFocus = remember { FocusRequester() }
-    LaunchedEffect(visible, sheet) { if (sheet == Sheet.None && !(tv && skipSeg != null)) runCatching { (if (tv) seekFocus else playFocus).requestFocus() } }
+    LaunchedEffect(visible, sheet) { if (sheet == Sheet.None && !(tv && (skipSeg != null || state.nextCardShown))) runCatching { (if (tv) seekFocus else playFocus).requestFocus() } }
     // The seek bar takes the focus Skip left with (OK did nothing until the controls hid, or
     // acted on whatever the system picked). Not when the next-episode card replaced Skip: the
     // card takes it. Focus that was elsewhere stays where it was.
@@ -431,8 +433,22 @@ fun PlayerControls(
         skipLeftFocused[0] = false
         if (sheet == Sheet.None && !state.nextCardShown) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
     }
+    // And the one the next episode's card left with ("Watch credits"): Android gave it to the
+    // first thing on the page, "Go to Details", and the next OK left the player. Not when it
+    // was on the controls already.
+    val cardUp = tv && state.nextCardShown
+    val cardWasUp = remember { booleanArrayOf(false) }
+    val controlsFocused = remember { booleanArrayOf(false) }
+    val cardLeftFocused = remember { booleanArrayOf(false) }
+    if (!cardUp && cardWasUp[0] && !controlsFocused[0]) cardLeftFocused[0] = true
+    cardWasUp[0] = cardUp
+    LaunchedEffect(cardUp) {
+        if (cardUp || !cardLeftFocused[0]) return@LaunchedEffect
+        cardLeftFocused[0] = false
+        if (sheet == Sheet.None && skipSeg == null) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
+    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().onFocusChanged { controlsFocused[0] = it.hasFocus }) {
         Box(modifier = Modifier.fillMaxWidth().height(if (compact) 70.dp else if (tv) 190.dp else 140.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(0f to Color(0xB3000000), 1f to Color.Transparent)))
         Box(modifier = Modifier.fillMaxWidth().height(if (compact) 100.dp else if (tv) 260.dp else 200.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xE6000000))))
 
@@ -533,7 +549,7 @@ fun PlayerControls(
             SheetHost(
                 page = compact,
                 top = barBottom, // right under the back arrow, the gap the sideways page has
-                modifier = if (cr) Modifier.fillMaxSize().padding(top = PhoneTitleGap) else Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(0.345f),
+                modifier = if (cr) Modifier.fillMaxSize().padding(top = PhoneTitleGap) else Modifier.align(Alignment.TopEnd).fillMaxHeight().fillMaxWidth(TvPanelShare),
                 onBack = { onSheet(Sheet.None) },
                 onLeaving = if (state.paused) null else onLeaving,
             ) {
@@ -960,6 +976,8 @@ private val TvBarBottom = 52.dp
 /** Skip and the next-episode card: one place, just above the bar, ending where the bar's time ends. */
 internal val TvSkipBottom = 96.dp
 internal val TvTimesSide = 66.dp
+/** How much of the screen's width the TV's lists take, at its right. */
+internal const val TvPanelShare = 0.345f
 
 /** Big round centre button. */
 @Composable
