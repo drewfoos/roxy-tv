@@ -54,36 +54,44 @@ func signMedia(t *testing.T, s *Service, payload string) string {
 func TestMediaTokenLifetime(t *testing.T) {
 	ctx := context.Background()
 	s, st, u, d, _ := credFixture(t)
-	tok, _, err := s.NewMediaToken(ctx, "src1", u.ID, d.ID)
+	tok, _, err := s.NewMediaToken(ctx, "src1", u.ID, d.ID, "1x-2y")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if src, uid, dev, err := s.verifyMediaToken(ctx, tok); err != nil || src != "src1" || uid != u.ID || dev == "" {
-		t.Fatalf("a fresh token: %q %q %v", src, uid, err)
+	if c, err := s.verifyMediaToken(ctx, tok); err != nil || c != (MediaClaims{"src1", u.ID, d.ID, "1x-2y"}) {
+		t.Fatalf("a fresh token: %+v %v", c, err)
 	}
 	// Tampered: another source in the payload, the signature kept.
 	dot := strings.LastIndex(tok, ".")
 	raw, _ := base64.RawURLEncoding.DecodeString(tok[:dot])
 	forged := base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(raw), "src1", "src2", 1))) + tok[dot:]
-	if _, _, _, err := s.verifyMediaToken(ctx, forged); err == nil {
+	if _, err := s.verifyMediaToken(ctx, forged); err == nil {
 		t.Error("a token whose source was changed was accepted")
 	}
 	// Expired: signed correctly, an hour past its expiry.
 	old := signMedia(t, s, "src1."+u.ID+"."+d.ID+"."+strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10))
-	if _, _, _, err := s.verifyMediaToken(ctx, old); err == nil {
+	if _, err := s.verifyMediaToken(ctx, old); err == nil {
 		t.Error("an expired media token was accepted")
 	}
 	// The old format, without a device (correctly signed, not expired), is refused: it
 	// could not be ended by signing out. So is one naming no device.
 	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
-	if _, _, _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+future)); err == nil {
+	if _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+future)); err == nil {
 		t.Error("an old-format media token (no device) was accepted")
 	}
-	if _, _, _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+".."+future)); err == nil {
+	if _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+".."+future)); err == nil {
 		t.Error("a media token naming no device was accepted")
 	}
-	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, ""); err == nil {
+	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, "", ""); err == nil {
 		t.Error("a media token was issued with no device")
+	}
+	// One that says nothing of the file (made before it was said, or where it could not be
+	// looked at) is good for whatever file is there; one with more in it is none of ours.
+	if c, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+d.ID+"."+future)); err != nil || c.File != "" {
+		t.Errorf("a token that names no file: %+v %v", c, err)
+	}
+	if _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+d.ID+"."+future+".1x-2y.more")); err == nil {
+		t.Error("a media token with a sixth field was accepted")
 	}
 	// The device must be the user's own: a token signed for alice naming another user's
 	// device is refused, and NewMediaToken will not issue one.
@@ -95,20 +103,20 @@ func TestMediaTokenLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+bobDev.ID+"."+future)); err == nil {
+	if _, err := s.verifyMediaToken(ctx, signMedia(t, s, "src1."+u.ID+"."+bobDev.ID+"."+future)); err == nil {
 		t.Error("a media token naming another user's device was accepted")
 	}
-	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, bobDev.ID); err == nil {
+	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, bobDev.ID, ""); err == nil {
 		t.Error("a media token was issued for another user's device")
 	}
-	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, "no-such-device"); err == nil {
+	if _, _, err := s.NewMediaToken(ctx, "src1", u.ID, "no-such-device", ""); err == nil {
 		t.Error("a media token was issued for a device that does not exist")
 	}
 	// The device signs out: its tokens end.
 	if err := st.DeleteDevice(ctx, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := s.verifyMediaToken(ctx, tok); err == nil {
+	if _, err := s.verifyMediaToken(ctx, tok); err == nil {
 		t.Error("a media token outlived its device's sign-out")
 	}
 }

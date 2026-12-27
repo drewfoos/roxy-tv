@@ -474,12 +474,12 @@ func (s *Service) Middleware(required bool) func(http.Handler) http.Handler {
 					mt = r.URL.Query().Get("mt")
 				}
 				if mt != "" {
-					src, uid, dev, err := s.verifyMediaToken(r.Context(), mt)
-					if err == nil && mediaPathFor(r.URL.Path, src) {
-						if u, err := s.deviceUser(r.Context(), uid, dev); err == nil && u != nil && !u.IsDisabled {
-							p = &model.Principal{UserID: u.ID, User: u, MediaSource: src, MediaDevice: dev}
+					c, err := s.verifyMediaToken(r.Context(), mt)
+					if err == nil && mediaPathFor(r.URL.Path, c.Source) {
+						if u, err := s.deviceUser(r.Context(), c.User, c.Device); err == nil && u != nil && !u.IsDisabled {
+							p = &model.Principal{UserID: u.ID, User: u, MediaSource: c.Source, MediaDevice: c.Device, MediaFile: c.File}
 						} else if err == nil {
-							endedDevice = dev
+							endedDevice = c.Device
 						}
 					}
 					var gone *deviceSignedOut

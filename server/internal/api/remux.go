@@ -88,7 +88,7 @@ func (s *Server) remuxRequest(w http.ResponseWriter, r *http.Request) (*model.Me
 	}
 	start = clampStart(start, src)
 	video, ok := mediaFile(w, r, src.Parts[0].Path)
-	if !ok {
+	if !ok || anotherFileAt(w, r, video) {
 		return nil, req, false
 	}
 	mp4, ok := containerAsked(w, q.Get("container"))

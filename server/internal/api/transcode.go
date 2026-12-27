@@ -43,7 +43,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	}
 	start = clampStart(start, src)
 	video, ok := mediaFile(w, r, src.Parts[0].Path)
-	if !ok {
+	if !ok || anotherFileAt(w, r, video) {
 		return
 	}
 	req := transcode.Request{Path: video, StartSec: start, MaxHeight: height, BitrateK: bitrate, Container: src.Container}

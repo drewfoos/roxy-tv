@@ -368,7 +368,7 @@ func TestPlaybackOverHTTP(t *testing.T) {
 	}
 
 	// A player's way in: a media token, with no sign-in; the stream and a range still work.
-	mt, _, err := authSvc.NewMediaToken(ctx, src.ID, u.ID, dev.ID)
+	mt, _, err := authSvc.NewMediaToken(ctx, src.ID, u.ID, dev.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

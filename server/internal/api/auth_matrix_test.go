@@ -265,7 +265,7 @@ func TestMediaEndpointsRefuseMissingAndRevokedCredentials(t *testing.T) {
 func TestMediaTokenScope(t *testing.T) {
 	ctx := context.Background()
 	w := newAuthWorld(t)
-	tok, _, err := w.authSvc.NewMediaToken(ctx, "src1", w.alice.ID, w.aliceDev.ID)
+	tok, _, err := w.authSvc.NewMediaToken(ctx, "src1", w.alice.ID, w.aliceDev.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestTheMediaCookieOpensOnlyWhatAPageLoadsByItself(t *testing.T) {
 		t.Errorf("the cookie's value in the address: %d", rec.Code)
 	}
 	// Nor is a media token a cookie.
-	mt, _, err := w.authSvc.NewMediaToken(ctx, "src1", w.alice.ID, w.aliceDev.ID)
+	mt, _, err := w.authSvc.NewMediaToken(ctx, "src1", w.alice.ID, w.aliceDev.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

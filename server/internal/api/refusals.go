@@ -17,6 +17,7 @@ import (
 // The codes of refusals a player must tell apart (docs/api/errors.md).
 const (
 	codeFileGone        = "file_gone"        // the file (or the library's entry for it) is not there any more
+	codeFileReplaced    = "file_replaced"    // another file is under that name than the one the media token was made for
 	codeFileUnreadable  = "file_unreadable"  // the file is there and cannot be read, or is outside the media folders
 	codeNotMedia        = "not_media"        // what is in the file's place is not media (a program, an archive)
 	codeConversionsFull = "conversions_full" // every conversion place is taken

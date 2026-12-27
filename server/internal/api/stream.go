@@ -81,6 +81,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	if part.Path == src.Parts[0].Path && anotherFile(w, r, fi) {
+		return
+	}
 	if r.Method == http.MethodGet {
 		defer s.streaming(r, src, activity.Stream{Method: activity.Direct, AudioIndex: -1})()
 	}

@@ -36,8 +36,10 @@ the Sonarr / Radarr webhooks all use this API.
 - Send it as `Authorization: Bearer <token>`. Media URLs a player fetches on its own carry
   a media token instead (`GET /v1/sources/{id}/token`, then `?mt=<token>`, or the header
   `X-Roxy-Media-Token`, which keeps it out of a player's log): one source, 24 hours, only
-  its stream / transcode / remux / subtitles / attachments / trickplay. See "Third-party
-  clients" at the end.
+  its stream / transcode / remux / subtitles / attachments / trickplay. It is for the file
+  that was there when it was made: replaced under its own name since, the file is refused
+  with 403 (`file_replaced`), and a new token opens the new one (a player reading on would
+  get half of each). See "Third-party clients" at the end.
 - Passwords are bcrypt (cost 12). Wrong passwords are throttled per account and per address:
   5 free misses in 15 minutes, then 429 with `Retry-After` (30 s, doubling to 15 min).
 - Integration API keys (`/v1/auth/keys`, for the arr webhooks) open `/v1/webhooks/*` and

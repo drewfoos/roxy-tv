@@ -84,10 +84,10 @@ func TestMediaCookieNamesItsSignIn(t *testing.T) {
 		t.Fatalf("the cookie's value as a token: %+v %v", p, err)
 	}
 	// Not a media token, and a media token is not a cookie.
-	if _, _, _, err := s.verifyMediaToken(ctx, value); err == nil {
+	if _, err := s.verifyMediaToken(ctx, value); err == nil {
 		t.Fatal("the cookie's value was taken for a media token")
 	}
-	mt, _, err := s.NewMediaToken(ctx, "src1", u.ID, d.ID)
+	mt, _, err := s.NewMediaToken(ctx, "src1", u.ID, d.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

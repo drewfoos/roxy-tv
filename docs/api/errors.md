@@ -90,6 +90,7 @@ A reason is kept 30 days; after that the device gets `unauthorized` with none.
 | Code | Status | When | What a client says | What a person can do |
 |---|---|---|---|---|
 | `file_gone` | 404 | The file is no longer on the server, or the library no longer has this video (it was replaced or removed). | "This video is no longer on the server." (a song: "This song is no longer on the server.") No "Try again". | Go back; the library has the new copy if it was replaced. |
+| `file_replaced` | 403 | Another file is under this one's name by now, and the media token was made for the old one (it was replaced while it played). | Quietly: a new token, the item read again (its tracks and length are the new file's), and the new file opened at the same place, with "This video was replaced on the server. Playing the new file." | Nothing. |
 | `file_unreadable` | 403 | The file is there and the server cannot read it, or it lies outside the media folders. | "The server can't read this file. The server's owner can see why." + "Reference R" | Tell the server's owner. |
 | `not_media` | 415 | What is in the file's place is not a video or a song (a program, an archive). | "This file isn't a video or a song any more. The server's owner can see why." + "Reference R" | Tell the server's owner. |
 | `conversions_full` | 503, `Retry-After` | Every place for a conversion (or a remux) is taken by other viewers. | Quietly; then "The server is converting as many videos as it can. Try again when one ends, or choose Original quality." | Wait, or play the original. |
@@ -99,7 +100,7 @@ A reason is kept 30 days; after that the device gets `unauthorized` with none.
 | `waveform_busy` | 503, `Retry-After` | The song's shape cannot be made now. | Nothing: a plain seek bar. | Nothing. |
 | `downloads_busy` | 429, `Retry-After` | As many archives are being sent as may be. | "Too many downloads are under way. Try again when one has finished." | Wait. |
 
-The server logs `file_gone`, `file_unreadable`, `not_media`, `conversions_full` and
+The server logs `file_gone`, `file_replaced`, `file_unreadable`, `not_media`, `conversions_full` and
 `too_many_conversions` with their `ref`, as `play refused` (`docker logs roxy | grep "play
 refused"`): once a minute for the same device and address, so a player that tries again
 and again gets the reference of that one line. An app that could not start a video

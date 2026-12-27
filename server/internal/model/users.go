@@ -76,6 +76,9 @@ type Principal struct {
 	// MediaSource is set when the caller came in with a media token (?mt=): it may only
 	// read that one source's stream and the files that play with it.
 	MediaSource string
+	// MediaFile says which file that source was when the media token was made: its size and
+	// time (empty: not known). Another file there by now is not sent for it.
+	MediaFile string
 	// MediaDevice is the signed-in device a media token was made for (DeviceID stays empty
 	// for those callers: they may do nothing a device login may). "Now playing" uses it to
 	// tell whose stream this is.
