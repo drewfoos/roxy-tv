@@ -163,8 +163,10 @@ func TestALightStreamIsTheCPUsWhereItIsQuickEnough(t *testing.T) {
 		{"480p, light", hardware(VAAPI, rx550, cpu), at(480, 23.976), Software},
 		{"a fast card too: this is for the picture, not the speed", hardware(NVENC, 2000e6, cpu), at(1080, 23.976), Software},
 		{"not light: the card's as before", hardware(VAAPI, rx550, cpu), full, VAAPI},
-		{"a small server's CPU, 1080p", hardware(VAAPI, rx550, 150e6), at(1080, 23.976), VAAPI},
-		{"the same CPU, 480p", hardware(VAAPI, rx550, 150e6), at(480, 23.976), Software},
+		{"timed while the machine was busy: still quicker than this card", hardware(VAAPI, rx550, 170e6), at(1080, 23.976), Software},
+		{"a small server's CPU, 1080p", hardware(VAAPI, rx550, 100e6), at(1080, 23.976), VAAPI},
+		{"the same CPU, 480p", hardware(VAAPI, rx550, 100e6), at(480, 23.976), Software},
+		{"room for one only, beside a fast card", hardware(NVENC, 2000e6, 200e6), at(1080, 23.976), NVENC},
 		{"speeds not measured yet: as chosen", hardware(VAAPI, 0, 0), at(1080, 23.976), VAAPI},
 		{"frame rate not known: counted as film", hardware(VAAPI, rx550, cpu), at(1080, 0), Software},
 	}

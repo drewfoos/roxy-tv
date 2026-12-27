@@ -253,8 +253,8 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   film on a small GPU). Now Playing shows the encoder each stream got.
 - **Light streams** (`light=1`): a small rate for the picture's size (1080p at 2 Mb/s), for a
   slow or a metered connection. The CPU makes them wherever it is quick enough (at least
-  three times faster than the film plays, by the speed measured at start), whatever the
-  graphics card can do: x264 spends what a picture needs and looks better at these rates,
+  three times faster than the film plays, by the speed measured at start) or quicker at it
+  than the graphics card: x264 spends what a picture needs and looks better at these rates,
   where a card's encoder fills the rate it is given. Measured
   on eight films and shows (SSIM against the file), 1080p from the CPU at 2 Mb/s for the
   whole stream came within 0.008 of the card's 720p at 4.3, and 720p at 1.2 Mb/s within

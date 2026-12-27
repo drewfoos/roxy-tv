@@ -122,6 +122,9 @@ class SlowLinkTest {
         line.rest(); t += 60_000; total += 500 // (paused for a minute)
         go(6_000, 125_000)
         assertTrue("what was measured a minute ago is forgotten: ${line.kbps()}", line.kbps()!! in 1990..2010)
+        line.rest(); t += 2_000; total += 500 // (the cache was full for two seconds)
+        go(3_000, 125_000)
+        assertTrue("a rest is not a slow line: ${line.kbps()}", line.kbps()!! in 1990..2010)
     }
 
     @Test fun theSessionStepsDownSaysSoAndRespectsAPick() {
