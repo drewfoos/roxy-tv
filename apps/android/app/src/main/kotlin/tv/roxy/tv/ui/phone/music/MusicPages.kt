@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -211,7 +212,7 @@ internal fun LazyListScope.songs(
     /** What this place adds to a song's menu (a playlist: "Remove from this playlist"). */
     extra: (Int, MusicTrack) -> List<SheetEntry> = { _, _ -> emptyList() },
     lead: (Int, MusicTrack) -> String? = { _, _ -> null },
-    /** Told of a song pressed, before it plays (a search keeps it among what was found and played). */
+    /** Told of a song pressed, once it is in the player (a search keeps it among what was found and played: SearchedMusic). */
     pressed: (MusicTrack) -> Unit = {},
 ) {
     items(tracks.size, key = { "s" + (tracks[it].entryId ?: tracks[it].id) + ":" + it }, contentType = { "song" }) { i ->
@@ -230,8 +231,8 @@ internal fun SongRow(tracks: List<MusicTrack>, i: Int, marked: Int, from: Played
         // The song's menu, with what this place adds to it ([extra]: a playlist's "Remove from this playlist").
         onMore = menus?.let { m -> { m.sheet.show(m.song(tracks[i], extra)) } },
         onClick = {
-            pressed(tracks[i])
             hands.press(tracks, i, marked, from)
+            pressed(tracks[i])
         },
     )
 }
@@ -280,6 +281,9 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
     val away = rememberMusicAway()
     val kept = rememberKeptLibrary()
     val here = remember(away, kept, albumId) { if (away) kept.album(albumId) else null }
+    // Opened from a search, it is among the recent ones from now on, not from the press (SearchedMusic).
+    val shown = here != null || state is Read.Ready
+    LaunchedEffect(albumId, shown) { if (shown) app.searched.shown("album", albumId) }
     MusicAlbumBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist, onPhone = here != null)
 }
 
@@ -339,6 +343,8 @@ fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpe
     val away = rememberMusicAway()
     val kept = rememberKeptLibrary()
     val here = remember(away, kept, artistId) { if (away) kept.artist(artistId) else null }
+    val shown = here != null || state is Read.Ready
+    LaunchedEffect(artistId, shown) { if (shown) app.searched.shown("artist", artistId) }
     MusicArtistBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenAlbum, onPhone = here != null)
 }
 

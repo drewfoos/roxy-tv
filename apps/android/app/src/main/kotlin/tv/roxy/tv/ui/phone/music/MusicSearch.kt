@@ -77,8 +77,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.music.RecentSearch
 import tv.roxy.tv.music.RecentItem
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.NorthWest
@@ -228,22 +226,19 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
     val beyond = remember(more, gone) { (more as? Beyond.Results)?.let { r -> discover?.let { d -> r.copy(found = r.found.copy(songs = d.store.hidden.shown(r.found.songs), albums = d.store.hidden.shown(r.found.albums), artists = d.store.hidden.shown(r.found.artists))) } } ?: more }
     val profile = app.prefs.session.collectAsStateWithLifecycle().value.profileId
     val scope = rememberCoroutineScope()
-    val hands = LocalPlayer.current
     val toast = LocalToast.current
     val menus = LocalMenus.current
-    var recent by remember(profile) { mutableStateOf(RecentSearch()) }
-    LaunchedEffect(profile) { recent = withContext(Dispatchers.IO) { app.recentSearches.read(profile) } }
-    fun keep(next: RecentSearch) {
-        if (next == recent) return
-        recent = next
-        scope.launch(Dispatchers.IO) { app.recentSearches.write(profile, next) }
-    }
-    // A search counts once it was meant: its words, and what was opened from what it found.
+    val holding = remember { mutableStateOf<Job?>(null) } // the song held last, on its way to its menu: the newest hold is the one meant
+    val searched = app.searched
+    val recent by remember(profile) { searched.recent(profile) }.collectAsStateWithLifecycle()
+    // A search counts once it was meant (its words), and what was opened from what it found once it was had: a song that
+    // sounds, a page that is there (SearchedMusic).
     fun meant(item: RecentItem? = null) {
-        var next = recent.searched(vm.words.value)
-        if (item != null) next = next.opened(item)
-        keep(next)
+        val typed = vm.words.value
+        searched.change { it.searched(typed) }
+        item?.let(searched::opened)
     }
+    fun search(w: String) { vm.type(w); searched.change { it.searched(w) }; vm.again() }
     MusicSearchBody(
         words, found, bottomInset, onType = vm::type,
         onAgain = { meant(); vm.again() },
@@ -251,49 +246,39 @@ fun MusicSearchPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit, onOpenAr
         onOpenArtist = { a -> meant(RecentItem("artist", a.id, a.name, "", a.art)); onOpenArtist(a) },
         onPlayed = { t -> meant(RecentItem("track", t.id, t.title, t.artist, t.art)) },
         recent = recent,
-        onSearchWords = { w -> vm.type(w); keep(recent.searched(w)); vm.again() },
+        onSearchWords = ::search,
         onOpenRecent = { item ->
-            keep(recent.opened(item))
             when (item.kind) {
-                "album" -> onOpenAlbum(MusicAlbum(id = item.id, title = item.title, artist = item.subtitle, art = item.art))
-                "artist" -> onOpenArtist(MusicArtist(id = item.id, name = item.title, art = item.art))
-                else -> scope.launch {
-                    // The song alone, as it is now (its file may have changed since); the server away, its copy on the phone.
-                    val songs = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrElse { if (it is CancellationException) throw it else null }
-                        ?: keptLibraryNow(app).tracks.filter { it.id == item.id }.takeIf { it.isNotEmpty() }
-                    when {
-                        songs == null -> toast.show("That song is not on this phone")
-                        songs.isEmpty() -> toast.show("That song is not in the library any more")
-                        else -> hands.press(songs, 0, -1, null)
-                    }
-                }
+                "album" -> { searched.opened(item); onOpenAlbum(MusicAlbum(id = item.id, title = item.title, artist = item.subtitle, art = item.art)) }
+                "artist" -> { searched.opened(item); onOpenArtist(MusicArtist(id = item.id, name = item.title, art = item.art)) }
+                else -> menus?.playAgain(item.id) { searched.opened(item) }
             }
         },
         onHoldRecent = { item ->
             // Held: its menu, as a tile held anywhere else on the side gives, and "Remove from recent searches" at its
             // foot (Drew 2026-12-17: a hold that took it away at once was not wanted; a song held is for Play next).
             menus?.let { m ->
-                val remove = listOf(SheetEntry("Remove from recent searches") { keep(recent.withoutItem(item)); toast.show("Removed from recent searches") })
+                val remove = listOf(SheetEntry("Remove from recent searches") { searched.change { it.withoutItem(item) }; toast.show("Removed from recent searches") })
                 when (item.kind) {
                     "album" -> m.sheet.show(m.songsOf(item.title, item.subtitle.ifEmpty { null }, PlayedFrom.album(item.id), play = true, extra = remove) { app.api.music.album(item.id).tracks })
                     "artist" -> m.sheet.show(m.songsOf(item.title, null, PlayedFrom.artist(item.id), play = true, extra = remove) { app.api.music.artist(item.id).tracks })
                     // The song as it is now (its menu goes by its album and artist), or, gone from the library, only the way off the list.
-                    else -> scope.launch {
-                        val song = runCatching { app.api.music.tracksByIds(listOf(item.id)) }.getOrDefault(emptyList()).firstOrNull()
+                    else -> { holding.value?.cancel(); holding.value = scope.launch {
+                        val song = m.find(item.id)
                         m.sheet.show(if (song != null) m.song(song, extra = remove) else SheetAsk(item.title, item.subtitle.ifEmpty { null }, remove, art = item.art))
-                    }
+                    } }
                 }
             }
         },
         onHoldWords = { w ->
             menus?.sheet?.show(recentWordsMenu(
                 w,
-                onSearch = { vm.type(w); keep(recent.searched(w)); vm.again() },
+                onSearch = { search(w) },
                 onFill = { vm.type(w) },
-                onForget = { keep(recent.withoutWords(w)); toast.show("Removed from recent searches") },
+                onForget = { searched.change { it.withoutWords(w) }; toast.show("Removed from recent searches") },
             ))
         },
-        onClearRecent = { keep(RecentSearch()) },
+        onClearRecent = { searched.change { RecentSearch() } },
         beyond = beyond, gets = gets,
         // The server away and no song on the phone: there is nothing to search.
         nothingHere = away && rememberKeptLibrary().tracks.isEmpty(),

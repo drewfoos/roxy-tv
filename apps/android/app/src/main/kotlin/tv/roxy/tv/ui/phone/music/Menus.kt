@@ -80,6 +80,9 @@ const val TOAST_SHOWN_MS = 2_600L
 /** One thing to do about what was just said: a word to press, and what the press does. */
 class ToastAction(val label: String, val onClick: () -> Unit)
 
+/** What is being waited for is said once it takes this long: an answer sooner than that says it itself. */
+const val SAID_AFTER_MS = 700L
+
 /** A saying that offers something to do stays this long: long enough to read it and reach it. */
 const val TOAST_WITH_ACTION_MS = 6_000L
 
@@ -379,6 +382,8 @@ class MusicMenus(
     groups: tv.roxy.tv.music.KeptGroups? = null,
     /** What is kept for later while the server cannot be reached (music/Marks.kt; OA-3); without it, such a change is refused. */
     private val later: tv.roxy.tv.music.Later? = null,
+    /** Whether the server is known to be away just now: what only it has is not asked for then. */
+    private val away: () -> Boolean = { false },
 ) {
     /** Keeping a group whole, as the pages' keep buttons, these menus and the Playlists tab ask it (KeptGroups.kt). */
     val keep: KeepHands? = groups?.let { KeepHands(it, sheet, toast, scope) }
@@ -440,33 +445,109 @@ class MusicMenus(
         else SheetEntry("Keep on the phone") { with(tracks, { n -> keepingWords(songs(n), k.waitsNow()) }) { k.keep(it, group) } }
     }
 
+    private var asks = 0
+    private var waits = 0
+
     /**
-     * Whether songs asked for when [asked] videos had been opened come too late to be started:
-     * one was opened since, and it plays on (on the phone a song that starts closes the
-     * video: on a slow line a mix pressed a while ago ended the episode started after it).
+     * Songs being asked for, to be started when they come: whether they come too late.
+     *  - Something else was pressed since: that is what is wanted, and it plays on. On a slow
+     *    line a mix pressed a while ago took the place of the song pressed after it.
+     *  - A video was opened since, and it plays on (on the phone a song that starts closes
+     *    the video: the same mix ended the episode started after it). That is said.
      */
-    private fun tooLate(asked: Int): Boolean = (hands.gaveWay() != asked).also { if (it) toast.show("The music was not started: a video plays") }
+    private inner class Start {
+        private val mine = ++asks
+        private val starts = hands.starts()
+        private val videos = hands.gaveWay()
+        fun overtaken(): Boolean = mine != asks || starts != hands.starts()
+        fun tooLate(): Boolean = overtaken() || (hands.gaveWay() != videos).also { if (it) toast.show("The music was not started: a video plays") }
+    }
+
+    /**
+     * Does [ask], which waits for the server, and says [words] while it takes longer than a
+     * moment: on a slow line a press that shows nothing for seconds is pressed again.
+     */
+    private suspend fun <T> saying(words: String, ask: suspend () -> T): T {
+        // (Something held already, an update coming down, is not talked over; and it is said until the newest ask is over.)
+        val mine = ++waits
+        val says = scope.launch { delay(SAID_AFTER_MS); if (!toast.held) toast.hold(words) }
+        try {
+            return ask()
+        } finally {
+            says.cancel()
+            if (mine == waits && toast.held && toast.said?.second == words) toast.letGo()
+        }
+    }
 
     /**
      * Reads the songs and does [what] with them, saying [said] of it; a failed read is said
-     * instead, and nothing done. [starts]: it starts the music, so it is not done over a video
-     * opened meanwhile ([tooLate]).
+     * instead, and nothing done. [starts]: it starts the music, so it is not done over what was
+     * started meanwhile ([Start]).
      */
     private fun with(tracks: suspend () -> List<MusicTrack>, said: ((Int) -> String)? = null, starts: Boolean = false, what: (List<MusicTrack>) -> Unit) {
-        val asked = hands.gaveWay()
+        val start = if (starts) Start() else null
         scope.launch {
             val t = try {
-                tracks()
+                if (start != null) saying("Loading the songs…", tracks) else tracks()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast.show("That could not be read from the server")
+                if (start?.overtaken() != true) toast.show("That could not be read from the server")
                 return@launch
             }
-            if (t.isEmpty() || (starts && tooLate(asked))) return@launch
+            if (t.isEmpty() || start?.tooLate() == true) return@launch
             what(t)
             // Songs, each once: the queue and the phone take a song once (a list can hold one twice).
             said?.let { toast.show(it(t.distinctBy { s -> s.id }.size)) }
+        }
+    }
+
+    /** The song of this [id] as its copy on the phone has it; null: it is not on the phone. */
+    fun onPhone(id: String): MusicTrack? = kept?.index?.value?.songs?.get(id)?.takeIf { it.state == tv.roxy.tv.music.KeptState.Kept }?.track
+
+    /** That song for its menu: as its copy has it, else as the server says; null: it is gone, or could not be asked for. */
+    suspend fun find(id: String): MusicTrack? = onPhone(id) ?: if (away()) null else try {
+        saying("Loading the song…") { server.tracksByIds(listOf(id)) }.firstOrNull()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Plays one song known from earlier by its [id] alone (a recent search), and tells
+     * [started] once it is in the player. Its copy on the phone plays at once, whatever the
+     * connection; any other is asked for as it is now (its file may have changed since, or be
+     * gone), and what is in the way is said.
+     */
+    fun playAgain(id: String, started: () -> Unit = {}) {
+        val here = onPhone(id)
+        if (here != null) {
+            hands.play(listOf(here), 0, null)
+            started()
+            return
+        }
+        val start = Start()
+        if (away()) {
+            toast.show("That song is not on this phone")
+            return
+        }
+        scope.launch {
+            val found = try {
+                saying("Loading the song…") { server.tracksByIds(listOf(id)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!start.overtaken()) toast.show(tv.roxy.tv.data.friendlyError(e, "the song"))
+                return@launch
+            }
+            if (start.tooLate()) return@launch
+            if (found.isEmpty()) {
+                toast.show("That song is not in the library any more")
+                return@launch
+            }
+            hands.play(found, 0, null)
+            started()
         }
     }
 
@@ -476,17 +557,17 @@ class MusicMenus(
      * one, or one that could not be made, leaves the queue as it is.
      */
     fun radio(of: RadioOf) {
-        val asked = hands.gaveWay()
+        val start = Start()
         scope.launch {
             val r = try {
-                server.radio(of)
+                saying("Making the radio…") { server.radio(of) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast.show("The radio could not be made")
+                if (!start.overtaken()) toast.show("The radio could not be made")
                 return@launch
             }
-            if (r.isEmpty() || tooLate(asked)) return@launch
+            if (r.isEmpty() || start.tooLate()) return@launch
             hands.play(r, 0, null)
             toast.show("Radio started: " + songs(r.size))
         }

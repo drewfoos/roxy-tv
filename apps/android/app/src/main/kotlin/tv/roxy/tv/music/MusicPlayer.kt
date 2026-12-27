@@ -351,8 +351,17 @@ class MusicPlayer(
         }
     }
 
+    /**
+     * How many times songs were started. Songs that had to be asked for first look at it when
+     * they come: another count than when they were asked for, and something else was started
+     * since, which is what is wanted now.
+     */
+    var starts = 0
+        private set
+
     /** [tracks] become the queue, here and on disk, and the pages are told at once: the bar is there before the player has answered. */
     private fun queued(tracks: List<MusicTrack>, index: Int, shuffle: Boolean, from: PlayedFrom?): PlayQueue {
+        starts++
         val q = PlayQueue.start(tracks, index, shuffle, after = _queue.value.lastKey)
         restoredAt = null
         owner = profile()

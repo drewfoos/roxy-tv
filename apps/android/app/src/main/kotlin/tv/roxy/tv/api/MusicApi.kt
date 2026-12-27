@@ -77,7 +77,7 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCa
      * [IDS_AT_ONCE] at a time, as the web does: an id is 35 characters of an address, and
      * five hundred of them are more address than a proxy in front of the server may take.
      */
-    suspend fun tracksByIds(ids: List<String>): List<MusicTrack> =
+    override suspend fun tracksByIds(ids: List<String>): List<MusicTrack> =
         ids.distinct().chunked(IDS_AT_ONCE).flatMap { part -> tracks(TracksQuery(ids = part.joinToString(","), limit = IDS_AT_ONCE)).tracks }
 
     suspend fun albums(q: AlbumsQuery = AlbumsQuery()): AlbumPage = told({ api.read("/v1/music/albums" + q.asQuery(), AlbumPage.serializer()) }, albums = { it.albums })
@@ -452,6 +452,9 @@ interface MusicActions {
     suspend fun deletePlaylist(id: String)
     suspend fun removeFromPlaylist(id: String, entryIds: List<Long>): MusicPlaylist
     suspend fun radio(of: RadioOf, limit: Int = RADIO_LENGTH): List<MusicTrack>
+
+    /** The songs of these ids as the server has them now (those it does not answer with are gone). */
+    suspend fun tracksByIds(ids: List<String>): List<MusicTrack> = throw UnsupportedOperationException("tracksByIds")
 }
 
 /** How many ids one request names (see MusicApi.tracksByIds). */

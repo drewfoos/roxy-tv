@@ -68,6 +68,8 @@ class PlayerHands(
     val cycleRepeat: () -> Unit = {},
     /** How many videos have taken the sound (MusicPlayer.gaveWay): another count than when songs were asked for, and they came too late to be started. */
     val gaveWay: () -> Int = { 0 },
+    /** How many times songs were started (MusicPlayer.starts): another count than when songs were asked for, and something else was started since. */
+    val starts: () -> Int = { 0 },
 )
 
 /** The player's hands, for any page of the music's side. */

@@ -220,7 +220,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             toggle = music::toggle, next = music::next, previous = music::previous, seekTo = music::seekTo, position = { music.positionMs }, duration = { music.durationMs },
             play = { tracks, index, from -> music.play(tracks, index, from = from) }, shuffle = music::playShuffled, playNext = music::playNext, playLast = music::playLast,
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
-            gaveWay = { music.gaveWay.value },
+            gaveWay = { music.gaveWay.value }, starts = { music.starts },
         )
     }
     // The menus of the music's side (music/Menus.kt): what they say in passing, the window
@@ -231,7 +231,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     var musicGoTo by remember { mutableStateOf<Any?>(null) }
     val menus = remember(music) {
         val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { musicGoTo = Route.MusicAlbum(it) }, artist = { musicGoTo = Route.MusicArtist(it) })
-        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs, hearts = app.hearts, groups = app.keptGroups, later = app.later)
+        tv.roxy.tv.ui.phone.music.MusicMenus(hands, sheet, names, toast, go, app.api.music, scope, kept = app.keptSongs, hearts = app.hearts, groups = app.keptGroups, later = app.later, away = { !app.server.online.value })
     }
     // Music Discover (music/Discover.kt): there only while the server says it has a music source. Its cards and menus lead to
     // pages of the music's side, each pushed over the one it was opened from (an artist like an artist like an artist: Back

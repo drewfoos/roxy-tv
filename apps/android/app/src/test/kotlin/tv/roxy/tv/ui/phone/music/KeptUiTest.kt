@@ -104,6 +104,16 @@ class KeptUiTest {
         assertEquals(false, without.song(three[0]).labels().any { "phone" in it })
     }
 
+    /** Asked for first, a song whose copy is here waited out the whole of a bad connection before it played. */
+    @Test fun aSongThatIsOnThePhonePlaysAtOnceWhateverTheConnection() {
+        menus.song(three[0]).choose("Keep on the phone")
+        var began = 0
+        menus.playAgain("a") { began++ } // (this server cannot say what the song is: it would throw)
+        assertEquals(listOf("play a from 0") to 1, did.toList() to began)
+        assertEquals("a", menus.onPhone("a")?.id)
+        assertNull(menus.onPhone("b"))
+    }
+
     // ---- which address is a song's
 
     @Test fun aKeptCopyStandsInForTheSongsStreamAndForNothingElse() {

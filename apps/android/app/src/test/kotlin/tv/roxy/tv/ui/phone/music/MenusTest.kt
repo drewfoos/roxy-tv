@@ -67,8 +67,10 @@ class MenusTest {
         play = { list, i, of -> did += "play " + ids(list) + " from " + i + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
         shuffle = { list, of -> did += "shuffle " + ids(list) + " of " + (of?.let { it.kind + ":" + it.id } ?: "nothing") },
         playNext = { did += "next " + ids(it) }, playLast = { did += "last " + ids(it) },
-        gaveWay = { videos },
+        gaveWay = { videos }, starts = { started },
     )
+    /** How many times something was started from elsewhere (MusicPlayer.starts). */
+    private var started = 0
     /** The videos opened so far: each takes the sound (MusicPlayer.gaveWay). */
     private var videos = 0
     private val sheet = SheetHost()
@@ -214,6 +216,97 @@ class MenusTest {
         fails = setOf("radio")
         menus.song(a).choose("Start radio")
         assertEquals(listOf("radio of track:a x50") to "The radio could not be made", did.toList() to said())
+    }
+
+    // ---- the newest press is the one that plays (Drew 2026-12-27, on a slow connection)
+
+    /** A server on a slow line: what is asked comes when its [answers] is completed. */
+    private val answers = HashMap<String, kotlinx.coroutines.CompletableDeferred<List<MusicTrack>>>()
+    private fun answer(of: String) = answers.getOrPut(of) { kotlinx.coroutines.CompletableDeferred() }
+    private val slowly = object : MusicActions by server {
+        override suspend fun radio(of: RadioOf, limit: Int) = answer("radio " + of.id).await()
+        override suspend fun tracksByIds(ids: List<String>) = answer("song " + ids.single()).await()
+    }
+
+    @Test fun songsThatComeAfterAnotherWasPressedDoNotTakeItsPlace() {
+        val m = MusicMenus(hands, sheet, names, toast, go, slowly, scope)
+        m.radio(RadioOf("artist", "ar1"))
+        started++ // a song on a page is pressed, and plays
+        answer("radio ar1").complete(three)
+        assertEquals(emptyList<String>() to null, did.toList() to said())
+        // Of two asked for, the last one plays, whichever comes first; the other's failure is nobody's concern.
+        m.playAgain("a"); m.playAgain("b")
+        answer("song b").complete(listOf(song("b")))
+        answer("song a").completeExceptionally(IOException("no route"))
+        assertEquals(listOf("play b from 0 of nothing") to null, did.toList() to said())
+        did.clear()
+        m.playAgain("c"); m.radio(RadioOf("artist", "ar2"))
+        answer("song c").complete(listOf(song("c")))
+        assertEquals("the radio is what is wanted now", emptyList<String>(), did)
+        answer("radio ar2").complete(three)
+        assertEquals(listOf("play abc from 0 of nothing"), did)
+    }
+
+    @Test fun aSongKnownByItsIdPlaysAsTheServerHasItAndWhatIsInTheWayIsSaid() {
+        val had = ArrayList<String>()
+        val m = MusicMenus(hands, sheet, names, toast, go, slowly, scope)
+        m.playAgain("a") { had += "a" }
+        assertEquals("nothing yet", emptyList<String>() to emptyList<String>(), did.toList() to had.toList())
+        answer("song a").complete(listOf(song("a")))
+        assertEquals(listOf("play a from 0 of nothing") to listOf("a"), did.toList() to had.toList())
+        // Gone from the library.
+        m.playAgain("b") { had += "b" }
+        answer("song b").complete(emptyList())
+        assertEquals("That song is not in the library any more", said())
+        // The connection: said as that, not as a song that is not on this phone.
+        m.playAgain("c") { had += "c" }
+        answer("song c").completeExceptionally(java.net.SocketTimeoutException())
+        assertEquals(tv.roxy.tv.api.SLOW_WORDS, said())
+        m.playAgain("d") { had += "d" }
+        answer("song d").completeExceptionally(IOException("Failed to connect to /10.0.2.2:18240"))
+        assertEquals(tv.roxy.tv.api.AWAY_WORDS, said())
+        // The server known to be away: said at once, and it is not asked.
+        MusicMenus(hands, sheet, names, toast, go, slowly, scope, away = { true }).playAgain("e") { had += "e" }
+        assertEquals("That song is not on this phone", said())
+        assertNull("asked for all the same", answers["song e"])
+        assertEquals("none of them began", listOf("play a from 0 of nothing") to listOf("a"), did.toList() to had.toList())
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun aWaitThatLastsIsSaidUntilItIsOver() {
+        val clock = kotlinx.coroutines.test.TestCoroutineScheduler()
+        val m = MusicMenus(hands, sheet, names, toast, go, slowly, CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.test.StandardTestDispatcher(clock)))
+        fun after(ms: Long) { clock.advanceTimeBy(ms); clock.runCurrent() }
+        m.playAgain("a")
+        after(SAID_AFTER_MS - 50)
+        assertNull("an answer that comes soon says it itself", said())
+        after(100)
+        assertEquals("Loading the song…", said())
+        after(20_000)
+        assertEquals("for as long as it lasts", "Loading the song…" to true, said() to toast.held)
+        answer("song a").complete(listOf(song("a")))
+        after(1)
+        assertEquals(listOf("play a from 0 of nothing") to null, did.toList() to said())
+        // Pressed again on another: the first one's end is not the second one's.
+        m.playAgain("x"); after(1_000); m.playAgain("y"); after(1_000)
+        answer("song x").completeExceptionally(IOException("no route")); after(1)
+        assertEquals("Loading the song…", said())
+        answer("song y").complete(listOf(song("y"))); after(1)
+        assertEquals("play y from 0 of nothing" to null, did.last() to said())
+        // What is said meanwhile, or held (an update coming down), stays.
+        m.playAgain("b")
+        after(1_000)
+        toast.show("Added to the queue")
+        answer("song b").complete(listOf(song("b")))
+        after(1)
+        assertEquals("Added to the queue", said())
+        toast.hold("Downloading the update")
+        m.playAgain("c")
+        after(1_000)
+        assertEquals("Downloading the update", said())
+        answer("song c").complete(listOf(song("c")))
+        after(1)
+        assertEquals("Downloading the update" to true, said() to toast.held)
     }
 
     // ---- adding to a playlist, and making one

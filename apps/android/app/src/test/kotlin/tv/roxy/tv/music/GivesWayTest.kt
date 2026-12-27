@@ -57,6 +57,24 @@ class GivesWayTest {
         }
     }
 
+    /** What songs asked for on a slow line go by when they come: whether something else was started since (MusicMenus.Start). */
+    @Test fun whatIsStartedIsCountedAndNothingElseIs() {
+        val exo = ExoPlayer.Builder(context).build()
+        val session = MediaSession.Builder(context, exo).setId("starts").build()
+        try {
+            val music = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { error("not asked") }, session = { session.token }, disk = { it.run() })
+            music.play(songs, 0); idle()
+            assertEquals(1, music.starts)
+            music.next(); music.toggle(); music.jump(0); music.playLast(listOf(songs[0].copy(id = "t9"))); music.shuffle(true); music.giveWay(); idle()
+            assertEquals("the same music goes on", 1, music.starts)
+            music.playShuffled(songs); idle()
+            music.adopt(songs, 1, null) // a car's screen
+            assertEquals(3, music.starts)
+        } finally {
+            session.release(); exo.release()
+        }
+    }
+
     @Test fun aVideoOpenedWithNoMusicStartsNoPlayer() {
         var asked = 0
         val music = MusicPlayer(context, baseUrl = { "http://roxy" }, music = { error("not asked") }, session = { asked++; error("the music's service was started for a video") }, disk = { it.run() })
