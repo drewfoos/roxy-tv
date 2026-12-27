@@ -36,6 +36,11 @@
 #                                          stay when a file's fonts come later, every picture
 #                                          is the same as the old way and on libass's threads as
 #                                          on one (subs-time-check.py)
+#   tools/libmpv-check/run.sh ahead        mpv/0022: a stream opened beside the one that plays is
+#                                          gone on with at once and asked for once, also from the
+#                                          middle of a file; the playing one leaves it the line
+#                                          meanwhile; refused, let go of, another file loaded
+#                                          instead (open-ahead-check.py)
 #   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
 #                                          picture's size is drawn into one picture before the
 #                                          GPU gets it and looks the same (against the GPU
@@ -271,6 +276,11 @@ fi
 if [ "$WHAT" = all ] || [ "$WHAT" = subtime ]; then
   echo "== libass/0003, mpv/0008, 0009, 0013, 0015, 0017-0021: subtitles that take long to render"
   "${RUN[@]}" xvfb-run -a -s "-screen 0 1920x1080x24" python3 -I /h/subs-time-check.py /w/mpv/build/mpv /w || failed=1
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = ahead ]; then
+  echo "== mpv/0022: a stream opened beside the one that plays"
+  "${RUN[@]}" python3 -I /h/open-ahead-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then

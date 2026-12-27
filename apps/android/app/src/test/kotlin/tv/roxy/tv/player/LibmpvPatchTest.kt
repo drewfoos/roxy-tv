@@ -395,6 +395,15 @@ class LibmpvPatchTest {
         assertTrue("and they are made of all that are kept", patch.contains("+    for (int n = sub->cached_pkts_kept; n < sub->num_cached_pkts; n++) {"))
     }
 
+    // mpv/0022 (2026-12-26): another quality is opened beside the one that plays and gone over
+    // to when it is here (ChangeOver). Checked by tools/libmpv-check/run.sh ahead.
+    @Test fun aStreamCanBeOpenedBesideTheOneThatPlays() {
+        for (words in listOf("Opening ahead: %s", "open-ahead-last", "open-ahead-next"))
+            assertEquals("libmpv.so has \"$words\"", abis, abis.filter { bytes("jni/$it/libmpv.so").has(words) })
+        val patch = File("../tools/libmpv-patches/mpv/0022-a-stream-opened-ahead-on-command.patch").readText()
+        assertTrue("the file that plays leaves it the line", patch.contains("+#define OPEN_AHEAD_KEPT 3"))
+    }
+
     // 2026-12-22: the build took the newest meson, whose link line for libmpv had an empty
     // -rpath: the linker swallowed the next word, -Bsymbolic, as the path. libmpv's calls to
     // its own functions then went through the table by which another library may replace them
@@ -549,6 +558,7 @@ class LibmpvPatchTest {
             "0018-sub-frames-the-picture-has-passed-make-room.patch", "0019-mkv-every-line-on-screen-after-a-seek.patch",
             "0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch",
             "0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch",
+            "0022-a-stream-opened-ahead-on-command.patch",
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
             "0007-more-room-for-finished-lines.patch", "0008-letters-drawn-with-neon-on-32-bit-arm.patch",
             "0009-blurs-in-fewer-passes-on-32-bit-arm.patch", "0010-events-that-stand-still-are-kept.patch",

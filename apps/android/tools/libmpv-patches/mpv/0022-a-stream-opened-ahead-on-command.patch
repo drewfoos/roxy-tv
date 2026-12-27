@@ -1,0 +1,546 @@
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -206,6 +206,7 @@ struct demux_internal {
+     bool warned_queue_overflow;
+     bool eof;                   // whether we're in EOF state
+     double min_secs;
++    double limit_secs;          // read ahead no further than this, <0: no limit (demux_limit_ahead)
+     double hyst_secs;           // stop reading till there's hyst_secs remaining
+     size_t hyst_bytes;          // stop reading till there's hyst_bytes remaining
+     bool hyst_active;
+@@ -324,6 +325,7 @@ struct demux_cached_range {
+     // Computed from the stream queue's values. These fields (unlike as with
+     // demux_queue) are always either NOPTS, or fully valid.
+     double seek_start, seek_end;
++    double begins_at;       // holds everything from there on (demux_begin_at), or NOPTS
+ 
+     bool is_bof;            // set if the file begins with this range
+     bool is_eof;            // set if the file ends with this range
+@@ -718,6 +720,8 @@ broken:
+ // Remove queue->head from the queue.
+ static void remove_head_packet(struct demux_queue *queue)
+ {
++    queue->range->begins_at = MP_NOPTS_VALUE; // (no longer all of it)
++
+     struct demux_packet *dp = queue->head;
+ 
+     mp_assert(queue->ds->reader_head != dp);
+@@ -788,6 +792,7 @@ static void clear_cached_range(struct demux_internal *in,
+     for (int n = 0; n < range->num_metadata; n++)
+         talloc_free(range->metadata[n]);
+     range->num_metadata = 0;
++    range->begins_at = MP_NOPTS_VALUE;
+ 
+     update_seek_ranges(range);
+ }
+@@ -1283,6 +1288,23 @@ void demux_start_prefetch(struct demuxer *demuxer)
+     mp_mutex_unlock(&in->lock);
+ }
+ 
++// Read no further ahead than this many seconds, whatever the cache options say,
++// so that the line is another stream's; a negative value takes the limit away.
++// What the decoders ask for is always read.
++void demux_limit_ahead(struct demuxer *demuxer, double secs)
++{
++    struct demux_internal *in = demuxer->in;
++
++    mp_mutex_lock(&in->lock);
++    if (in->limit_secs != secs) {
++        in->limit_secs = secs;
++        if (!in->eof)
++            in->reading = true;
++        mp_cond_signal(&in->wakeup);
++    }
++    mp_mutex_unlock(&in->lock);
++}
++
+ void demux_drive_nav(struct demuxer *demuxer)
+ {
+     struct demux_internal *in = demuxer->in;
+@@ -2328,6 +2350,9 @@ static bool read_packet(struct demux_internal *in)
+     if (!was_reading || in->blocked || demux_cancel_test(in->d_thread))
+         return false;
+ 
++    double min_secs = in->limit_secs >= 0 ? MPMIN(in->min_secs, in->limit_secs)
++                                          : in->min_secs;
++
+     // Check if we need to read a new packet. We do this if all queues are below
+     // the minimum, or if a stream explicitly needs new packets. Also includes
+     // safe-guards against packet queue overflow.
+@@ -2352,14 +2377,14 @@ static bool read_packet(struct demux_internal *in)
+         }
+         refresh_more |= ds->refreshing;
+         if (ds->eager && ds->queue->last_ts != MP_NOPTS_VALUE &&
+-            in->min_secs > 0 && ds->base_ts != MP_NOPTS_VALUE &&
++            min_secs > 0 && ds->base_ts != MP_NOPTS_VALUE &&
+             ds->queue->last_ts >= ds->base_ts &&
+             !in->back_demuxing)
+         {
+             if (ds->queue->last_ts - ds->base_ts <= in->hyst_secs)
+                 in->hyst_active = false;
+             if (!in->hyst_active)
+-                prefetch_more |= ds->queue->last_ts - ds->base_ts < in->min_secs;
++                prefetch_more |= ds->queue->last_ts - ds->base_ts < min_secs;
+         }
+     }
+ 
+@@ -3584,6 +3609,7 @@ static struct demuxer *open_given_type(struct mpv_global *global,
+ 
+     struct demux_internal *in = demuxer->in = talloc_ptrtype(demuxer, in);
+     *in = (struct demux_internal){
++        .limit_secs = -1,
+         .global = global,
+         .log = demuxer->log,
+         .packet_pool = demux_packet_pool_get(global),
+@@ -3931,6 +3957,62 @@ static struct demux_packet *find_seek_target(struct demux_queue *queue,
+     return target;
+ }
+ 
++// Whether range was read from begins_at on without a break, has all of that
++// still (begins_at is forgotten otherwise), and has got to pts. Its seek_start and seek_end know a picture's
++// packets only once the next keyframe is there, 10 s later in many files, and
++// begin where the sound's first packet is.
++static bool holds_from_begin(struct demux_internal *in,
++                             struct demux_cached_range *range, double pts)
++{
++    if (range->begins_at == MP_NOPTS_VALUE || pts < range->begins_at)
++        return false;
++
++    bool any = false;
++    for (int n = 0; n < range->num_streams; n++) {
++        struct demux_queue *queue = range->streams[n];
++        if (!queue->ds->selected || !queue->ds->eager)
++            continue;
++        if (!queue->head || queue->last_ts == MP_NOPTS_VALUE || queue->last_ts < pts)
++            return false;
++        any = true;
++    }
++    return any;
++}
++
++// The keyframes of the picture around pts among the packets read: the last one
++// at or before it, and the first one after it (each NOPTS where there is none).
++void demux_keyframes_around(demuxer_t *demuxer, double pts,
++                            double *last, double *next)
++{
++    struct demux_internal *in = demuxer->in;
++    *last = *next = MP_NOPTS_VALUE;
++
++    mp_mutex_lock(&in->lock);
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *ds = in->streams[n]->ds;
++        if (ds->type != STREAM_VIDEO || !ds->selected || ds->sh->attached_picture)
++            continue;
++        for (struct demux_packet *dp = ds->queue->head; dp;) {
++            if (!dp->keyframe) {
++                dp = dp->next;
++                continue;
++            }
++            double ts;
++            dp = compute_keyframe_times(dp, &ts, NULL);
++            if (ts == MP_NOPTS_VALUE)
++                continue;
++            ts = MP_ADD_PTS(ts, in->ts_offset);
++            if (ts > pts) {
++                *next = ts;
++                break;
++            }
++            *last = ts;
++        }
++        break;
++    }
++    mp_mutex_unlock(&in->lock);
++}
++
+ // Return a cache range for the given pts/flags, or NULL if none available.
+ // must be called locked
+ static struct demux_cached_range *find_cache_seek_range(struct demux_internal *in,
+@@ -3947,6 +4029,11 @@ static struct demux_cached_range *find_cache_seek_range(struct demux_internal *i
+ 
+     for (int n = 0; n < in->num_ranges; n++) {
+         struct demux_cached_range *r = in->ranges[n];
++        if (holds_from_begin(in, r, pts)) {
++            MP_VERBOSE(in, "cached range %d holds all from its begin to %f\n", n, pts);
++            res = r;
++            break;
++        }
+         if (r->seek_start != MP_NOPTS_VALUE) {
+             MP_VERBOSE(in, "cached range %d: %f <-> %f (bof=%d, eof=%d)\n",
+                        n, r->seek_start, r->seek_end, r->is_bof, r->is_eof);
+@@ -4065,6 +4152,7 @@ static void switch_to_fresh_cache_range(struct demux_internal *in)
+     *range = (struct demux_cached_range){
+         .seek_start = MP_NOPTS_VALUE,
+         .seek_end = MP_NOPTS_VALUE,
++        .begins_at = MP_NOPTS_VALUE,
+     };
+     MP_TARRAY_APPEND(in, in->ranges, in->num_ranges, range);
+     add_missing_streams(in, range);
+@@ -4090,6 +4178,20 @@ int demux_seek(demuxer_t *demuxer, double seek_pts, int flags)
+     return res;
+ }
+ 
++// For a demuxer just opened that is to be played from pts on (NOPTS: from where
++// it begins): goes there, and remembers it, so that the player's own seek to
++// there, or to any place read since, takes what is there.
++void demux_begin_at(demuxer_t *demuxer, double pts)
++{
++    struct demux_internal *in = demuxer->in;
++    if (pts != MP_NOPTS_VALUE && !demux_seek(demuxer, pts, SEEK_HR))
++        return;
++    mp_mutex_lock(&in->lock);
++    in->current_range->begins_at =
++        pts == MP_NOPTS_VALUE ? -INFINITY : MP_ADD_PTS(pts, -in->ts_offset);
++    mp_mutex_unlock(&in->lock);
++}
++
+ static bool queue_seek(struct demux_internal *in, double seek_pts, int flags,
+                        bool clear_back_state)
+ {
+@@ -4212,6 +4314,7 @@ static void initiate_refresh_seek(struct demux_internal *in,
+             return;
+         }
+ 
++        in->current_range->begins_at = MP_NOPTS_VALUE;
+         for (int n = 0; n < in->num_streams; n++) {
+             struct demux_stream *ds = in->streams[n]->ds;
+ 
+@@ -4295,8 +4398,12 @@ static bool select_track(struct demux_internal *in,
+     ds->selected = selected;
+     update_stream_selection_state(in, ds);
+     in->tracks_switched = true;
+-    if (ds->selected)
++    if (ds->selected) {
++        // The packets of this one before now are not there.
++        for (int n = 0; n < in->num_ranges; n++)
++            in->ranges[n]->begins_at = MP_NOPTS_VALUE;
+         refresh_track(in, stream, ref_pts);
++    }
+     return true;
+ }
+ 
+diff --git a/demux/demux.h b/demux/demux.h
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -352,6 +352,10 @@ void demux_get_bitrate_stats(struct demuxer *demuxer, double *rates);
+ void demux_get_reader_state(struct demuxer *demuxer, struct demux_reader_state *r);
+ 
+ void demux_block_reading(struct demuxer *demuxer, bool block);
++void demux_limit_ahead(struct demuxer *demuxer, double secs);
++void demux_begin_at(struct demuxer *demuxer, double pts);
++void demux_keyframes_around(struct demuxer *demuxer, double pts,
++                            double *last, double *next);
+ 
+ void demuxer_select_track(struct demuxer *demuxer, struct sh_stream *stream,
+                           double ref_pts, bool selected);
+diff --git a/player/command.c b/player/command.c
+--- a/player/command.c
++++ b/player/command.c
+@@ -1585,6 +1585,18 @@ static int mp_property_demuxer_cache_duration(void *ctx, struct m_property *prop
+     return m_property_double_ro(action, arg, s.ts_info.duration);
+ }
+ 
++// Of the stream the open-ahead command opened (see open_ahead_state).
++static int mp_property_open_ahead(void *ctx, struct m_property *prop,
++                                  int action, void *arg)
++{
++    double state[3];
++    open_ahead_state(ctx, state);
++    double value = state[*(const int *)prop->priv];
++    if (value == MP_NOPTS_VALUE)
++        return M_PROPERTY_UNAVAILABLE;
++    return m_property_double_ro(action, arg, value);
++}
++
+ static int mp_property_demuxer_cache_time(void *ctx, struct m_property *prop,
+                                           int action, void *arg)
+ {
+@@ -4740,6 +4752,9 @@ static const struct m_property mp_properties_base[] = {
+     {"playback-abort", mp_property_playback_abort},
+     {"cache-speed", mp_property_cache_speed},
+     {"demuxer-cache-duration", mp_property_demuxer_cache_duration},
++    {"open-ahead", mp_property_open_ahead, .priv = (void *)&(const int){0}},
++    {"open-ahead-last", mp_property_open_ahead, .priv = (void *)&(const int){1}},
++    {"open-ahead-next", mp_property_open_ahead, .priv = (void *)&(const int){2}},
+     {"demuxer-cache-time", mp_property_demuxer_cache_time},
+     {"demuxer-cache-idle", mp_property_demuxer_cache_idle},
+     {"demuxer-start-time", mp_property_demuxer_start_time},
+@@ -7121,6 +7136,14 @@ static void cmd_align_cache_ab(void *p)
+     show_property_osd(mpctx, "ab-loop-b", cmd->on_osd);
+ }
+ 
++static void cmd_open_ahead(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    double start = cmd->args[1].v.d;
++    cmd->success = open_ahead(cmd->mpctx, cmd->args[0].v.s,
++                              start < 0 ? MP_NOPTS_VALUE : start);
++}
++
+ static void cmd_drop_buffers(void *p)
+ {
+     struct mp_cmd_ctx *cmd = p;
+@@ -8012,6 +8035,12 @@ const struct mp_cmd_def mp_cmds[] = {
+     { "ab-loop", cmd_ab_loop },
+ 
+     { "drop-buffers", cmd_drop_buffers, },
++    { "open-ahead", cmd_open_ahead,
++        {
++            {"url", OPT_STRING(v.s)},
++            {"start", OPT_DOUBLE(v.d), OPTDEF_DOUBLE(-1)},
++        },
++    },
+ 
+     { "af", cmd_filter, { {"operation", OPT_STRING(v.s)},
+                           {"value", OPT_STRING(v.s)}, },
+diff --git a/player/core.h b/player/core.h
+--- a/player/core.h
++++ b/player/core.h
+@@ -479,12 +479,16 @@ typedef struct MPContext {
+     char *open_format;
+     int open_url_flags;
+     bool open_for_prefetch;
++    bool open_asked;        // opened by the open-ahead command
++    double open_start;      // where that one begins (as --start), or NOPTS
+     bool demuxer_changed;
+     // --- All fields below are owned by open_thread, unless open_done was set
+     //     to true.
+     struct demuxer *open_res_demuxer;
+     int open_res_error;
+ 
++    double open_ahead_said[3]; // the open-ahead properties as they were last notified
++
+     struct mp_als *als_state; // lazily initialized on first use
+ } MPContext;
+ 
+@@ -575,6 +579,9 @@ void autoload_external_files(struct MPContext *mpctx, struct mp_cancel *cancel);
+ struct track *select_default_track(struct MPContext *mpctx, int order,
+                                    enum stream_type type);
+ void prefetch_next(struct MPContext *mpctx);
++bool open_ahead(struct MPContext *mpctx, char *url, double start);
++void open_ahead_state(struct MPContext *mpctx, double state[3]);
++void handle_open_ahead(struct MPContext *mpctx);
+ void update_lavfi_complex(struct MPContext *mpctx);
+ void update_vo_chain_el_pair(struct MPContext *mpctx);
+ 
+diff --git a/player/loadfile.c b/player/loadfile.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -19,6 +19,7 @@
+ #include <stdbool.h>
+ #include <inttypes.h>
+ #include <assert.h>
++#include <math.h>
+ #include <time.h>
+ 
+ #include <libavutil/avutil.h>
+@@ -1275,6 +1276,11 @@ static void load_per_file_options(m_config_t *conf,
+     }
+ }
+ 
++// What the stream that plays reads ahead while another one is opened beside it
++// (open-ahead), and what that one reads ahead until it is played, in seconds.
++#define OPEN_AHEAD_KEPT 3.0
++#define OPEN_AHEAD_MOST 20.0
++
+ static MP_THREAD_VOID open_demux_thread(void *ctx)
+ {
+     struct MPContext *mpctx = ctx;
+@@ -1303,6 +1309,12 @@ static MP_THREAD_VOID open_demux_thread(void *ctx)
+                 demuxer_select_track(demux, sh, MP_NOPTS_VALUE, true);
+             }
+ 
++            if (mpctx->open_asked) {
++                demux_limit_ahead(demux, OPEN_AHEAD_MOST);
++                demux_begin_at(demux, mpctx->open_start == MP_NOPTS_VALUE ? MP_NOPTS_VALUE :
++                    MP_PTS_OR_DEF(demux->start_time, 0) + mpctx->open_start);
++            }
++
+             demux_set_wakeup_cb(demux, wakeup_demux, mpctx);
+             demux_start_thread(demux);
+             demux_start_prefetch(demux);
+@@ -1343,8 +1355,9 @@ static void cancel_open(struct MPContext *mpctx)
+ }
+ 
+ // Setup all the field to open this url, and make sure a thread is running.
++// asked: by the open-ahead command, to begin at start (NOPTS: where it begins).
+ static void start_open(struct MPContext *mpctx, char *url, int url_flags,
+-                       bool for_prefetch)
++                       bool for_prefetch, bool asked, double start)
+ {
+     cancel_open(mpctx);
+ 
+@@ -1358,6 +1371,8 @@ static void start_open(struct MPContext *mpctx, char *url, int url_flags,
+     mpctx->open_format = talloc_strdup(NULL, mpctx->opts->demuxer_name);
+     mpctx->open_url_flags = url_flags;
+     mpctx->open_for_prefetch = for_prefetch && mpctx->opts->demuxer_thread;
++    mpctx->open_asked = asked;
++    mpctx->open_start = start;
+     mpctx->demuxer_changed = false;
+ 
+     if (mp_thread_create(&mpctx->open_thread, open_demux_thread, mpctx)) {
+@@ -1376,13 +1391,15 @@ static void open_demux_reentrant(struct MPContext *mpctx)
+         bool done = atomic_load(&mpctx->open_done);
+         bool failed = done && !mpctx->open_res_demuxer;
+         bool correct_url = strcmp(mpctx->open_url, url) == 0;
++        // Asked for by name (open-ahead): the options as they were then are meant.
++        bool changed = mpctx->demuxer_changed && !mpctx->open_asked;
+ 
+-        if (correct_url && !mpctx->demuxer_changed && !failed) {
++        if (correct_url && !changed && !failed) {
+             MP_VERBOSE(mpctx, "Using prefetched/prefetching URL.\n");
+         } else {
+             if (correct_url && failed) {
+                 MP_VERBOSE(mpctx, "Prefetched URL failed, retrying.\n");
+-            } else if (mpctx->demuxer_changed) {
++            } else if (changed) {
+                 if (done) {
+                     MP_VERBOSE(mpctx, "Dropping finished prefetch because demuxer options changed.\n");
+                 } else {
+@@ -1400,7 +1417,7 @@ static void open_demux_reentrant(struct MPContext *mpctx)
+     }
+ 
+     if (!mpctx->open_active)
+-        start_open(mpctx, url, mpctx->playing->stream_flags, false);
++        start_open(mpctx, url, mpctx->playing->stream_flags, false, false, MP_NOPTS_VALUE);
+ 
+     // If thread failed to start, cancel the playback
+     if (!mpctx->open_active)
+@@ -1420,6 +1437,7 @@ static void open_demux_reentrant(struct MPContext *mpctx)
+         mpctx->demuxer = mpctx->open_res_demuxer;
+         mpctx->open_res_demuxer = NULL;
+         mp_cancel_set_parent(mpctx->demuxer->cancel, mpctx->playback_abort);
++        demux_limit_ahead(mpctx->demuxer, -1);
+     } else {
+         mpctx->error_playing = mpctx->open_res_error;
+     }
+@@ -1436,7 +1454,98 @@ void prefetch_next(struct MPContext *mpctx)
+     struct playlist_entry *new_entry = mp_next_file(mpctx, +1, false, false);
+     if (new_entry && new_entry->filename) {
+         MP_VERBOSE(mpctx, "Prefetching: %s\n", new_entry->filename);
+-        start_open(mpctx, new_entry->filename, new_entry->stream_flags, true);
++        start_open(mpctx, new_entry->filename, new_entry->stream_flags, true,
++                   false, MP_NOPTS_VALUE);
++    }
++}
++
++// Open url beside the file that plays and read its beginning (what comes from
++// start on), so that a loadfile of the same url goes on with it at once. The
++// playing file reads only a little ahead meanwhile: the line is the new one's.
++// An empty url lets go of what was opened.
++bool open_ahead(struct MPContext *mpctx, char *url, double start)
++{
++    // What a loadfile is waiting for is not this command's to take away.
++    if (mpctx->open_active && !mpctx->open_asked && !mpctx->open_for_prefetch)
++        return false;
++
++    cancel_open(mpctx);
++    if (url && url[0]) {
++        MP_VERBOSE(mpctx, "Opening ahead: %s\n", url);
++        start_open(mpctx, url, STREAM_ORIGIN_DIRECT, true, true, start);
++    }
++    handle_open_ahead(mpctx);
++    return !url || !url[0] || mpctx->open_active;
++}
++
++// What there is of the stream open-ahead opened:
++//  0: the seconds held, from its start on; -1 when it could not be opened;
++//  1, 2: its last keyframe at or before the place the playing file is at, and
++//     its next one after that, as places of the file (as time-pos): from a
++//     keyframe on it can be gone on with without decoding anything before it.
++// NOPTS where there is none.
++void open_ahead_state(struct MPContext *mpctx, double state[3])
++{
++    state[0] = state[1] = state[2] = MP_NOPTS_VALUE;
++    if (!mpctx->open_active || !mpctx->open_asked)
++        return;
++    state[0] = 0;
++    if (!atomic_load(&mpctx->open_done))
++        return;
++    struct demuxer *demuxer = mpctx->open_res_demuxer;
++    if (!demuxer) {
++        state[0] = -1;
++        return;
++    }
++
++    struct demux_reader_state s;
++    demux_get_reader_state(demuxer, &s);
++    double begin = s.ts_info.reader;
++    // A file begun in its middle is played with its own beginning as 0:00.
++    double zero = 0;
++    if (mpctx->open_start != MP_NOPTS_VALUE) {
++        zero = MP_PTS_OR_DEF(demuxer->start_time, 0);
++        begin = zero + mpctx->open_start;
++    }
++    if (begin == MP_NOPTS_VALUE || s.ts_info.end == MP_NOPTS_VALUE)
++        return;
++    state[0] = MPMAX(s.ts_info.end - begin, 0);
++
++    double now = get_playback_time(mpctx);
++    if (now == MP_NOPTS_VALUE)
++        return;
++    demux_keyframes_around(demuxer, now + zero, &state[1], &state[2]);
++    for (int n = 1; n < 3; n++)
++        state[n] = MP_ADD_PTS(state[n], -zero);
++    // The playing file may go on past where this one begins: always so far from there.
++    demux_limit_ahead(demuxer, OPEN_AHEAD_MOST + MPMAX(now + zero - begin, 0));
++}
++
++// Says so as it changes, and gives the playing file its cache back when the
++// other stream is gone or will not come.
++void handle_open_ahead(struct MPContext *mpctx)
++{
++    static const char *const names[3] = {
++        "open-ahead", "open-ahead-last", "open-ahead-next",
++    };
++    double state[3];
++    open_ahead_state(mpctx, state);
++    bool coming = state[0] != MP_NOPTS_VALUE && state[0] >= 0;
++    if (coming) {
++        mp_set_timeout(mpctx, 0.1);
++        state[0] = floor(state[0] * 10) / 10;
++    }
++
++    double before = mpctx->open_ahead_said[0];
++    bool was_coming = before != MP_NOPTS_VALUE && before >= 0;
++    if (mpctx->demuxer && (coming || was_coming))
++        demux_limit_ahead(mpctx->demuxer, coming ? OPEN_AHEAD_KEPT : -1);
++
++    for (int n = 0; n < 3; n++) {
++        if (state[n] != mpctx->open_ahead_said[n]) {
++            mpctx->open_ahead_said[n] = state[n];
++            mp_notify_property(mpctx, names[n]);
++        }
+     }
+ }
+ 
+diff --git a/player/main.c b/player/main.c
+--- a/player/main.c
++++ b/player/main.c
+@@ -276,6 +276,7 @@ struct MPContext *mp_create(void)
+     struct MPContext *mpctx = talloc(NULL, MPContext);
+     *mpctx = (struct MPContext){
+         .last_chapter = -2,
++        .open_ahead_said = {MP_NOPTS_VALUE, MP_NOPTS_VALUE, MP_NOPTS_VALUE},
+         .term_osd_contents = talloc_strdup(mpctx, ""),
+         .osd_progbar = { .type = -1 },
+         .playlist = talloc_zero(mpctx, struct playlist),
+diff --git a/player/playloop.c b/player/playloop.c
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -1336,6 +1336,7 @@ void run_playloop(struct MPContext *mpctx)
+     handle_cursor_autohide(mpctx);
+     handle_vo_events(mpctx);
+     handle_command_updates(mpctx);
++    handle_open_ahead(mpctx);
+ 
+     if (mpctx->lavfi && mp_filter_has_failed(mpctx->lavfi))
+         mpctx->stop_play = AT_END_OF_FILE;
+@@ -1402,6 +1403,7 @@ void mp_idle(struct MPContext *mpctx)
+     mp_process_input(mpctx);
+     handle_option_callbacks(mpctx);
+     handle_command_updates(mpctx);
++    handle_open_ahead(mpctx);
+     handle_update_cache(mpctx);
+     handle_cursor_autohide(mpctx);
+     handle_vo_events(mpctx);

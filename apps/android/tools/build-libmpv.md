@@ -1,7 +1,7 @@
 # Building libmpv-roxy (custom libmpv-android AAR)
 
-Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p22.aar` (23,396,307 bytes,
-sha256 `F51AC5D7C9A1D30F75D344E569C597F642F2979D03EA0C4D9996107B7D636FE8`, built 2026-12-23 in the
+Output: `app/libs/libmpv-roxy-1.0.0-pl7.387-p23.aar` (23,399,376 bytes,
+sha256 `C8E01419756C3F4A328C91A59591C1EA37A1E853434F163602FF34C8001D67D9`, built 2026-12-26 in the
 container, see "Environment"), with Roxy's patches (see "Patches"). Earlier ones are listed under
 "History" at the end.
 
@@ -69,6 +69,7 @@ build (the build resets the sources and applies the files).
 | `mpv/0019-mkv-every-line-on-screen-after-a-seek.patch` | A player that starts in the middle of a file (a skip, a resume) reads back for the lines that began before and are still on screen, and took 500 of them at most. A drawing typeset out of more pieces (a magazine cover in My Dress-Up Darling S01E02, 5:41 to 5:51) lost the rest of them, and every line after them in the file, for as long as it was up; played through from before it, all was there. The bound is 20,000 now, and when it is met the log says that lines are left out. How far back mpv reads is as it was (10 s where the file's index has the lines' lengths, 1 s where not), so one line that began longer ago is still missing after a skip into it. Checked by `tools/libmpv-check/run.sh subtime` (check 11: 1,201 lines, started among them: the same picture as played to). |
 | `mpv/0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch` | What 0009 left after a skip (2026-12-22). A seek throws the frames kept away, so the frame of subtitles for the first picture of the new place is always still to be rendered, and that picture waited 6 ms for it like one in the middle of playing: it came by itself, with none of its lines, the dialogue included, and they popped up when the frame was done. The first picture after a seek, or of a file, now waits 250 ms at most. Nothing stutters for it: nothing moves yet, and the core starts the sound when that picture is visible (`vo_wait_frame()`). The core says so with the picture itself (`write_video()`, before `vo_queue_frame()`), not at the seek: the VO may draw one more picture from before it, which then used the wait up (seen in a first version of this patch). A track turned on in the middle of playing holds nothing up. The summary line counts them ("%lld first pictures of a place waited for theirs, %.0f ms at most, %lld of them in vain"). Measured on a desktop build at the television's speed (libass 7 times as slow), 382 skips into the signs of My Dress-Up Darling, the screen recorded: the right subtitles on the first picture in 367 (163 before), none of them for more than 100 ms in 9 (72), from the press to the right subtitles 100 ms in the middle and 208 ms for nine in ten (131 and 259). With the episode opened there instead (a resume: its fonts are read for the first time too), 358 of 383 were right on the first picture, and none was without its lines for more than 315 ms. What is left is a frame that takes longer than the wait. Checked by `tools/libmpv-check/run.sh subtime` (check 12). |
 | `mpv/0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch` | The app opens a file over a slow line before all of its fonts are here, and gives the player the folder with every one of them while it plays (`sub-fonts-dir`, 2026-12-22). mpv then makes the subtitles anew, without a seek, from the packets it has kept (`sub_redecode_cached_packets()`); but it let a packet go as soon as the next one began, so every line on screen that another had followed was gone until its end (a second or two of a scene's signs, the dialogue with them). A packet is kept while its line is on screen. What is left is one picture without subtitles at the change, or as many as pass while the new fonts are read and the scene is rendered (0.4 s at the television's speed in the heaviest scene tried). It says in the log how many lines it kept. Checked by `tools/libmpv-check/run.sh subtime` (check 13). |
+| `mpv/0022-a-stream-opened-ahead-on-command.patch` | A film that goes on at another quality without a break (2026-12-26). mpv opens a playlist's next file ahead (`--prefetch-playlist`), but only once the one that plays is read to its end, and says nothing of how much of it is here. Now `open-ahead <url> [<start>]` opens a stream beside the file that plays and reads it from `start` on (from its own beginning without one); a `loadfile` of the same address goes on with what is here, from any place in it, also one inside the last block read; another `open-ahead` or another file lets it go, as an empty address does. Meanwhile the file that plays reads 3 s ahead and leaves the rest of the line to the other, which is read 20 s past the place at most. `open-ahead` says how many seconds from its start are here (0: it is being opened, -1: it could not be; not available: there is none), `open-ahead-last` and `open-ahead-next` its keyframes before and after the place that plays. The player asks for the new quality a few seconds ahead of the place and goes over at its keyframe (`player/ChangeOver.kt`). Checked by `tools/libmpv-check/run.sh ahead`. |
 | `wrapper.patch` | `MPVLib.attachOsdSurface(Surface)` / `detachOsdSurface()`: hand that surface to mpv and take it back (they set `android-osd-wid`). The reference to the surface given before is dropped only once mpv has taken the new value; when the set fails, the old one is kept and the new one dropped. And (stability X4, 2026-12-19) the event thread looks for an exception after every call into the app and every string made for one (`clearJavaException`: described in the log, cleared, that event lost, the next one sent): it called the app seven times and never looked, so one exception thrown by a callback stayed pending, after which every JNI call of the thread is forbidden (CheckJNI aborts the app; without it the player heard nothing more, and the thread detached with it). It crashed the TV once. Checked by `tools/libmpv-check/run.sh wrapper` (a stand-in JNIEnv that keeps JNI's rule: before, 17 calls with an exception pending and none of 6 later events reached the app; with it none and all 6). |
 
 Everything else stays at the 1.0.0 pins: mpv 0.41.0, FFmpeg 8.1, dav1d 1.5.3, fontconfig 2.17.1, harfbuzz 14.1.0,
@@ -76,7 +77,7 @@ freetype 2.14.3, fribidi 1.0.16, libxml2 2.15.2, mbedtls 3.6.6, lua 5.2.4, libun
 ABIs: arm64-v8a and armeabi-v7a only, matching the app's abiFilters.
 
 ## Checks without a device
-`tools/libmpv-check/run.sh [encoder|audiotrack|subtitles|subtime|subflat|subhash|wrapper|tls]` checks what the mpv, libass, FFmpeg and wrapper patches do, in a
+`tools/libmpv-check/run.sh [encoder|audiotrack|subtitles|subtime|ahead|subflat|subhash|wrapper|tls]` checks what the mpv, libass, FFmpeg and wrapper patches do, in a
 container, from the sources the build fetched (nothing installed, nothing left behind; two to ten minutes). The
 desktop mpv is built against the build's own libass with Roxy's patches, not Debian's:
 - `encoder`: a desktop build of the same mpv 0.42 with the patches (and libplacebo 7.387 from the
@@ -158,9 +159,16 @@ desktop mpv is built against the build's own libass with Roxy's patches, not Deb
   for a self-signed certificate, for one that names another host, and when Conscrypt's copy (read
   first) lacks the authority /system has; read with `tls_verify 0`, as before; refused, with a word,
   when no folder holds a certificate (`FFMPEG_UPTO=2`: without the patch even the first is refused).
+- `ahead` (mpv/0022, `open-ahead-check.py`): a server of the check's own that can fall silent, refuse
+  and count what it was asked: the other stream is gone on with 0.02 to 0.05 s after the change with
+  the server silent and asked for once, from its beginning, from a keyframe, from between two and from
+  inside the last block read, with the subtitle that is up there; the file that plays reads 3 s ahead
+  meanwhile and as before afterwards; refused, let go of, replaced by another file; and 200 random
+  steps (the third argument; 2,100 of them were run on a build with the address and undefined-behaviour
+  sanitizers: nothing found).
 - `audiotrack restart` (mpv/0014) and `subtime` checks 7 to 13 (mpv/0013, 0015, 0017-0021): see their rows.
 `UPTO=2 tools/libmpv-check/run.sh` applies only the mpv patches up to 0002: the checks of 0003-0011
-then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014, `UPTO=16` that of 0017, `UPTO=17` that of 0018, `UPTO=18` that of 0019, `UPTO=19` that of 0020, `UPTO=20` that of 0021), and `LIBASS_UPTO=0` leaves
+then fail (and with `UPTO=12` those of 0013, `UPTO=13` those of 0014, `UPTO=16` that of 0017, `UPTO=17` that of 0018, `UPTO=18` that of 0019, `UPTO=19` that of 0020, `UPTO=20` that of 0021, `UPTO=21` that of 0022), and `LIBASS_UPTO=0` leaves
 all of libass's patches out, `LIBASS_UPTO=7` (8, 9, 10) those from 0008 (0009, 0010, 0011) on (each was seen failing so; those of 0003-0007
 also against single guards taken out, and
 those of libass/0001, 0008 and 0009 against ten of theirs: every event's end, a value that moves,
@@ -275,7 +283,7 @@ plus ~5 min of downloads.
 ## Copy to the app and verify
 ```powershell
 Copy-Item \wsl.localhost\<distro>\home\<you>\build\libmpv-android\libmpv\build\outputs\aar\libmpv-release.aar `
-  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p22.aar
+  <repo>\apps\android\app\libs\libmpv-roxy-1.0.0-pl7.387-p23.aar
 ```
 ```sh
 unzip -q libmpv-release.aar -d x
@@ -487,3 +495,7 @@ more.
   (595 with p21), 438 of 455 skips right with their first picture (435 of 456), fonts that come late as before. A first
   build left out what a fade is about to show, and three lines came a picture late: see 0011's row. Not tried on the
   television yet.
+- 2026-12-26, `...-p23.aar` (23,399,376 bytes, sha256
+  `C8E01419756C3F4A328C91A59591C1EA37A1E853434F163602FF34C8001D67D9`): mpv/0022 (another stream opened beside the
+  one that plays). Against p22 only `libmpv.so` changed, in both ABIs: 5,072 bytes larger on 64-bit ARM,
+  4,008 on 32-bit. Not tried on the television yet.
