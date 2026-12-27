@@ -18,6 +18,9 @@ class CutFileEndTest {
         assertTrue("dropped far from its end", PlayerSession.droppedStream(329.7, 600.0, fromDisk = false, bytes = 40_000_000L to 67_513_895L))
         assertTrue("not known (a conversion has no length): by its time, as before", PlayerSession.droppedStream(329.7, 600.0, fromDisk = false, bytes = null))
         assertTrue(PlayerSession.droppedStream(329.7, 600.0, fromDisk = false, bytes = 67_000_000L to 0L))
+        // Measured 2026-12-27: a seek answered with 404, its 86 bytes of words taken for the file.
+        assertTrue("the length of the server's refusal", PlayerSession.droppedStream(127.3, 150.0, fromDisk = false, bytes = 11_789_526L to 86L))
+        assertTrue("with next to nothing read", PlayerSession.droppedStream(1.3, 150.0, fromDisk = false, bytes = 40_000L to 86L))
         assertFalse("near its time's end: the end anyway", PlayerSession.droppedStream(595.0, 600.0, fromDisk = false, bytes = 1L to 67_513_895L))
     }
 

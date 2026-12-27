@@ -30,6 +30,7 @@ import tv.roxy.tv.data.PlayerSettings
 import tv.roxy.tv.diagnostics.DeviceReport
 import tv.roxy.tv.ui.PlayRequest
 import tv.roxy.tv.ui.nextEpisodeLookup
+import tv.roxy.tv.ui.playRequest
 
 /**
  * One playback: libmpv plus everything the controls need (position, tracks, segments,
@@ -190,8 +191,13 @@ class PlayerSession(
         /** Bytes short of a stream's length within which it is read to its end (a demuxer stops a few kilobytes short of a cut file's last byte). */
         const val END_BYTES = 64 * 1024L
 
-        /** The stream was read to its last bytes (see [droppedStream]). */
-        fun readToTheEnd(bytes: Pair<Long, Long>?): Boolean = bytes != null && bytes.second > 0 && bytes.first >= bytes.second - END_BYTES
+        /**
+         * The stream was read to its last bytes (see [droppedStream]). Not past them: a seek the
+         * server refused leaves mpv with the length of the refusal as the stream's ("11789526 of
+         * 86 bytes"), and a jump in a file that was gone played the next episode (2026-12-27).
+         */
+        fun readToTheEnd(bytes: Pair<Long, Long>?): Boolean =
+            bytes != null && bytes.second > END_BYTES && bytes.first in bytes.second - END_BYTES..bytes.second + END_BYTES
 
         /**
          * Still where the file ended (nothing seeked back since): the same margin the end was
@@ -223,8 +229,35 @@ class PlayerSession(
         private const val PLACE_OWN_MS = 2_000L
         /** How long a seek is shown as made before mpv says so (see [soughtTo]): its core can be busy for most of a second. */
         private const val SOUGHT_MS = 3_000L
+        /** mpv is where it was sent when it says a place this near: less than the smallest step (two seconds was taken for made before mpv had heard of it). */
+        private const val SOUGHT_WITHIN_S = 1.5
         /** Next is answered by the next one's file within this, or the old one stops: on a fast line nothing stands still in between. */
         private const val NEXT_COMES_MS = 250L
+        /** Next again within this of the last time is one press that came twice. */
+        private const val NEXT_AGAIN_MS = 700L
+        /** How long a press of Next waits for the server where a later episode is on the phone. */
+        private const val NEXT_WANTED_MS = 4_000L
+        /** What follows could not be found out: asked again after these, then every last one of them. */
+        private val NEXT_ASKED_AGAIN_MS = longArrayOf(10_000, 20_000, 40_000, 60_000)
+        internal const val FINDING_NEXT = "Finding the next episode…"
+        internal const val NEXT_NOT_KNOWN = "Can't reach the server for the next episode"
+        internal const val NOTHING_FOLLOWS = "This is the last episode"
+        /** Seconds further on than playing brings it: mpv went there by itself (see [farAhead]). */
+        private const val JUMP_S = 5.0
+        private const val JUMP_STANDS_MS = 400L
+        /** A file that is not there any more: its new one is looked for this often, each so long after the last (an import takes the old one away first). */
+        private val NEW_FILE_LOOKS_MS = longArrayOf(0, 1_500, 2_500, 4_000, 5_000)
+        /**
+         * With the final words on screen it is still looked for, this often: the library reads
+         * a changed folder once it has been still for half a minute (watchQuiet in the server's
+         * library/watch.go), and only an import by the TV or movie manager is told to it at once.
+         */
+        private const val NEW_FILE_LATER_MS = 5_000L
+        private const val NEW_FILE_LATER_LOOKS = 8
+        internal const val LOOKING_FOR_NEW_FILE = "This video was changed on the server. Looking for the new file…"
+        internal const val IN_THE_NEW_FILE = "This video was replaced on the server. Playing the new file."
+        internal const val DOWNLOAD_NOT_PLAYED = "This download can't be played. Playing it from the server."
+        internal const val DOWNLOAD_NOT_PLAYED_AWAY = "This download can't be played, and Roxy can't be reached. Delete it and download it again when you are connected."
         /** A stream that is here already takes the film over within this: no spinner for it before. */
         private const val QUIET_MS = 700L
     }
@@ -360,6 +393,8 @@ class PlayerSession(
     private var fileBytesPerSec = 0L
     /** The same in kb/s, of a download too: what a conversion of it is weighed against. */
     private var fileKbps = 0
+    /** How large the file is, in bytes: another size under the same id is another file (see [anotherFileByNow]). 0 when not known. */
+    private var fileSize = 0L
     private var transcoding = false
     /** Where the conversion that was asked for last begins (see [askConversion]): it holds nothing from before that. */
     private var conversionBegins = 0.0
@@ -415,9 +450,37 @@ class PlayerSession(
     /** Where the file that is asked of mpv now begins: where it was meant to, or where the viewer has gone since. */
     private fun begins(at: Double): Double = (place() ?: at).also { seekOnOpen = false }
 
+    /**
+     * Where the video was when that was last known, by playing or by being sent there, and when.
+     * A stream refused in the middle of a seek (the file gone from the server, the server gone)
+     * is the end of the file to mpv: it goes to the last picture there is and says that place, so
+     * a jump of the viewer's played the next episode (2026-12-27). See [ranOutAt].
+     */
+    private var knownAt = 0.0
+    private var knownWhen = 0L
+    /** A place far ahead of that was first heard of then: believed once it has stood for a while. */
+    private var aheadSince = 0L
+
+    private fun known(at: Double) { knownAt = at; knownWhen = SystemClock.elapsedRealtime(); aheadSince = 0L }
+
+    /** [at] is further on than playing can have come since. */
+    private fun farAhead(at: Double): Boolean =
+        at > knownAt + (SystemClock.elapsedRealtime() - knownWhen) / 1000.0 * maxOf(1.0, player.speed()) + JUMP_S
+
+    private fun hears(at: Double) {
+        val now = SystemClock.elapsedRealtime()
+        if (!farAhead(at) || (aheadSince != 0L && now - aheadSince >= JUMP_STANDS_MS)) known(at) else if (aheadSince == 0L) aheadSince = now
+    }
+
+    /** Where the stream ran out, which mpv says was at [said]: where the video was, when it can only have been sent there by mpv itself. */
+    private fun ranOutAt(said: Double, bytes: Pair<Long, Long>?): Double =
+        if (fromDisk || readToTheEnd(bytes) || !farAhead(said)) said
+        else knownAt.also { Timber.w("mpv is at %.1f s, the video was at %.1f s: the stream was refused, this is not its end", said, it) }
+
     /** The stream that opens next was asked to begin at [at]: the place until it is there (see [place]). Its number (see [decided]). */
     private fun opensAt(at: Double): Int {
         reloadTarget = at; pendingStart = null; soughtTo = null; seekOnOpen = false
+        known(at)
         player.forgetComing()
         return ++decided
     }
@@ -457,6 +520,15 @@ class PlayerSession(
     private var skipWindowSec = 20
     private var nextCardEnabled = false
     private var next: PlayRequest? = null
+    /** What follows as far as the app knows by itself: Next is offered on it while the server is asked (see [lookUpNext]). */
+    private var atHand: tv.roxy.tv.ui.Following? = null
+    /** Next was pressed before there was a stream to open: it is gone to as soon as there is (see [wantNext]). */
+    private var nextWanted: Job? = null
+    /** The video was paused when Next was pressed: a pause since is one of the viewer's, and nothing begins to play over it. */
+    private var pausedWhenWanted = false
+    private var lookupJob: Job? = null
+    /** When this episode was gone to with Next (elapsedRealtime; 0: it was not). */
+    private var wentOnAt = 0L
     /**
      * Where the player is with its file: opening (and why), playing, reconnecting, waiting
      * for the server, ended; whether the item's own file has opened; the next-episode lookup.
@@ -636,6 +708,7 @@ class PlayerSession(
                 if (startState.value == StartState.Loading && startProbeSec == null) startProbeSec = player.timePosSeconds() ?: 0.0
                 timeline?.let { it.mark("loaded"); if (timelineProbe == null) timelineProbe = player.timePosSeconds() ?: 0.0 }
                 if (wasReconnecting || stallShown) flashOsd(null) // ("Lost connection": this one is not)
+                saidAsItOpens?.let { flashOsd(it, 5_000); saidAsItOpens = null }
                 // Open: whatever was refused before is over.
                 refusedTries = 0
                 if (refused != null) refused = null
@@ -675,8 +748,8 @@ class PlayerSession(
             override fun onLoadFailed() {
                 if (life.oldFileOnItsWay) { Timber.w("the old file did not open; the next one is on its way"); return }
                 if (startState.value == StartState.Loading) startState.value = StartState.Failed
-                if (fromDisk) { life.localFileFailed(); reloadTarget = null; flashOsd("This download could not be played", 6000); showControls(); sayFailedStart("local", null); return }
                 val at = place() ?: 0.0
+                if (fromDisk) { downloadDidNotOpen(at); return }
                 openFailed(at, player.lastOpenHttpStatus)
             }
 
@@ -754,11 +827,18 @@ class PlayerSession(
         // home): the stream goes with it at once (see AddressFollow, followAddress).
         scope.launch { app.prefs.session.map { it.serverUrl }.distinctUntilChanged().drop(1).collect { followAddress() } }
         // A download playing away from the server knows only the downloaded episodes after
-        // it: once the server answers again, ask it what really comes next.
+        // it: once the server answers again, ask it what really comes next. Gone, what follows
+        // is the next one on the phone, not a stream of a server that is not there.
+        scope.launch { app.server.backOnline.drop(1).collect { if (local || next == null) lookUpNextAgain() } }
+        scope.launch { app.server.online.drop(1).collect { there -> if (!there && local && next?.local != true) lookUpNextAgain() } }
+        // A download that is done, or deleted, while this one plays: the next one was to be
+        // streamed though it is on the phone by now, or opened from a file that is gone.
         scope.launch {
-            app.server.backOnline.drop(1).collect {
-                val id = itemId
-                if (local && id != null && !destroyed && !life.ended && !switching) lookUpNext(id)
+            app.downloads.settled.map { d -> d.entries.filterValues { it.isDone }.keys }.distinctUntilChanged().drop(1).collect {
+                val n = next
+                val here = n != null && app.downloads.localFile(n.item.id) != null
+                if (n != null && n.local && !here) next = null
+                if (n == null || n.local != here) lookUpNextAgain()
             }
         }
 
@@ -875,7 +955,7 @@ class PlayerSession(
      * it started): the half-second looks and the wait for the server rest until [hostStarted].
      * The TV's player closes when it is stopped.
      */
-    fun hostStopped() { onScreen.value = false }
+    fun hostStopped() { onScreen.value = false; stopWantingNext() }
 
     /** The host is on screen again. */
     fun hostStarted() { onScreen.value = true; glue.cameBack() }
@@ -1024,10 +1104,12 @@ class PlayerSession(
         refusalJob?.cancel()
         refused = null
         refusedTries = 0
+        saidAsItOpens = null
         timelineResume = start
         timelineLocal = local
         directUrl = url
         pendingStart = start.toDouble()
+        known(start.toDouble())
         sourceHeight = 0
         itemPicture = null
         itemSoftware = false
@@ -1049,6 +1131,7 @@ class PlayerSession(
         slowLink.reset()
         fileBytesPerSec = 0
         fileKbps = 0
+        fileSize = 0
         // The previous file's sniffed languages name its own track ids; when this file's
         // lookup fails they must not relabel its tracks (and steer the language policy).
         itemSubs = emptyList()
@@ -1245,6 +1328,7 @@ class PlayerSession(
         itemStandIn = interlacedStandIn(video, QualityOption.Original, QualityOption.classHeight(src?.streams))
         playableSec = src?.takeIf { it.incomplete }?.playableMs?.let { it / 1000.0 }
         fileKbps = src?.let { sourceKbps(it) }?.toInt() ?: 0
+        fileSize = src?.size ?: 0
     }
 
     /**
@@ -1310,6 +1394,7 @@ class PlayerSession(
      */
     private fun openFailed(at: Double, status: Int?) {
         if (destroyed) return
+        letGoOfThePhone()
         if (status == null) { reconnect(at); return }
         // A download playing a lower quality from the server: its own file is right here.
         if (local && transcoding) { backToDownload(at); return }
@@ -1347,7 +1432,11 @@ class PlayerSession(
             val stands = begins(at) // (where the viewer went while the server was asked)
             when (step) {
                 OpenStep.Away -> reconnect(stands, failedHttp = status)
-                is OpenStep.Reopen -> { refusedTries++; reopenAfterRefusal(stands, freshToken = step.freshToken) }
+                is OpenStep.Reopen -> {
+                    refusedTries++
+                    if (step.freshToken && life.finishedByMovingOn && anotherFileByNow(stands)) return@launch
+                    if (!destroyed && mine == decided) reopenAfterRefusal(begins(stands), freshToken = step.freshToken)
+                }
                 is OpenStep.Wait -> {
                     refusedTries++
                     val waits = opensAt(stands)
@@ -1358,9 +1447,142 @@ class PlayerSession(
                     if (waits != decided) return@launch
                     reopenAfterRefusal(begins(stands), freshToken = false)
                 }
-                is OpenStep.Refuse -> refuse(stands, step.refusal)
+                is OpenStep.Refuse -> if (step.refusal.code == "file_gone") lookForTheNewFile(stands, step.refusal) else refuse(stands, step.refusal)
             }
         }
+    }
+
+    // ---- the file goes while it plays ----
+
+    /**
+     * The server does not have the file any more: this video goes on in the one that took its
+     * place (a better copy imported, a file renamed), where it was. An import takes the old
+     * file away before the library has the new one, so it is asked for a few times when the
+     * video was playing; then [refusal] is what is said.
+     */
+    private suspend fun lookForTheNewFile(at: Double, refusal: Refusal) {
+        val id = itemId
+        val gone = sourceId
+        if (id == null || !app.prefs.session.value.isLoggedIn) { refuse(at, refusal); return }
+        var waits = opensAt(at)
+        /** True: it goes on in the new file, or something else was decided on meanwhile. */
+        suspend fun found(): Boolean {
+            val item = runCatching { app.api.item(id) }.getOrNull()
+            if (destroyed || waits != decided) return true // (Next, or another quality, meanwhile)
+            val new = item?.primarySource?.takeIf { it.id != gone } ?: return false
+            goOnIn(new, item)
+            return true
+        }
+        val played = life.finishedByMovingOn
+        for (wait in if (played) NEW_FILE_LOOKS_MS else longArrayOf(0)) {
+            if (wait > 0) { flashOsd(LOOKING_FOR_NEW_FILE, 0); delay(wait) }
+            if (found()) return
+        }
+        if (osd == LOOKING_FOR_NEW_FILE) flashOsd(null)
+        refuse(begins(at), refusal)
+        if (!played) return
+        waits = decided
+        repeat(NEW_FILE_LATER_LOOKS) {
+            delay(NEW_FILE_LATER_MS)
+            if (found()) return
+        }
+    }
+
+    /**
+     * The server would not take the media token. It ends one when the file it was for is
+     * another one by now (written over, under the same name): that one is read anew, for the
+     * tracks and the length known here are the old one's. False: it is the same file.
+     */
+    private suspend fun anotherFileByNow(at: Double): Boolean {
+        val id = itemId ?: return false
+        val sid = sourceId ?: return false
+        val was = fileSize.takeIf { it > 0 } ?: return false
+        val mine = decided
+        val item = runCatching { app.api.item(id) }.getOrNull() ?: return false
+        if (destroyed || mine != decided) return false
+        val now = item.mediaSources.firstOrNull { it.id == sid } ?: return false
+        if (now.size == was || now.size == 0L) return false
+        opensAt(at)
+        app.api.forgetMediaToken(sid)
+        goOnIn(now, item)
+        return true
+    }
+
+    /** This video from [file], another one of it on the server ([item]: as the server has it now), where it is. */
+    private suspend fun goOnIn(file: tv.roxy.tv.api.Item.Source, item: tv.roxy.tv.api.Item) {
+        Timber.i("the file was replaced on the server: %s (%d bytes) -> %s (%d bytes)", sourceId, fileSize, file.id, file.size)
+        val mine = decided
+        val token = runCatching { app.api.mediaToken(file.id) }.getOrNull()
+        if (destroyed || mine != decided) return
+        app.fetchedSources.put(file.asMediaSource())
+        sourceId = file.id
+        // The choices saved for this video, as the server has carried them over to this file's tracks.
+        savedSubsOff = item.userData?.subtitleIndex == -1
+        savedSubIndex = item.userData?.subtitleIndex?.takeIf { it > 0 }
+        savedAudioIndex = item.userData?.audioIndex?.takeIf { it > 0 }
+        fromTheServer(token, IN_THE_NEW_FILE)
+    }
+
+    /** This item's file is prepared and opened from the server as if it were played from here on, where it is. */
+    private fun fromTheServer(token: String?, words: String?) {
+        val sid = sourceId ?: return
+        val at = begins(position.positionSec)
+        reconnectJob?.cancel()
+        waitJob?.cancel()
+        stallWatch.reset()
+        stallShown = false
+        letComingGo()
+        local = false
+        segments = emptyList()
+        chapters = emptyList()
+        previewsOf(null)
+        life.reloadStarted(at)
+        prepareAndPlay(app.api.streamUrl(sid, token.orEmpty()), sid, false, at.toInt())
+        // Said while it opens, and for a moment once it plays.
+        flashOsd(words, 0)
+        saidAsItOpens = words
+        refreshUi(forceGlue = true)
+    }
+
+    private var saidAsItOpens: String? = null
+
+    /** What plays was deleted from the phone. mpv has the file open and plays on; it cannot be opened again. */
+    private val leftThePhone: Boolean get() = local && itemId?.let { app.downloads.localFile(it) == null } == true
+
+    /** A download that was deleted, and of which a conversion plays: from here on it is a video of the server's like any other. */
+    private fun letGoOfThePhone(): Boolean {
+        if (!transcoding || !leftThePhone) return false
+        local = false
+        // (With no token at hand, or an old one, the first open is refused and gets a fresh one.)
+        sourceId?.let { directUrl = app.api.streamUrl(it, app.api.cachedMediaToken(it).orEmpty()) }
+        return true
+    }
+
+    /** The server's copy in place of a download that is gone or cannot be played ([words]: what is said of it). */
+    private fun theServersCopy(at: Double, words: String?) {
+        val sid = sourceId ?: return
+        life.reloadStarted(at)
+        val mine = opensAt(at)
+        scope.launch {
+            val token = runCatching { app.api.mediaToken(sid) }.getOrNull()
+            if (destroyed || mine != decided) return@launch
+            fromTheServer(token, words)
+        }
+    }
+
+    /**
+     * mpv could not open the download. The server's copy plays where it can be had (deleted a
+     * moment ago, or damaged); it used to be said that it could not be played, over a spinner
+     * for ever.
+     */
+    private fun downloadDidNotOpen(at: Double) {
+        life.localFileFailed()
+        val gone = leftThePhone
+        Timber.w("download did not open at %.1f s (%s)", at, if (gone) "deleted" else "its file is there")
+        sayFailedStart("local", null)
+        if (gone || (!serverAway && sourceId != null && app.prefs.session.value.isLoggedIn)) { theServersCopy(at, DOWNLOAD_NOT_PLAYED.takeUnless { gone }); return }
+        refuse(at, Refusal(tv.roxy.tv.api.ErrorWords(DOWNLOAD_NOT_PLAYED_AWAY), RefusalAction.TryAgain, "local"))
+        showControls()
     }
 
     /** Stopped on [at], saying why ([r]): the controls give way to the words and their button. */
@@ -1398,7 +1620,8 @@ class PlayerSession(
         refused = null
         refusedTries = 0
         player.setPaused(false) // (asked for by the viewer)
-        reopenAfterRefusal(at, freshToken = true)
+        // (A download that would not open: from the server, or once that is there.)
+        if (r.code == "local") theServersCopy(at, null) else reopenAfterRefusal(at, freshToken = true)
         refreshUi(forceGlue = true)
         return true
     }
@@ -1421,34 +1644,117 @@ class PlayerSession(
         }
     }
 
-    private fun lookUpNext(id: String) {
+    /**
+     * What comes after [id]. What the app knows by itself is taken at once ([atHand]: the
+     * show's order as last read, the downloads), so Next is there and works while the server
+     * is asked; the server's answer then replaces it. (Next was nothing until the server had
+     * sent the whole show again: its button went away at each press of it, for seconds on a
+     * slow line, and for episodes on the phone too.) Not answered, it is asked again: a
+     * moment without the server at the start was an episode without Next.
+     */
+    private fun lookUpNext(id: String, asked: Int = 0) {
         life.lookupStarted()
-        scope.launch {
-            val r = nextEpisodeLookup(context, id)
-            if (itemId != id || destroyed) return@launch
-            r.onSuccess { n ->
-                next = n; life.lookupAnswered()
-                // Its fonts fetched while this one plays (when it has read far enough ahead: FontRoom): it then opens at once (Fonts.kt).
-                n?.takeIf { !it.local }?.let { req ->
-                    val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
-                    if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
-                }
-                Timber.i("next episode: %s", n?.item?.displayLabel ?: "none"); refreshUi()
-            }.onFailure {
-                Timber.w(it, "next episode: could not find out; asking again at the end")
-                life.lookupFailed()
+        lookupJob?.cancel()
+        atHand = tv.roxy.tv.ui.followingAtHand(app, id)
+        lookupJob = scope.launch {
+            val known = atHand?.takeIf { it.sure }
+            // (The one that follows already, but from the server, where it has come to the phone since: from there.)
+            if (known != null && (next?.item?.id != known.item.id || (next?.local != true && app.downloads.localFile(known.item.id) != null))) {
+                playRequest(context, known.item, askServer = false).onSuccess { if (itemId == id && !destroyed) nextIs(it.copy(skipped = known.skipped)) }
             }
-            if (r.isSuccess && life.stopWaitingForNext()) { endWaitJob?.cancel(); if (stillAtEnd()) atFileEnd() }
+            val r = nextEpisodeLookup(context, id, have = { next })
+            if (itemId != id || destroyed) return@launch
+            r.onSuccess { nextIs(it) }.onFailure {
+                Timber.w(it, "next episode: could not find out; asking again")
+                if (next == null) life.lookupFailed() else life.lookupAnswered()
+                if (nextWanted != null && !goWithWhatIsHere()) { stopWantingNext(); flashOsd(NEXT_NOT_KNOWN, 4_000) }
+                refreshUi()
+                delay(NEXT_ASKED_AGAIN_MS[asked.coerceAtMost(NEXT_ASKED_AGAIN_MS.size - 1)])
+                if (!onScreen.value) onScreen.first { it }
+                if (itemId == id && !destroyed && !life.ended) lookUpNext(id, asked + 1)
+            }
         }
+    }
+
+    private fun lookUpNextAgain() {
+        val id = itemId ?: return
+        // (Also while this one opens: a download done in those seconds was not heard of again.)
+        if (!destroyed && !life.ended) lookUpNext(id)
+    }
+
+    /** What follows is known: [n], or nothing. */
+    private fun nextIs(n: PlayRequest?) {
+        val was = next
+        next = n
+        if (n == null) atHand = null
+        life.lookupAnswered()
+        if (was?.item?.id != n?.item?.id || was?.local != n?.local) {
+            Timber.i("next episode: %s", n?.item?.displayLabel ?: "none")
+            // Its fonts fetched while this one plays (when it has read far enough ahead: FontRoom): it then opens at once (Fonts.kt).
+            n?.takeIf { !it.local }?.let { req ->
+                val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
+                if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
+            }
+            if (nextCard != null) { if (n == null) { countdownJob?.cancel(); nextCard = null } else nextCard = cardOf(n, nextCard?.secondsLeft) }
+        }
+        refreshUi(forceGlue = true)
+        if (nextWanted != null) {
+            when {
+                n == null -> { stopWantingNext(); flashOsd(NOTHING_FOLLOWS) }
+                stillWanted() -> playNext()
+                else -> stopWantingNext()
+            }
+            return
+        }
+        if (life.stopWaitingForNext()) { endWaitJob?.cancel(); if (stillAtEnd()) atFileEnd() }
+    }
+
+    /**
+     * Next pressed before there is anything to open: it is gone to as soon as there is, and
+     * the player says so meanwhile. A server that does not answer is not waited for past
+     * [NEXT_WANTED_MS] where a later episode is on the phone.
+     */
+    private fun wantNext() {
+        if (nextWanted != null || atHand == null) return
+        flashOsd(FINDING_NEXT, 0)
+        pausedWhenWanted = player.isPaused()
+        nextWanted = scope.launch { delay(NEXT_WANTED_MS); if (stillWanted()) goWithWhatIsHere() else stopWantingNext() }
+        // (Known to have failed, it is asked again now, not at its next turn.)
+        if (life.nextLookup == PlaybackLifecycle.NextLookup.Failed) itemId?.let { lookUpNext(it) }
+    }
+
+    private fun stillWanted() = pausedWhenWanted || !player.isPaused()
+
+    private fun stopWantingNext() {
+        nextWanted?.cancel(); nextWanted = null
+        if (osd == FINDING_NEXT) flashOsd(null)
+    }
+
+    /** Goes on to the next episode on the phone, whatever the server may have before it. False: there is none. */
+    private fun goWithWhatIsHere(): Boolean {
+        val here = atHand?.takeIf { app.downloads.localFile(it.item.id) != null } ?: return false
+        val id = itemId
+        scope.launch {
+            playRequest(context, here.item, askServer = false).onSuccess {
+                if (itemId != id || destroyed) return@onSuccess
+                next = it.copy(skipped = here.skipped)
+                life.lookupAnswered()
+                playNext()
+            }
+        }
+        return true
     }
 
     /** Switch to the resolved next episode on the same player (no restart, no black gap). */
     fun playNext() {
-        val req = next ?: return
-        // On its way to it already. (This episode's own stream being opened again, at another
-        // quality or after it was lost, is no reason to stay with it: Next did nothing for as
-        // long as that took, and the card stood at 0.)
-        if (changingItem) return
+        // On its way to it already: a press that came twice. One that comes later is meant,
+        // and goes on to the one after, whether or not this one is open yet. (This episode's
+        // own stream being opened again, at another quality or after it was lost, is no reason
+        // to stay with it: Next did nothing for as long as that took, and the card stood at 0.)
+        if (changingItem && SystemClock.elapsedRealtime() - wentOnAt < NEXT_AGAIN_MS) return
+        val req = next ?: return wantNext()
+        wentOnAt = SystemClock.elapsedRealtime()
+        stopWantingNext()
         cancelScrub()
         countdownJob?.cancel()
         val cardWasUp = nextCard != null
@@ -1481,6 +1787,7 @@ class PlayerSession(
         life.startNext() // ends any reconnect or wait: they belonged to the item left behind
         reconnects.reset() // a new item starts afresh
         next = null
+        atHand = null
         itemId = req.item.id
         sourceId = req.sourceId
         local = req.local
@@ -1494,7 +1801,9 @@ class PlayerSession(
         chapters = emptyList()
         previewsOf(null)
         flashOsd(null)
-        prepareAndPlay(req.url, req.sourceId, req.local, req.startSeconds)
+        // (Of the address in use: the request was made when the last one began, at home perhaps.)
+        val url = if (req.local) req.url else app.api.cachedMediaToken(req.sourceId)?.let { app.api.streamUrl(req.sourceId, it) } ?: req.url
+        prepareAndPlay(url, req.sourceId, req.local, req.startSeconds)
         // Its file waits for what the server says of it: the old one played on under the new
         // one's name for as long as that took, and the press looked lost.
         scope.launch {
@@ -1540,9 +1849,9 @@ class PlayerSession(
      * mark the episode watched or jump to the next one; reopen where it stopped.
      */
     private fun handleEof() {
-        val pos = place() ?: position.positionSec
         val dur = knownDuration()
         val bytes = player.streamBytes()
+        val pos = ranOutAt(place() ?: position.positionSec, bytes)
         if (droppedStream(pos, playableSec ?: dur, fromDisk, bytes)) {
             Timber.w("stream ended at %.1f of %.1f s (bytes %s): reconnecting", pos, dur, bytes)
             reconnect(pos)
@@ -1553,7 +1862,7 @@ class PlayerSession(
         // as watched: there is no more of it to watch.
         val cut = dur != null && pos < dur - END_MARGIN_S
         if (cut) { cutEnd = pos; Timber.w("the file ends at %.1f s, before the %.1f s its header says (bytes %s): taken as its end", pos, dur, bytes) }
-        Timber.i("reached the end")
+        Timber.i("reached the end at %.1f of %s s (mpv %s, bytes %s)", pos, dur, player.timePosSeconds(), bytes)
         if (life.fileEnded()) {
             reportProgress("end")
             if (cut) itemId?.let { markWatched(it) }
@@ -1564,7 +1873,7 @@ class PlayerSession(
     /** The file is over: go on to the next episode, close, or wait (see [endAction]). */
     private fun atFileEnd(waitedOut: Boolean = false) {
         if (destroyed || switching) return
-        when (endAction(autoplay, life.nextKnown, next != null, waitedOut, cardUp = nextCard != null)) {
+        when (endAction(autoplay, life.nextKnown || next != null, next != null, waitedOut, cardUp = nextCard != null)) {
             // Ran out while the card was up (or with no outro marker): go on now.
             EndAction.PlayNext -> playNext()
             EndAction.Close -> { Timber.i("nothing follows: closing the player"); host.ended() }
@@ -1579,6 +1888,8 @@ class PlayerSession(
                     // Still the same item, still at its end, and the lookup never answered.
                     if (itemId == id && life.waitingForNext && stillAtEnd()) {
                         life.stopWaitingForNext()
+                        // (One that is on the phone needs no answer.)
+                        if (autoplay && goWithWhatIsHere()) return@launch
                         Timber.w("next-episode lookup did not answer in %d ms: closing", END_WAIT_MS)
                         atFileEnd(waitedOut = true)
                     }
@@ -1600,12 +1911,15 @@ class PlayerSession(
     private fun reconnect(at: Double, failedHttp: Int? = null) {
         if (destroyed) return
         takeComing() // (what is opened again is what was chosen last)
+        letGoOfThePhone()
         // A download playing a lower quality from the server: its own file is right here.
         if (local && transcoding) { backToDownload(at); return }
         reconnectJob?.cancel()
         waitJob?.cancel()
-        // The server did not take the media token: the next open asks for a new one (see tokenRefused).
-        if (tokenRefused(failedHttp)) sourceId?.let { app.api.forgetMediaToken(it) }
+        // The server did not take the media token: the next open asks for a new one (see
+        // tokenRefused). So does one after an open that failed without a word: FFmpeg says
+        // nothing of a 401, which looked like nobody there, again and again.
+        if (tokenRefused(failedHttp) || (failedHttp == null && reconnects.used > 0)) sourceId?.let { app.api.forgetMediaToken(it) }
         if (reconnects.used >= RECONNECT_DELAYS_MS.size) {
             Timber.w("reconnects used up at %.1f s; waiting for the server", at)
             reloadTarget = null
@@ -1947,14 +2261,7 @@ class PlayerSession(
 
     /** Put the card up; with autoplay the countdown runs (pausing while the video is paused) and then plays. */
     private fun showNextCard(req: PlayRequest) {
-        val ep = req.item
-        val thumb = app.downloads.image(app.api, ep, "thumb", 448)
-        nextCard = NextCard(
-            title = listOf(ep.episodeCode, ep.title).filter { it.isNotEmpty() }.joinToString("  "),
-            thumbUrl = thumb,
-            secondsLeft = if (autoplay) NEXT_COUNTDOWN_S else null,
-            note = tv.roxy.tv.ui.skippedWords(req.skipped),
-        )
+        nextCard = cardOf(req, if (autoplay) NEXT_COUNTDOWN_S else null)
         if (!autoplay) return
         countdownJob?.cancel()
         countdownJob = scope.launch {
@@ -1965,6 +2272,16 @@ class PlayerSession(
             }
             playNext()
         }
+    }
+
+    private fun cardOf(req: PlayRequest, secondsLeft: Int?): NextCard {
+        val ep = req.item
+        return NextCard(
+            title = listOf(ep.episodeCode, ep.title).filter { it.isNotEmpty() }.joinToString("  "),
+            thumbUrl = app.downloads.image(app.api, ep, "thumb", 448),
+            secondsLeft = secondsLeft,
+            note = tv.roxy.tv.ui.skippedWords(req.skipped),
+        )
     }
 
     fun dismissNextCard() { countdownJob?.cancel(); nextCard = null; nextCardDismissed = true }
@@ -2013,7 +2330,7 @@ class PlayerSession(
         val tracks = runCatching { player.tracks() }.getOrDefault(emptyList())
         val wasPaused = ui.paused
         val timePos = player.timePosSeconds()
-        if (!changingItem) place()?.let { notePosition(it) }
+        if (!changingItem) place()?.let { notePosition(it); if (!life.ended) hears(it) }
         // (One the viewer has moved on from before it was open begins where it was asked for first.)
         if (timePos != null && !switching && !seekOnOpen && mpvHasIt) {
             reloadTarget?.let { if (begunThere(it, timePos)) reloadTarget = null }
@@ -2021,7 +2338,7 @@ class PlayerSession(
         }
         // (The stream before it plays on while a token is waited for: another quality goes on from there.)
         if (timePos != null && !changingItem && !mpvHasIt) reloadTarget?.let { if (kotlin.math.abs(timePos - it) < 2.0) reloadTarget = timePos }
-        soughtTo?.let { if ((timePos != null && kotlin.math.abs(timePos - it) <= 2.0) || SystemClock.elapsedRealtime() - soughtAt > SOUGHT_MS) soughtTo = null }
+        soughtTo?.let { if ((timePos != null && kotlin.math.abs(timePos - it) <= SOUGHT_WITHIN_S) || SystemClock.elapsedRealtime() - soughtAt > SOUGHT_MS) soughtTo = null }
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
@@ -2051,7 +2368,7 @@ class PlayerSession(
             speed = player.speed(),
             fillScreen = player.isFill(),
             pipSupported = host.pipSupported,
-            hasNext = next != null,
+            hasNext = next != null || atHand != null,
             nextCardShown = nextCard != null,
             advisory = if (advisoryUp) advisory else null,
             segments = if (settling) emptyList() else segments,
@@ -2169,6 +2486,7 @@ class PlayerSession(
         if (pendingStart != null) pendingStart = t
         soughtTo = t
         soughtAt = SystemClock.elapsedRealtime()
+        known(t)
         player.seekTo(t)
     }
 
@@ -2179,6 +2497,7 @@ class PlayerSession(
      */
     private fun moveOpening(t: Double) {
         life.movedTo(t)
+        known(t)
         if (reloadTarget != null) reloadTarget = t else if (life.standsAt == null) pendingStart = t
         seekOnOpen = true
     }
@@ -2344,6 +2663,7 @@ class PlayerSession(
     private fun reopenSameItem(at: Double) {
         takeComing()
         if (transcoding) { restartTranscode(at); return }
+        if (leftThePhone) { theServersCopy(at, null); return }
         opensAt(at)
         life.reloadStarted(at)
         openAskedMs = SystemClock.elapsedRealtime()
@@ -2364,6 +2684,7 @@ class PlayerSession(
      */
     private fun backToDownload(at: Double) {
         if (destroyed) return
+        if (letGoOfThePhone()) { reconnect(at); return }
         Timber.w("download: the %s stream from the server is gone at %.1f s; playing the file", quality.key, at)
         reconnectJob?.cancel()
         waitJob?.cancel()
@@ -2379,8 +2700,15 @@ class PlayerSession(
 
     private fun changeQuality(q: QualityOption) {
         if (sourceId == null || !app.prefs.session.value.isLoggedIn) return
+        letGoOfThePhone()
         val shown = if (transcoding) quality else QualityOption.Original
-        if (if (q.isAuto) auto || local else !auto && q.key == (coming?.quality ?: shown).key) return
+        if (q.isAuto && (auto || local)) return
+        if (!auto && q.key == (coming?.quality ?: shown).key) {
+            // It plays already, and from here on because it was picked: what the settings ask for
+            // had only not been worth it for this file, and came back with the next one.
+            if (coming == null) { quality = shown; qualityFromSettings = false; autoQuality = false; interlacedStandInUsed = false }
+            return
+        }
         // A download with the server away has nothing else to play (the menu no longer
         // lists the others; this is a tap that raced the server going away).
         if (local && serverAway && !q.isOriginal) { flashOsd("Not connected to Roxy: playing your download", 4000); return }
@@ -2727,7 +3055,7 @@ class PlayerSession(
         previewsOf(null)
         host = Closed
         statsLines = emptyList(); fontLog = emptyList()
-        segments = emptyList(); chapters = emptyList(); next = null; nextCard = null; advisory = null
+        segments = emptyList(); chapters = emptyList(); next = null; atHand = null; nextCard = null; advisory = null
         itemSubs = emptyList(); itemSidecars = emptyList(); itemCopies = emptyList()
     }
 

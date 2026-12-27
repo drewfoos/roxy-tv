@@ -37,14 +37,15 @@ class PlayerWalkTest(private val seed: Long) {
         } finally { walk.close() }
     }
 
-    private class Walk(seed: Long) {
+    private class Walk(private val seed: Long) {
         private val r = Random(seed)
         val steps = mutableListOf<String>()
         private val first = listOf(0, 40, 300, 700).random(r)
         private val startQuality = listOf("original", "original", "480").random(r)
         /** The episodes are on the phone: another quality comes from the server, and the file is there when that one goes. */
-        private val downloaded = r.nextInt(4) == 0
-        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, downloaded = downloaded, beside = r.nextInt(4) != 0)
+        private val phone = if (r.nextInt(3) == 0) listOf(setOf(1, 2, 3), setOf(1, 2, 3), setOf(1, 3), setOf(1, 2), setOf(1)).random(r).toMutableSet() else mutableSetOf()
+        private val downloaded = phone.isNotEmpty()
+        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, onPhone = phone.toSet(), beside = r.nextInt(4) != 0)
         private val s get() = w.session
 
         // ---- what the viewer knows ----
@@ -66,6 +67,11 @@ class PlayerWalkTest(private val seed: Long) {
         private var elsewhere = false
         /** The server was away at some time: then nothing is asked of it for a while (what is reported waits in the queue, a stream stays on its address). */
         private var wasAway = false
+        /** Episodes whose file was gone from the server at some time. */
+        private val wereGone = mutableSetOf<Int>()
+        /** Next was pressed: the player goes on now, or says that it looks for the next one and goes on once it has it. */
+        private var wants = false
+        private var wentAt = 0L
 
         fun close() = w.close()
 
@@ -78,10 +84,23 @@ class PlayerWalkTest(private val seed: Long) {
         /** One step: [what] is done, the server's answers come in, and all holds; the place goes from [at] to [to], by way of [through]. */
         private fun step(name: String, to: Double? = null, through: Double = 0.0, what: () -> Unit) {
             steps += name
-            val before = at
+            var before = at
             what()
             w.quiet()
-            val want = to ?: at
+            var want = to ?: at
+            if (wants && s.itemId != "i$item") {
+                val on = s.itemId!!.drop(1).toInt()
+                must(on == item + 1 || (on in phone && (item + 1 until on).none { it in phone }) || (item + 1 until on).all { it in wereGone }) { "went from i$item to i$on, with $phone on the phone" }
+                been(before, before + through)
+                // (What was asked for before it went on was the last one's.)
+                val asked = w.mpv.asked.drop(asks)
+                val old = asked.takeWhile { "/s$on" !in it.url && "/i$on/" !in it.url }
+                for (a in old) must(ofItem(a.url)) { "$a was opened, of another episode than i$item" }
+                asks += old.size
+                item = on; wants = false; paused = false; wentAt = android.os.SystemClock.elapsedRealtime()
+                before = 0.0; want = 0.0
+                w.mpv.asked.drop(asks).firstOrNull { ofItem(it.url) }?.let { must(it.url.startsWith("/") == (item in phone)) { "$it opened, with $phone on the phone" } }
+            }
             steps[steps.size - 1] = "%-44s %s i$item %.1f%s".format(name, if (left) "away" else "    ", w.shown, if (w.pausedNow) " paused" else "")
             holds(before, want, want + through)
             at = w.shown
@@ -90,6 +109,7 @@ class PlayerWalkTest(private val seed: Long) {
         private fun holds(before: Double, low: Double, high: Double) {
             if (w.mpv.wereOpen.any { ofItem(it.url) }) opened += item
             must(s.itemId == "i$item") { "episode ${s.itemId} instead of i$item" }
+            if (s.refused?.code == "file_gone") must(item in wereGone) { "says that i$item is gone from the server" }
             must(w.shown in (low - SLACK)..(high + SLACK)) { "shows %.1f, expected %.1f to %.1f".format(w.shown, low, high) }
             must(kotlin.math.abs(s.positionMs() / 1000.0 - w.shown) < SLACK) { "tells other devices ${s.positionMs()} ms, shows ${w.shown}" }
             been(minOf(before, low), maxOf(before, high))
@@ -118,9 +138,11 @@ class PlayerWalkTest(private val seed: Long) {
                 7 -> { paused = !paused && ((s.refused == null && !waits()) || r.nextBoolean()); step(if (paused) "pause" else "play") { s.playPause(!paused) } }
                 8 -> {
                     if (item >= 3 || !s.ui.hasNext) return false
-                    if (item !in opened && item != 1) { step("next, again") { s.actions.next() }; return true }
-                    been(at, at); item++; at = 0.0; paused = false
-                    step("next", to = 0.0) { s.actions.next() }
+                    if (item !in opened && wentAt > 0 && android.os.SystemClock.elapsedRealtime() - wentAt < 700) { step("next, again") { s.actions.next() }; return true }
+                    been(at, at); wants = true
+                    val was = item
+                    step("next") { s.actions.next() }
+                    must(item != was || s.osd in listOf(PlayerSession.FINDING_NEXT, PlayerSession.NEXT_NOT_KNOWN)) { "Next did nothing and said nothing" }
                 }
                 9 -> { if (!hasFile()) return false; val a = r.nextInt(1, 3); sound = a; subtitles = null; step("sound $a") { s.actions.selectAudio(a) } }
                 10 -> { if (!hasFile()) return false; val n = r.nextInt(0, 3); subtitles = n; step("subtitles $n") { s.actions.selectSubtitle(n) } }
@@ -133,9 +155,11 @@ class PlayerWalkTest(private val seed: Long) {
 
         /** The next thing mpv does with what it was asked for. */
         private fun mpvGoesOn(well: Boolean = false) {
+            val no = if (w.mpv.opening) w.refusal() else null
             when {
+                no != null -> step(if (no < 0) "the open fails (deleted)" else "the open fails ($no)") { w.mpv.refused(no.takeIf { it > 0 }) }
                 w.mpv.opening && !well && w.mpv.current?.url?.startsWith("/") != true && r.nextInt(6) == 0 -> {
-                    val status = listOf(null, null, 503, 500, 401).random(r)
+                    val status = listOf(null, null, 503, 500, 401, 403).random(r)
                     step("the open fails (${status ?: "nobody there"})") { w.mpv.refused(status) }
                 }
                 w.mpv.opening -> step("it opens") { w.mpv.opened() }
@@ -150,16 +174,29 @@ class PlayerWalkTest(private val seed: Long) {
         }
 
         private fun around() {
-            when (r.nextInt(12)) {
+            when (r.nextInt(14)) {
                 0 -> if (w.mpv.picture && !w.mpv.current!!.url.startsWith("/")) step("the stream is lost") { w.mpv.lost() }
                 1 -> { w.mpv.stall(true); step("nothing comes in") {} }
                 2 -> step("it comes in again") { w.mpv.stall(false) }
                 3 -> { val gone = !w.away; wasAway = true; step(if (gone) "the server is gone" else "the server is back") { w.away = gone } }
                 4 -> { elsewhere = !elsewhere; step("another address") { moveTo(elsewhere) } }
                 5 -> { step("the token is old") { for (n in 1..3) w.app.api.forgetMediaToken("s$n") } }
-                6 -> { val p = listOf("/token", "/v1/sources/s1", "/v1/sources/s2", "/v1/stream/s1", "/v1/sources/s3").random(r); if (held.add(p)) step("no answer of $p") { w.hold(p) } }
+                6 -> { val p = listOf("/token", "/v1/sources/s1", "/v1/sources/s2", "/v1/stream/s1", "/v1/sources/s3", "/v1/items", "/v1/items", "/v1/items/i2", "/v1/items/i3").random(r); if (held.add(p)) step("no answer of $p") { w.hold(p) } }
                 7 -> free()
                 8 -> w.mpv.holdLetGo = !w.mpv.holdLetGo
+                9 -> {
+                    val n = r.nextInt(1, 4)
+                    if (!downloaded) return
+                    if (phone.remove(n)) step("i$n is deleted from the phone") { w.goesFromThePhone(n) } else { phone += n; step("i$n is on the phone") { w.comesToThePhone(n) } }
+                }
+                10, 11 -> {
+                    val n = listOf(item, item, 1, 2, 3).random(r)
+                    when (if (n in w.gone) 1 else r.nextInt(3)) {
+                        0 -> { wereGone += n; step("i$n is deleted from the server") { w.goesFromTheServer(n) } }
+                        1 -> { wereGone += n; step("i$n has another file on the server") { w.isReplaced(n) } }
+                        2 -> step("i$n is written over on the server") { w.isReplaced(n, sameName = true) }
+                    }
+                }
                 // (The other quality, opened beside what plays: see ChangeOver.)
                 else -> if (w.lib.ahead != null) { val sec = listOf(-1.0, 0.0, 2.0, 5.0, 20.0).random(r); step(if (sec < 0) "the other one cannot be opened" else "$sec s of the other one are here") { w.lib.aheadHas(sec) } }
             }
@@ -172,7 +209,7 @@ class PlayerWalkTest(private val seed: Long) {
         private fun free() { if (held.isEmpty()) return; val p = held.toList(); held.clear(); step("the answers come") { p.forEach { w.free(it) } } }
 
         private fun leaves() {
-            left = true; paused = true
+            left = true; paused = true; wants = false // (nothing begins to play off screen)
             // As the page does it: its stop, then the surface goes.
             step("Home") { s.reportProgress("stop"); s.player.setPaused(true); s.hostStopped(); s.player.surfaceDestroyed(w.holder) }
         }
@@ -184,6 +221,8 @@ class PlayerWalkTest(private val seed: Long) {
 
         fun go(steps: Int) {
             w.mpv.quickSeeks = r.nextBoolean()
+            w.seeksGoByTheServer()
+            w.mpv.refusalIsTheFile = seed % 2 == 0L
             w.lib.aheadHolds = listOf(0.0, 0.0, 20.0).random(r)
             step("opens at $first, $startQuality${if (downloaded) ", from the phone" else ""}") { s.player.surfaceCreated(w.holder) }
             repeat(steps) {
@@ -204,11 +243,14 @@ class PlayerWalkTest(private val seed: Long) {
             free()
             w.away = false; w.mpv.holdLetGo = false; w.mpv.quickSeeks = true
             w.lib.aheadHolds = 20.0; w.lib.aheadHas(20.0)
+            for (n in w.gone.toList()) w.isReplaced(n)
             if (left) comesBack()
             step("all is well again") { w.mpv.letGo(); w.mpv.stall(false) }
             var good = 0
             var looks = 0
             while (good < 4) {
+                // (Its file was looked for in vain: that is said, and the way is back.)
+                if (s.refused?.code == "file_gone") { leavesAt(); return }
                 must(looks++ < 400) { "it never plays again: spinner ${s.ui.buffering}, opening ${w.mpv.opening}, picture ${w.mpv.picture}, paused ${w.pausedNow} (wanted $paused)" }
                 if (w.mpv.opening || (w.mpv.open && !w.mpv.picture)) { mpvGoesOn(well = true); good = 0; continue }
                 if (s.refused != null || "press play" in s.osd.orEmpty().lowercase() && looks % 40 == 39) { paused = false; step("play") { s.playPause(true) }; good = 0; continue }
@@ -229,7 +271,13 @@ class PlayerWalkTest(private val seed: Long) {
                 passes(3_000)
                 must(at in (from + 2.0)..(from + 4.0)) { "three seconds on it went from $from to $at" }
             }
+            leavesAt()
+        }
+
+        private fun leavesAt() {
             step("leaves") { s.reportProgress("stop") }
+            // (An episode whose file was gone before it opened was never played: there is no place of it.)
+            if (item !in opened && s.refused?.code == "file_gone") return
             // Sent, or in the queue on the phone that is sent when the server has been back for a while.
             fun saved() = w.queued().lastOrNull { it.first == "i$item" } ?: w.reports().lastOrNull { it.first == "i$item" }
             w.answers { at < 1.0 || saved()?.let { kotlin.math.abs(it.second - at) < SLACK } == true }

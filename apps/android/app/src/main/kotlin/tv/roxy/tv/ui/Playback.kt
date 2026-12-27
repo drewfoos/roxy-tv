@@ -52,8 +52,11 @@ data class PlayRequest(
  * cached copy (a row loaded an hour ago, another device watched since), so its userData is
  * only a fallback. A download asks briefly and plays from its snapshot when the server is
  * away; a position recorded offline and not yet sent is fresher than the server's.
+ *
+ * [askServer] false: a download as the phone knows it, at once (for the next episode, while
+ * the server is asked behind it).
  */
-suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false, startMs: Long? = null): Result<PlayRequest> {
+suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false, startMs: Long? = null, askServer: Boolean = true): Result<PlayRequest> {
     val askedAt = android.os.SystemClock.elapsedRealtime()
     val app = RoxyApp.get(context)
     // The index says it is downloaded; the file is looked at here, off the main thread (it may
@@ -67,6 +70,7 @@ suspend fun playRequest(context: Context, item: Item, fromStart: Boolean = false
         // Known to be away: no wait at all (it is asked again in the background, so the next
         // play knows if it came back).
         entry != null && !app.server.online.value -> { app.server.checkSoon(); null }
+        entry != null && !askServer -> null
         entry != null -> if (explicit || app.downloads.hasPendingProgress(item.id) || !app.prefs.session.value.isLoggedIn) null
             else {
                 // The HTTP call blocks its thread and ignores cancellation, so it runs apart
@@ -209,11 +213,15 @@ internal fun startVideo(context: Context, intent: Intent, holdMusic: () -> Unit)
  * the first and asks again on the second; a Wi-Fi blip at the start of an episode closed
  * the player at its end instead of playing the next one. Away from the server, playing a
  * download, the downloads are the answer.
+ *
+ * [have]: the request made already for what the app took to follow ([followingAtHand]): kept
+ * when that is what follows, and it is a stream (a download's is made again, with the
+ * place the server has for it).
  */
-suspend fun nextEpisodeLookup(context: Context, itemId: String): Result<PlayRequest?> {
+suspend fun nextEpisodeLookup(context: Context, itemId: String, have: () -> PlayRequest? = { null }): Result<PlayRequest?> {
     val app = RoxyApp.get(context)
     val download = app.downloads.entry(itemId)?.item
-    val current = download ?: runCatching { app.api.item(itemId) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return Result.failure(it) }
+    val current = download ?: app.showOrders.with(itemId)?.first { it.id == itemId } ?: runCatching { app.api.item(itemId) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return Result.failure(it) }
     if (!current.isEpisode) return Result.success(null)
     val seriesId = current.seriesId ?: return Result.success(null)
     // Order and playability only: playRequest fetches the one episode it plays, files and
@@ -229,6 +237,7 @@ suspend fun nextEpisodeLookup(context: Context, itemId: String): Result<PlayRequ
     // The show's downloads learn their places from the list, for the days without the server.
     online?.let { app.downloads.learnPlaces(it) }
     val ordered = inPlayOrder(online ?: app.downloads.episodesOf(seriesId))
+    if (online != null) app.showOrders.learn(seriesId, ordered)
     val at = ordered.indexOfFirst { it.id == current.id }
     if (at < 0) return Result.success(null)
     val next = ordered.drop(at + 1).firstOrNull { it.isPlayable && (online != null || app.downloads.localFile(it.id) != null) } ?: return Result.success(null)
@@ -236,7 +245,36 @@ suspend fun nextEpisodeLookup(context: Context, itemId: String): Result<PlayRequ
     // are its regular episodes that come after this one and before the next (the specials
     // between are left out: they were never offered next on the way).
     val skipped = if (online != null) emptyList() else skippedOver(current, next, app.downloads.episodesOf(seriesId))
+    have()?.let { h -> if (h.item.id == next.id && !h.local && app.downloads.localFile(next.id) == null) return Result.success(h.copy(skipped = skipped)) }
     return playRequest(context, next).map { it.copy(skipped = skipped) }
+}
+
+/**
+ * What follows an episode as far as the app knows without asking (see [followingAtHand]).
+ * [skipped]: the ones between that are not on the phone. [sure]: it can be opened before the
+ * server has answered; otherwise there is an episode between that the server may have.
+ */
+data class Following(val item: Item, val skipped: List<Item>, val sure: Boolean)
+
+/**
+ * The episode after [itemId] from the show's order as last read from the server
+ * ([tv.roxy.tv.data.ShowOrders]), or from the downloads; away from the server only one that
+ * is on the phone. Null: nothing follows that the app knows of (the server may).
+ */
+fun followingAtHand(app: RoxyApp, itemId: String): Following? {
+    val there = app.server.online.value
+    val read = app.showOrders.with(itemId)
+    val current = read?.firstOrNull { it.id == itemId } ?: app.downloads.entry(itemId)?.item ?: return null
+    val seriesId = current.seriesId?.takeIf { current.isEpisode } ?: return null
+    val onPhone = app.downloads.episodesOf(seriesId)
+    val ordered = read ?: inPlayOrder(onPhone)
+    val next = ordered.drop(ordered.indexOfFirst { it.id == itemId } + 1)
+        .firstOrNull { it.isPlayable && ((there && read != null) || app.downloads.localFile(it.id) != null) } ?: return null
+    if (there && read != null) return Following(next, emptyList(), sure = true)
+    val skipped = skippedOver(current, next, onPhone)
+    // (Known from the downloads alone, one of another season may have others before it.)
+    val directly = skipped.isEmpty() && (next.seasonAired == current.seasonAired || (current.watchOrder != null && next.watchOrder == current.watchOrder + 1))
+    return Following(next, skipped, sure = !there || directly)
 }
 
 /**

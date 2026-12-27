@@ -103,7 +103,7 @@ class OpenFailureTest {
         for (other in listOf(null, 400, 404, 416, 500, 503)) assertFalse("$other", tokenRefused(other))
         val session = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         val reconnect = session.substring(session.indexOf("private fun reconnect("), session.indexOf("private fun waitForServer("))
-        val forget = reconnect.indexOf("if (tokenRefused(failedHttp)) sourceId?.let { app.api.forgetMediaToken(it) }")
+        val forget = reconnect.indexOf("if (tokenRefused(failedHttp) || (failedHttp == null && reconnects.used > 0)) sourceId?.let { app.api.forgetMediaToken(it) }")
         assertTrue("reconnect drops the refused token", forget >= 0)
         assertTrue("before the reopen asks for one", forget < reconnect.indexOf("app.api.mediaToken(sid)"))
         assertTrue("and before a transcode is restarted", forget < reconnect.indexOf("restartTranscode(begins(at))"))

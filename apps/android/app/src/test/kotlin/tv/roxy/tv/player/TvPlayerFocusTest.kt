@@ -10,11 +10,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -160,5 +163,25 @@ class TvPlayerFocusTest {
         assertEquals("the empty list closes", Sheet.None, sheet)
         press(listOf(Key.DirectionCenter))
         assertEquals("and the seek bar has the remote", listOf("pause"), did)
+    }
+
+    // Next pressed with the last episode after it (or gone for as long as the server was asked
+    // what follows, before 2026-12-27): the button went with the focus on it, "Go to Details"
+    // got it, and the next OK left the player.
+    @Test fun theSeekBarHasTheFocusWhenNextLeaves() {
+        var more by mutableStateOf(true)
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) { PlayerControls(state = intro.copy(hasNext = more, segments = emptyList()), position = { PlayerPosition(300.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions) }
+        }
+        compose.waitForIdle()
+        // (The seek bar takes Right for itself: the button is given the focus as Up and Right would.)
+        compose.onNodeWithContentDescription("Next episode").onParent().requestFocus()
+        compose.waitForIdle()
+        press(listOf(Key.DirectionCenter))
+        assertEquals("the remote is on Next", listOf("next"), did)
+        more = false
+        compose.waitForIdle()
+        press(listOf(Key.DirectionCenter))
+        assertEquals("OK after it is play/pause", listOf("next", "pause"), did)
     }
 }

@@ -384,6 +384,19 @@ class PlayerMomentsTest {
         w.shows(159.0)
     }
 
+    // A step of two seconds: where the video had been was taken for where it was sent.
+    @Test fun aSmallStepMadeAtTheOpenIsShownAtOnce() {
+        val w = world(start = 300).shown()
+        w.session.actions.seekTo(302.0); w.quiet()
+        w.mpv.opened(); w.lib.settle()
+        w.lib.hold() // mpv is busy
+        shadowOf(Looper.getMainLooper()).idle()
+        w.shows(302.0, "mpv has not taken it yet")
+        w.lib.release(); w.settle()
+        w.plays(1.0)
+        w.shows(303.0)
+    }
+
     // A file that takes more than twenty seconds to open: the player no longer waited for it, and
     // sent the seek to an mpv that had nothing open.
     @Test fun aSeekWhileAFileIsOverdueIsMadeWhenItComes() {
@@ -992,6 +1005,19 @@ class PlayerMomentsTest {
         assertEquals("original", w.session.ui.qualityKey)
         w.knowsNext(); w.session.actions.next(); w.quiet()
         assertTrue("and the one after it is what was picked: ${w.lastAsked}", "s3/transcode?height=1080&bitrate=2000" in w.lastAsked)
+    }
+
+    // The original played, the pick before it not being worth it for this file. Picked in the
+    // menu it was already ticked, and nothing was made of it: the next one was the light one again.
+    @Test fun theOriginalPickedWhereItPlaysAlreadyIsWhatIsPicked() {
+        val w = PlayerWorld(start = 300, fileBytes = { if (it == 2) 270_000_000 else 1_170_000_000 }).also { world = it }.shown().plays(1.0)
+        w.session.actions.setQuality("1080-light"); w.quiet(); w.plays(1.0)
+        w.knowsNext(); w.session.actions.next(); w.quiet(); w.plays(1.0)
+        val asked = w.mpv.asked.size
+        w.session.actions.setQuality("original"); w.quiet()
+        assertEquals("nothing is opened for it", asked, w.mpv.asked.size)
+        w.knowsNext(); w.session.actions.next(); w.quiet()
+        assertTrue(w.lastAsked, "/v1/stream/s3" in w.lastAsked)
     }
 
     // The settings' figure is a round one: a file of 2.3 Mb/s is not converted for "up to 2".

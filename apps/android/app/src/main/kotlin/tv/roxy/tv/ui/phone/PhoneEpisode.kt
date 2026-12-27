@@ -312,6 +312,7 @@ fun PhoneEpisode(
         online?.let { app.downloads.learnPlaces(it) }
         val eps = online ?: app.downloads.episodesOf(seriesId).takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
         siblings = tv.roxy.tv.ui.inPlayOrder(eps)
+        if (online != null) app.showOrders.learn(seriesId, siblings)
     }
     // Stopped means off screen: the PiP window was dismissed, or the app was left while
     // paused. Entering PiP never stops the activity, so this always pauses.

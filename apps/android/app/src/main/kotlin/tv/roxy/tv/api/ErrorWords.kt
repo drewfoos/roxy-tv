@@ -75,7 +75,7 @@ val KNOWN_CODES: Set<String> = setOf(
     "unauthorized", "profile_gone", "client_too_old", "too_many_wrong_passwords", "link_expired", "setup_code",
     "server_error", "disk_full", "busy",
     "rate_limited", "too_many_at_once", "body_timeout", "poll_replaced", "check_running",
-    "file_gone", "file_unreadable", "not_media", "conversions_full", "too_many_conversions", "conversions_busy", "cannot_convert", "waveform_busy", "downloads_busy",
+    "file_gone", "file_replaced", "file_unreadable", "not_media", "conversions_full", "too_many_conversions", "conversions_busy", "cannot_convert", "waveform_busy", "downloads_busy",
     "discover_not_set_up", "requests_not_set_up", "no_source",
     "upstream_away", "upstream_key", "upstream_error", "source_away", "source_key", "source_later", "not_a_source", "source_cannot", "trakt_key",
     "too_many_profiles", "not_a_title", "too_many_ids", "too_many_songs", "too_many_playlists", "playlist_full", "playlists_full",
@@ -144,6 +144,7 @@ private fun apiWords(e: ApiException, doing: String?, admin: Boolean, song: Bool
         "check_running" -> ErrorWords("A check of the database is already running.")
         // Playing a video or a song
         "file_gone" -> ErrorWords(if (song) "This song is no longer on the server." else "This video is no longer on the server.")
+        "file_replaced" -> ErrorWords("This video was replaced on the server. Playing the new file.")
         "file_unreadable" -> ErrorWords("The server can't read this file. The server's owner can see why.", ref)
         "not_media" -> ErrorWords("This file isn't a video or a song any more. The server's owner can see why.", ref)
         "conversions_full" -> ErrorWords("The server is converting as many videos as it can. Try again when one ends, or choose Original quality.")

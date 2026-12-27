@@ -33,7 +33,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** A file asked of mpv: [url], where it is to be played from ([at]: a conversion's own beginning, a file's `start`), and where a conversion begins. */
-    class Asked(val url: String, val conversion: Boolean, val begins: Double, val at: Double, /** It was open already, beside what played. */ val here: Boolean = false) {
+    class Asked(val url: String, val conversion: Boolean, val begins: Double, val at: Double, /** It was open already, beside what played. */ val here: Boolean = false, /** The media token it was asked with. */ val token: String? = null) {
         override fun toString() = url.substringAfter("/v1/").substringBefore("&mt=")
     }
 
@@ -53,6 +53,21 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     @Volatile var quick = false
     /** A seek in a file has its picture at once. */
     @Volatile var quickSeeks = true
+    /**
+     * The file's stream is refused from now on (the file is gone from the server, or the server
+     * is): what is held plays, a seek out of it fails. mpv takes that for the end of the file and
+     * goes to the last picture there is (its log of 2026-12-27: "Seek failed", "EOF reached",
+     * "seeking to last frame", time-pos 150.023 of 150.023, eof-reached, no stream-pos).
+     */
+    @Volatile var seeksFail = false
+    /** The same, asked of the file that is open at each seek. */
+    @Volatile var seekFails: (Asked) -> Boolean = { false }
+    /**
+     * The other way it was seen to end there (the same day, the same file): the place it was sent
+     * to stands, and the length of the refusal is the stream's from then on (11789526 of 86 bytes).
+     */
+    @Volatile var refusalIsTheFile = false
+    private var failing = false
     /** Seconds held ahead of the picture, and behind it. */
     @Volatile var ahead = 30.0
     /** How far before its `start` a file's keyframe lies: a file opened with `hr-seek=no` begins there. */
@@ -91,7 +106,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
                 val conversion = "/transcode?" in url
                 val begins = if (conversion) url.substringAfter("start=", "0").substringBefore('&').toDouble() else 0.0
                 val start = lib.now("start")?.toString()?.toDoubleOrNull()
-                val f = Asked(url, conversion, begins, at = start ?: begins, here = lib.tookAhead)
+                val f = Asked(url, conversion, begins, at = start ?: begins, here = lib.tookAhead, token = lib.now("http-header-fields")?.toString()?.substringAfter("Media-Token: ", ""))
                 asked += f
                 next?.let { skipped += it }
                 next = f
@@ -108,6 +123,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
                 lib.send(MpvEvent.MPV_EVENT_SEEK)
                 picture = false
                 say("seeking", true); idle()
+                failing = (seeksFail || seekFails(file!!)) && !file!!.conversion && (to < heldFrom || to > at + ahead)
                 if (quickSeeks) picture()
             }
             "stop" -> { next = null; end(); say("idle-active", true) }
@@ -130,7 +146,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     private fun end() {
         ending = false
         if (file == null) return
-        file = null; open = false; picture = false; stalled = false; black = false
+        file = null; open = false; picture = false; stalled = false; black = false; failing = false
         for (p in listOf("time-pos", "duration", "demuxer-cache-time", "demuxer-cache-duration", "demuxer-cache-state", "seeking", "paused-for-cache")) say(p, null)
         idle()
         lib.send(MpvEvent.MPV_EVENT_END_FILE)
@@ -166,6 +182,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     fun picture(): Unit = synchronized(this) {
         val f = file ?: return
         if (!open || picture || ending) return
+        if (failing) { seekRefused(); return }
         picture = true
         if (f.conversion && (place ?: 0.0) < f.begins) say("time-pos", f.begins)
         if (first && !f.conversion && lib.now("hr-seek") == "no") place?.let { say("time-pos", (it - keyframe).coerceAtLeast(0.0)) }
@@ -192,6 +209,9 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         if (to >= length) ranOut(atBytes = 1_000_000_000.0)
     }
 
+    /** The file is read to its end, and its last picture is far on from where it was: a hole in its clock. */
+    fun leapsToItsEnd(): Unit = synchronized(this) { if (moves) { say("time-pos", length); ranOut(atBytes = 1_000_000_000.0) } }
+
     /** Nothing more comes in: the picture stands and mpv waits for its stream. */
     fun stall(on: Boolean): Unit = synchronized(this) {
         if (file == null || (on && !picture)) return
@@ -202,10 +222,20 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** An open stream is over before its end: the server went, the connection was cut. */
     fun lost(): Unit = synchronized(this) { if (open && !ending) { if (!picture) picture(); ranOut(atBytes = 400_000_000.0) } }
 
-    private fun ranOut(atBytes: Double) {
+    /** The seek under way was refused by the stream (see [seeksFail]). */
+    fun seekRefused(): Unit = synchronized(this) {
+        failing = false
+        if (!open || picture || ending) return
+        picture = true
+        if (!refusalIsTheFile) say("time-pos", length)
+        say("seeking", false)
+        ranOut(atBytes = if (refusalIsTheFile) 11_789_526.0 else null, of = 86.0)
+    }
+
+    private fun ranOut(atBytes: Double?, of: Double = 1_000_000_000.0) {
         stalled = false
         say("paused-for-cache", false)
-        say("stream-end", 1_000_000_000.0); say("stream-pos", atBytes)
+        say("stream-end", atBytes?.let { of }); say("stream-pos", atBytes)
         // keep-open: the last picture stands, and mpv pauses by itself.
         say("eof-reached", true); say("pause", true); idle()
     }
@@ -213,7 +243,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** The file that is opening does not open: refused by the server with [status], or nobody there (null). */
     fun refused(status: Int? = null): Unit = synchronized(this) {
         if (file == null || open || ending) return
-        if (status != null) lib.log("ffmpeg", MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN, "http: HTTP error $status Refused")
+        // (FFmpeg passes over a 401 without a word: check_http_code in its http.c.)
+        if (status != null && status != 401) lib.log("ffmpeg", MPVLib.MpvLogLevel.MPV_LOG_LEVEL_WARN, "http: HTTP error $status Refused")
         file = null; black = false
         for (p in listOf("time-pos", "duration", "seeking")) say(p, null)
         lib.send(MpvEvent.MPV_EVENT_END_FILE)

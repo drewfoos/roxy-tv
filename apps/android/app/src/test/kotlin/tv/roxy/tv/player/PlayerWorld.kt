@@ -47,19 +47,41 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
         """[$video,{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
         {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
-    private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n)},"durationMs":1440000,"streams":$streams"""
+    /** Episodes whose file is another one by now: its id (the same one: another file under the same name). */
+    val replaced = ConcurrentHashMap<Int, String>()
+    /** Episodes that have no file (any more): the library has no such item, as after its last file went. */
+    val gone: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    /** How many times episode n's file was replaced: the media token is for one of them (server/internal/api/mediatoken.go, anotherFile). */
+    val version = ConcurrentHashMap<Int, Int>()
+    /** Addresses that end so are answered with 500. */
+    val failing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private fun version(source: String) = version[source[1].digitToInt()] ?: 0
+    /** What the server answers to [asked], a stream or a conversion: null when it sends it. */
+    fun refuses(asked: SlowMpv.Asked): Int? {
+        val source = Regex("/(s\\d[a-z]*)[/?]").find("${asked.url}?")?.groupValues?.get(1) ?: return null
+        return if (!has(source)) 404 else if ((asked.token.orEmpty().removePrefix("tok").toIntOrNull() ?: 0) != version(source)) 403 else null
+    }
+    private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n) + 1_000 * (version[n] ?: 0)},"durationMs":${if (replaced.containsKey(n)) 1450000 else 1440000},"streams":$streams"""
+    private fun sourceOf(n: Int) = replaced[n] ?: "s$n"
+    /** The library has this file ("s1", or "s1b": the one that took its place). */
+    private fun has(source: String) = source[1].digitToInt().let { it !in gone && source == sourceOf(it) }
+    private fun last(path: String) = path.substringAfterLast('/')
     fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
-        "mediaSources":[{"id":"s$n","isPrimary":true,${sourceFields(n)},"segments":$segments}]}"""
-    val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
+        "mediaSources":[{"id":"${sourceOf(n)}","isPrimary":true,${sourceFields(n)},"segments":$segments}]}"""
+    private fun refusedHead(path: String): Pair<Int, String?> = if (path.startsWith("/v1/stream/s") && !has(last(path))) 404 to "file_gone" else head
+    val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(refusedHead(r.path).second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
         held.entries.firstOrNull { r.path.endsWith(it.key) }?.value?.let { waiting.incrementAndGet(); it.await(30, TimeUnit.SECONDS); waiting.decrementAndGet() }
         when {
             away -> 0 to ""
+            failing.any { r.path.endsWith(it) } -> 500 to ""
             r.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1","api":{"level":1,"minClient":0}}"""
-            r.method == "HEAD" -> head.first to ""
-            r.path.endsWith("/token") -> 200 to """{"token":"tok","expiresAt":"2099-01-01T00:00:00Z"}"""
-            r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${r.path.substringAfterLast('/')}",${sourceFields(r.path.last().digitToInt())},"segments":$segments}"""
+            r.method == "HEAD" -> refusedHead(r.path).first to ""
+            r.path.startsWith("/v1/sources/s") && !has(r.path.split('/')[3]) -> 404 to """{"error":"This video is no longer in the library.","code":"file_gone"}"""
+            r.path.startsWith("/v1/items/i") && last(r.path).drop(1).toInt() in gone -> 404 to """{"error":"not found"}"""
+            r.path.endsWith("/token") -> 200 to """{"token":"tok${version(r.path.split('/')[3])}","expiresAt":"2099-01-01T00:00:00Z"}"""
+            r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${last(r.path)}",${sourceFields(last(r.path)[1].digitToInt())},"segments":$segments}"""
             r.path.endsWith("/subtitles/1000") -> 200 to "[Script Info]"
-            r.path == "/v1/items" -> 200 to """{"items":[${(1..3).joinToString(",") { item(it) }}],"total":3}"""
+            r.path == "/v1/items" -> 200 to """{"items":[${(1..3).filter { it !in gone }.joinToString(",") { item(it) }}],"total":3}"""
             r.path.startsWith("/v1/items/i") && r.path.count { it == '/' } == 3 -> 200 to item(r.path.last().digitToInt())
             r.path == "/v1/me/progress" || r.path.startsWith("/v1/me/") -> 204 to ""
             else -> 404 to """{"error":"no"}"""
@@ -86,6 +108,8 @@ internal class PlayerWorld(
     audioIndex: Int? = null, subtitleIndex: Int? = null,
     /** The episodes are on the phone, and played from there. */
     downloaded: Boolean = false,
+    /** Those of them that are ([comesToThePhone] and [goesFromThePhone] change it). */
+    onPhone: Set<Int> = if (downloaded) setOf(1, 2, 3) else emptySet(),
     /** Each file is a dub with a signs track, and the full subtitles are a file beside it. */
     signsOnly: Boolean = false,
     /** What the settings say of subtitles (PlayerSettings.subMode). */
@@ -108,8 +132,28 @@ internal class PlayerWorld(
     val server: RecordingServer get() = show.server
     var away by show::away
     var head by show::head
+    val failing get() = show.failing
     fun hold(path: String) = show.hold(path)
     fun free(path: String) = show.free(path)
+
+    /** Episode [n]'s file is gone from the server: deleted, its item with it. What plays of it goes on for as long as it is held. */
+    fun goesFromTheServer(n: Int) { show.gone += n; seeksGoByTheServer() }
+
+    /** Episode [n] has another file on the server by now ("s1b"; [sameName]: under the old one's name, so with its id). */
+    fun isReplaced(n: Int, sameName: Boolean = false) {
+        goesFromTheServer(n)
+        show.replaced[n] = (show.replaced[n] ?: "s$n") + if (sameName) "" else "b"
+        show.version[n] = (show.version[n] ?: 0) + 1
+        show.gone -= n
+    }
+    /** Episodes with no file on the server. */
+    val gone: Set<Int> get() = show.gone
+
+    /** Seeks go as the server's files do: one out of what is held fails while the server is [away], or once the file that is open is not the one it has. */
+    fun seeksGoByTheServer() { mpv.seekFails = { !it.url.startsWith("/") && !it.conversion && (away || show.refuses(it) != null) } }
+
+    /** Whether what mpv is opening can be opened: null, or the server's status; -1: a file that is not on the phone any more. */
+    fun refusal(): Int? = mpv.current?.let { f -> if (f.url.startsWith("/")) (-1).takeIf { !java.io.File(f.url).exists() } else show.refuses(f) }
 
     /** What the host was asked for. */
     val hostCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -138,8 +182,8 @@ internal class PlayerWorld(
             override fun nowPlaying(req: PlayRequest) { hostCalls += "now ${req.item.id}" }
             override val fullscreen: Boolean? = fullscreen
         }
-        if (downloaded) onThePhone()
-        val file = if (downloaded) app.downloads.localFile("i$episode")!!.path else null
+        onPhone.forEach { comesToThePhone(it) }
+        val file = if (episode in onPhone) app.downloads.localFile("i$episode")!!.path else null
         val params = PlayerSession.Params(url = file ?: "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
             startSeconds = start, local = file != null, hwdec = "auto", vo = "gpu", subMode = subMode, forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
             anime = true, showStats = false, startPaused = startPaused, audioIndex = audioIndex, subtitleIndex = subtitleIndex)
@@ -160,14 +204,18 @@ internal class PlayerWorld(
         mpv = SlowMpv(lib)
     }
 
-    /** The three episodes in the downloads' index, with a file each. */
-    private fun onThePhone() {
+    /** Episode [n]'s download is done: in the downloads' index, with a file. */
+    fun comesToThePhone(n: Int) {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val entries = (1..3).associate { n ->
-            "i$n" to DownloadEntry(itemId = "i$n", sourceId = "s$n", item = json.decodeFromString<Item>(show.item(n)), titleId = "show", seasonNumber = 1, state = DownloadState.Done)
-        }
-        index(DownloadIndex(entries = entries))
-        entries.values.forEach { app.downloads.videoFile(it).apply { parentFile?.mkdirs(); writeText("video") } }
+        val entry = DownloadEntry(itemId = "i$n", sourceId = "s$n", item = json.decodeFromString<Item>(show.item(n)), titleId = "show", seasonNumber = 1, state = DownloadState.Done)
+        app.downloads.videoFile(entry).apply { parentFile?.mkdirs(); writeText("video") }
+        index(app.downloads.index.value.let { it.copy(entries = it.entries + ("i$n" to entry)) })
+    }
+
+    /** Episode [n]'s download is deleted. */
+    fun goesFromThePhone(n: Int) {
+        app.downloads.entry("i$n")?.let { app.downloads.videoFile(it).delete() }
+        index(app.downloads.index.value.let { it.copy(entries = it.entries - "i$n") })
     }
 
     @Suppress("UNCHECKED_CAST")

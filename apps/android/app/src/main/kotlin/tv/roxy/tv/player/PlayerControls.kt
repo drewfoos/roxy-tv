@@ -366,6 +366,15 @@ fun PlayerControls(
         cardLeftFocused[0] = false
         if (sheet == Sheet.None && skipSeg == null) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
     }
+    // And the one Next left with (pressed, with the last episode after it).
+    val nextFocused = remember { booleanArrayOf(false) }
+    val nextLeftFocused = remember { booleanArrayOf(false) }
+    if (!state.hasNext && nextFocused[0]) { nextFocused[0] = false; nextLeftFocused[0] = true }
+    LaunchedEffect(state.hasNext) {
+        if (state.hasNext || !nextLeftFocused[0]) return@LaunchedEffect
+        nextLeftFocused[0] = false
+        if (sheet == Sheet.None && skipSeg == null && !state.nextCardShown) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
+    }
 
     Box(modifier = Modifier.fillMaxSize().onFocusChanged { controlsFocused[0] = it.hasFocus }) {
         Box(modifier = Modifier.fillMaxWidth().height(if (compact) 70.dp else if (tv) 190.dp else 140.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(0f to Color(0xB3000000), 1f to Color.Transparent)))
@@ -374,7 +383,7 @@ fun PlayerControls(
         // The TV (Crunchyroll's TV app): the title box at the top-left (focusable: OK opens the
         // show's page), settings and next episode at the top-right, nothing else up there.
         // While its settings panel is open the TV shows the panel alone (Crunchyroll's).
-        if (tv && sheet == Sheet.None) TvTopBar(state, onDetails = { onInteraction(); actions.openDetails() }, onSettings = { onSheet(if (sheet == Sheet.None) Sheet.Settings else Sheet.None) }, onNext = { actions.next() }, onFocus = onInteraction, modifier = Modifier.align(Alignment.TopStart))
+        if (tv && sheet == Sheet.None) TvTopBar(state, onDetails = { onInteraction(); actions.openDetails() }, onSettings = { onSheet(if (sheet == Sheet.None) Sheet.Settings else Sheet.None) }, onNext = { actions.next() }, onNextFocus = { nextFocused[0] = it }, onFocus = onInteraction, modifier = Modifier.align(Alignment.TopStart))
         // Title row, with the clock and "Ends at" top-right (local time zone).
         else if (!tv) Row(modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().onGloballyPositioned { c -> c.boundsInWindow().bottom.let { if (it != barBottom) barBottom = it } }.padding(start = if (compact) 8.dp else if (cr) 16.dp else TvBarSide - 8.dp, end = if (compact) 8.dp else if (cr) 16.dp else TvBarSide, top = if (compact) 4.dp else if (cr) 10.dp else 22.dp, bottom = if (compact) 4.dp else if (cr) 10.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             // No arrow in the page's fullscreen: the system back gesture drops to the mini player.
@@ -562,7 +571,7 @@ fun PlayerControls(
  * and the next episode.
  */
 @Composable
-private fun TvTopBar(state: PlayerUiState, onDetails: () -> Unit, onSettings: () -> Unit, onNext: () -> Unit, onFocus: () -> Unit, modifier: Modifier) {
+private fun TvTopBar(state: PlayerUiState, onDetails: () -> Unit, onSettings: () -> Unit, onNext: () -> Unit, onNextFocus: (Boolean) -> Unit, onFocus: () -> Unit, modifier: Modifier) {
     Row(modifier = modifier.fillMaxWidth().padding(start = TvBarSide - 16.dp, end = TvBarSide, top = 24.dp), verticalAlignment = Alignment.Top) {
         var focused by remember { mutableStateOf(false) }
         val (series, code) = splitSubtitle(state.subtitle)
@@ -583,7 +592,7 @@ private fun TvTopBar(state: PlayerUiState, onDetails: () -> Unit, onSettings: ()
         }
         Spacer(Modifier.weight(1f))
         IconButton(Icons.Filled.Settings, "Settings", onClick = onSettings, onFocus = onFocus, large = true)
-        if (state.hasNext) IconButton(Icons.Filled.SkipNext, "Next episode", onClick = onNext, onFocus = onFocus, large = true)
+        if (state.hasNext) IconButton(Icons.Filled.SkipNext, "Next episode", onClick = onNext, onFocus = onFocus, large = true, onFocusChange = onNextFocus)
     }
 }
 
@@ -864,14 +873,14 @@ private fun ChapterName(chapters: List<ChapterMark>, now: androidx.compose.runti
 
 /** Flat icon button for the bottom row: white icon, white focus ring, optional red underline. */
 @Composable
-private fun IconButton(icon: ImageVector, label: String, onClick: () -> Unit, onFocus: () -> Unit, underline: Boolean = false, compact: Boolean = false, tint: Color = Color.White, focusRequester: FocusRequester? = null, large: Boolean = false) {
+private fun IconButton(icon: ImageVector, label: String, onClick: () -> Unit, onFocus: () -> Unit, underline: Boolean = false, compact: Boolean = false, tint: Color = Color.White, focusRequester: FocusRequester? = null, large: Boolean = false, onFocusChange: (Boolean) -> Unit = {}) {
     var focused by remember { mutableStateOf(false) }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(if (compact) 42.dp else if (large) 60.dp else 44.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocus() }
+            .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused); if (it.isFocused) onFocus() }
             .focusable()
             .onOkPress { onClick() }
             .clip(CircleShape)
