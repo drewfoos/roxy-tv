@@ -155,10 +155,27 @@ describe.each(['chrome', 'firefox'] as const)('Auto in %s', (browser) => {
     expect([...seenAll.notes].join()).toBe('Slow connection: playing at 720p')
     expect(await menu()).toBe('AutoNow 720p')
     Object.assign(seenAll, { spinner: 0, notes: new Set<string>(), jumps: 0 })
-    await over(30_000, 60)
-    expect(plays()).toBe('720 light')
-    await over(30_000, 260)
+    await over(30_000, 40)
+    expect(plays(), 'not at once').toBe('720 light')
+    await over(30_000, 280)
     expect(plays()).toBe('the file')
+    expect(seenAll).toMatchObject({ spinner: 0, jumps: 0 })
+  })
+
+  // Real Chrome, 30 then 1.5 Mbit/s: opened three seconds ahead, as on the fast line of before,
+  // the lighter stream was not there in time, and the film stood for two (2026-12-26).
+  it('gives the lighter stream as long as the film lasts', async () => {
+    await watch(30_000, 20)
+    for (let s = 0; s < 120 && !behind(); s++) await over(1_500, 0.5)
+    const lead = Number(/start=([\d.]+)/.exec(behind()!.src)![1]) - really()
+    // (The Chrome of these tests has no more than four seconds left by then.)
+    if (browser === 'firefox') expect(lead).toBeGreaterThan(4)
+    // With what comes in of the old one meanwhile (half a second short of it, real Chrome stood for one to two seconds).
+    const { t, loaded } = film()
+    expect(lead).toBeGreaterThan(Math.min(8, loaded - t) - 0.5)
+    expect(lead).toBeLessThan((loaded - t) * 1.2)
+    await over(1_500, 20)
+    expect(plays()).toBe('720 light')
     expect(seenAll).toMatchObject({ spinner: 0, jumps: 0 })
   })
 

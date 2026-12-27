@@ -1425,9 +1425,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    *
    * [by]: Auto's doing. On its way down that is said in words of its own. On its way up the
    * other stream is only tried: it takes its place if it comes in fast enough, and nothing is
-   * seen or said of it if not.
+   * seen or said of it if not. [brings]: seconds of the film a second that came in of what
+   * plays, lately.
    */
-  const changeOver = async (conversion: Conversion | null, audio: number | null, by?: 'down' | 'up'): Promise<void> => {
+  const changeOver = async (conversion: Conversion | null, audio: number | null, by?: 'down' | 'up', brings = 0): Promise<void> => {
     dropComing()
     const my = change.current
     const load = loadGen.current
@@ -1436,7 +1437,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (!old || !source) return
     const { chosen, mp4, direct } = wayTo(conversion, audio)
     const from = absTime()
-    const ahead = by === 'up' ? TRY_LEAD_SEC : leadSec(took.current)
+    // What the last one took says nothing of a line that got slow since: the lighter one gets as
+    // long as the film lasts, with what half the line still brings of it meanwhile. (Of a
+    // conversion Chrome does not tell how much more it has.)
+    const left = (readTo(old, old.currentTime) - old.currentTime) / Math.max(rateRef.current - brings / 2, rateRef.current / 2) - 0.5
+    const usual = leadSec(took.current)
+    const ahead = by === 'up' ? TRY_LEAD_SEC : by !== 'down' ? usual : Math.min(LEAD_SEC, Math.max(left, modeRef.current.kind === 'direct' ? 1 : usual))
     const lead = ahead * rateRef.current
     const stands = old.paused || old.readyState < 3 || from + lead > duration - LAST_SEC
     if (by === 'up' && stands) return
@@ -1645,7 +1651,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       autoTakes(to.conversion)
       auto.current.up.slowed()
       showNotice(`Slow connection: playing at ${qualityRows(playableRef.current, srcHeight, srcKbps, to.conversion).find((r) => r.id === to.conversion?.id)?.label ?? ''}`)
-      void changeOver(to.conversion, audioIndexRef.current, 'down')
+      void changeOver(to.conversion, audioIndexRef.current, 'down', brings ?? 0)
       return
     }
     if (!isAuto) return
