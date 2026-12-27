@@ -30,7 +30,7 @@ import { Player } from './Player'
 import { FakeVideo } from './fakeVideo'
 import { DURATION, keyframe, server, subs } from './fakeServer'
 import { LEAD_SEC } from './changeOver'
-import { answer, begin, behind, end, episode, film, host, key, leave, open, pick, press, really, say, seen, settle, turnTo, wait } from './playerWorld'
+import { answer, begin, behind, end, episode, film, gives, host, key, leave, open, page, pick, press, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 const RUNS = Number(process.env.ROXY_PLAYER_RUNS ?? 60)
 const SEED = process.env.ROXY_PLAYER_SEED
@@ -59,6 +59,7 @@ async function run(seed: number) {
   const has = { id: 'a', at: d.of([0, 200, 205, 480, 803]), codec: d.of(['aac', 'ac3']), playing: true, quality: 'original', audio: 1, speed: 1 }
   let item = 0
   let opened = 0
+  let files = 0
   let saved = 0
   /** Where the stream may say it is: a remux begins at the keyframe before the place. */
   let from = has.at
@@ -201,7 +202,9 @@ async function run(seed: number) {
     [3, async () => {
       await go('all events', () => say())
       await go('space', () => {
-        has.playing = seen().error ? true : !has.playing
+        // (A file that is gone is not tried again: Play has nothing to do.)
+        if (!seen().error) has.playing = !has.playing
+        else if (host.querySelector('.player__error button')) has.playing = true
         key(' ')
       })
     }],
@@ -262,6 +265,29 @@ async function run(seed: number) {
         server.status = 200
       })
     }],
+    [1, () => {
+      // Its file is gone, and the library has another one now or some looks later.
+      let looks = d.upTo(3)
+      return go(`another file after ${looks} looks`, async () => {
+        fails()
+        const { id } = has
+        page.onOtherFile = async () => {
+          if (looks-- > 0 || has.id !== id) return false
+          const it = nextEpisode()
+          it.mediaSources![0].id += `-${++files}`
+          it.userData!.audioIndex = has.audio
+          unopened = false
+          gives(it)
+          return true
+        }
+        server.status = 404
+        server.code = 'file_gone'
+        act(() => film().fail(4))
+        await say()
+        server.status = 200
+        server.code = ''
+      })
+    }],
     [1, () => go('server away', () => { server.up = false })],
     [2, () => go('server back', async () => {
       server.up = true
@@ -299,9 +325,12 @@ async function run(seed: number) {
         check(3 * has.speed + 1)
       }
       if (seen().error) {
-        said.push('Try again')
-        has.playing = true
-        await press(host.querySelector('.player__error button'))
+        const again = host.querySelector('.player__error button')
+        if (again) {
+          said.push('Try again')
+          has.playing = true
+          await press(again)
+        } else await pressKey('ArrowLeft', -10) // (its file is there again)
       }
       await wait(3000)
       check(3)

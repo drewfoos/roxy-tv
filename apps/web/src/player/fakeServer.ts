@@ -13,6 +13,8 @@ export const server = {
   quick: true,
   /** What a look at a stream says (its status). */
   status: 200,
+  /** Its code (docs/api/errors.md), when it says one. */
+  code: '',
   waiting: [] as { what: string; go: () => void }[],
   /** [again]: it was not taken before (the server was away), and is sent again with its age. */
   saved: [] as { item: string; ms: number; again: boolean; state?: string; audio?: number }[],
@@ -22,6 +24,7 @@ export const server = {
     this.up = true
     this.quick = true
     this.status = 200
+    this.code = ''
     this.waiting = []
     this.saved = []
     this.notTaken = []

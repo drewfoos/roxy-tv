@@ -11,8 +11,8 @@ export type StreamLook =
   | { kind: 'ok'; length: number | null }
   /** No answer: the server is away (or a proxy answered for it). */
   | { kind: 'away' }
-  /** The media token was refused: a new one is asked for. */
-  | { kind: 'expired' }
+  /** The media token was refused: a new one is asked for. `replaced`: it was for another file than the one there now. */
+  | { kind: 'expired'; replaced: boolean }
   /** Refused for now: asked again after `waitSec`, quietly, a few times. */
   | { kind: 'busy'; waitSec: number; words: string; code: string }
   /** Refused, in the table's words; `final`: asking again gets the same (the file is gone). */
@@ -49,9 +49,9 @@ export async function lookAtStream(url: string, server: boolean): Promise<Stream
       }
     }
     const a = readAnswer(res.status, res.headers, body)
-    // A media token's refusal (401, or a bare 403): renewed. A device signed out shows
+    // A media token's refusal (401, or a bare 403; 403 `file_replaced` for another file): renewed. A device signed out shows
     // when the new token is asked for (the app's own sign-in is refused then, with why).
-    if (res.status === 401 || (res.status === 403 && !a.code)) return { kind: 'expired' }
+    if (res.status === 401 || (res.status === 403 && (!a.code || a.code === 'file_replaced'))) return { kind: 'expired', replaced: a.code === 'file_replaced' }
     if (BUSY_CODES.has(a.code) || (!a.code && (res.status === 429 || res.status === 503))) {
       return { kind: 'busy', waitSec: a.facts.retryAfterSec ?? BUSY_WAIT_SEC, words: a.code ? a.words : wordsFor(res.status, 'busy', a.facts), code: a.code || 'busy' }
     }

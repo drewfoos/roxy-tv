@@ -10,12 +10,15 @@ import { clearAsyncCache } from '../hooks/useAsync'
 // The player itself needs a real browser (see e2e/): here it only counts how often it is
 // built, which is what must not happen to a video that is playing.
 const mounts = vi.fn()
+/** What the player asks of the page when its file is gone, or another. */
+let otherFile: () => Promise<boolean> = async () => false
 vi.mock('../player/Player', async () => {
   const { useEffect } = await import('react')
   return {
-    Player: ({ item }: { item: { title: string } }) => {
+    Player: ({ item, onOtherFile }: { item: { title: string; mediaSources?: { id: string }[] }; onOtherFile: () => Promise<boolean> }) => {
       useEffect(() => { mounts() }, [])
-      return <div className="player">{item.title}</div>
+      otherFile = onOtherFile
+      return <div className="player">{item.title}<i>{item.mediaSources?.[0].id}</i></div>
     },
   }
 })
@@ -94,5 +97,35 @@ describe('the watch page and a server that comes back', () => {
     await flush()
     expect(connection.get()).toBe('ok')
     expect([itemCalls, mounts.mock.calls.length]).toEqual([1, 1])
+  })
+
+  // The file that plays was deleted or replaced on the server: the player asks for the item
+  // as it is now, and is given it in place, only when it has another file.
+  it('gives the player the item again when its file is another one, and keeps the player', async () => {
+    let source: { id: string; size: number } | null = { id: 's1', size: 10 }
+    const was = film
+    vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(
+      url.startsWith('/v1/items/m1')
+        ? source ? ok({ ...was, mediaSources: [{ ...source, streams: [] }] }) : { ok: false, status: 404, text: async () => '{}', json: async () => ({}) }
+        : ok({ items: [] }))))
+    act(() => root.render(page()))
+    await flush()
+    const id = () => host.querySelector('.player i')?.textContent
+    const ask = async () => {
+      let said: boolean | string = 'nothing'
+      await act(async () => { said = await otherFile().catch(() => 'refused') })
+      return said
+    }
+    expect(id()).toBe('s1')
+    expect(await ask()).toBe(false) // the same file still
+    source = null
+    expect(await ask()).toBe('refused') // no such title now
+    expect(id()).toBe('s1')
+    source = { id: 's1', size: 11 } // written over, under its name
+    expect(await ask()).toBe(true)
+    source = { id: 's2', size: 12 }
+    expect(await ask()).toBe(true)
+    expect(id()).toBe('s2')
+    expect(mounts).toHaveBeenCalledTimes(1)
   })
 })

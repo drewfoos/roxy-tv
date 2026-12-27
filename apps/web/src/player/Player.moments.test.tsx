@@ -13,10 +13,10 @@ vi.mock('./canPlay', () => ({ canPlayVideo: async () => true }))
 import { act } from 'react'
 import { connection } from '../api/connection'
 import { BUSY_WAIT_SEC } from './look'
-import { NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, WAITING_FOR_SERVER } from './Player'
+import { IN_THE_NEW_FILE, LOOKING_FOR_NEW_FILE, NEW_FILE_LATER_MS, NEW_FILE_LOOKS_MS, NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, WAITING_FOR_SERVER } from './Player'
 import { FakeVideo } from './fakeVideo'
 import { DURATION, server, subs } from './fakeServer'
-import { answer, begin, comes, comesBehind, end, episode, film, key, leave, open, page, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
+import { answer, begin, comes, comesBehind, end, episode, film, gives, host, key, leave, open, page, pick, plays, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 beforeEach(begin)
 afterEach(end)
@@ -763,5 +763,168 @@ describe('a stream that breaks', () => {
     await comes()
     expect(seen()).toMatchObject({ time: 205, error: null, button: 'Play' })
     expect(film().paused).toBe(true)
+  })
+})
+
+// The file that plays is deleted or replaced on the server (audit of 2026-12-27). It was
+// said that the video is no longer there, and that was the end of it, though a better copy
+// of the same episode had just taken its place.
+describe('the file goes while it plays', () => {
+  const another = (o: { at?: number; size?: number; id?: string } = {}) => {
+    const it = episode('a', { at: o.at })
+    it.mediaSources![0] = { ...it.mediaSources![0], id: o.id ?? 'src-new', size: o.size ?? 2_000 }
+    return it
+  }
+  /** The library has another file of it from the [nth] look on. */
+  const comesAt = (nth: number, it = another()) => {
+    let looks = 0
+    page.onOtherFile = async () => {
+      if (++looks < nth) return false
+      gives(it)
+      return true
+    }
+    return () => looks
+  }
+  const gone = async (status = 404, code = 'file_gone') => {
+    server.status = status
+    server.code = code
+    act(() => film().fail(2))
+    await say()
+    await wait(10)
+  }
+  const opens = async () => {
+    server.status = 200
+    server.code = ''
+    await say()
+    await comes()
+  }
+  const playing = async (at = 600) => {
+    await open(Player, episode('a', { at }))
+    await comes()
+    await plays(10)
+  }
+
+  it('goes on in the one that took its place, where it was', async () => {
+    comesAt(1)
+    await playing()
+    await gone()
+    expect(film().src).toContain('/v1/stream/src-new')
+    await opens()
+    expect(really()).toBe(610)
+    expect(seen()).toMatchObject({ time: 610, button: 'Pause' })
+    expect(seen().notes).toContain(IN_THE_NEW_FILE)
+    expect(page.ended).toBe(0)
+  })
+
+  it('looks a while for it: an import takes the old one away first', async () => {
+    const looks = comesAt(3)
+    await playing()
+    await gone()
+    expect(looks()).toBe(1)
+    expect(seen().notes).toContain(LOOKING_FOR_NEW_FILE)
+    await wait(NEW_FILE_LOOKS_MS[1] + NEW_FILE_LOOKS_MS[2])
+    await opens()
+    expect(film().src).toContain('/v1/stream/src-new')
+    expect(really()).toBe(610)
+  })
+
+  it('and says so when there is none, with nothing turning', async () => {
+    const looks = comesAt(99)
+    await playing()
+    await gone()
+    await wait(NEW_FILE_LOOKS_MS.reduce((a, b) => a + b) + 100)
+    expect(looks()).toBe(NEW_FILE_LOOKS_MS.length)
+    expect(host.querySelector('.player__error')?.textContent).toContain('no longer on the server')
+    expect(host.querySelector('.player__error button')).toBeNull()
+    expect(seen().notes).toBe('')
+    expect(seen().spinner).toBe(false)
+  })
+
+  // The library reads a changed folder once it has been still for half a minute.
+  it('goes on by itself when it comes after the final words', async () => {
+    const looks = comesAt(NEW_FILE_LOOKS_MS.length + 5)
+    await playing()
+    await gone()
+    await wait(NEW_FILE_LOOKS_MS.reduce((a, b) => a + b) + 100)
+    expect(host.querySelector('.player__error')).not.toBeNull()
+    await wait(25_100)
+    await opens()
+    expect(looks()).toBe(NEW_FILE_LOOKS_MS.length + 5)
+    expect(host.querySelector('.player__error')).toBeNull()
+    expect(film().src).toContain('/v1/stream/src-new')
+    expect(really()).toBe(610)
+    expect(seen().button).toBe('Pause')
+  })
+
+  it('and is not asked for for ever', async () => {
+    const looks = comesAt(99)
+    await playing()
+    await gone()
+    await wait(300_000)
+    expect(looks()).toBe(NEW_FILE_LOOKS_MS.length + NEW_FILE_LATER_MS.length)
+    expect(host.querySelector('.player__error')?.textContent).toContain('no longer on the server')
+  })
+
+  it('stays paused when it was, and in the last seconds where it was', async () => {
+    comesAt(1)
+    await playing(DURATION - 40)
+    await plays(20)
+    key(' ')
+    await say()
+    await gone()
+    await opens()
+    expect(really()).toBe(DURATION - 10)
+    expect(seen()).toMatchObject({ time: DURATION - 10, button: 'Play' })
+  })
+
+  it('goes where the viewer goes meanwhile', async () => {
+    comesAt(3)
+    await playing()
+    await gone()
+    key('ArrowRight')
+    await say()
+    await gone()
+    await wait(20_000)
+    await opens()
+    expect(really()).toBe(620)
+  })
+
+  it('leaves the next episode alone, chosen meanwhile', async () => {
+    const looks = comesAt(4)
+    await playing()
+    await gone()
+    server.status = 200
+    await turnTo(episode('b', { at: 100 }))
+    await say()
+    await comes()
+    const then = looks()
+    await wait(20_000)
+    expect(looks()).toBe(then)
+    expect(film().src).toContain('/v1/stream/src-b')
+    expect(really()).toBe(100)
+    expect(seen().notes).toBe('')
+  })
+
+  it('another file under the same name is read anew: the token was for the old one', async () => {
+    const looks = comesAt(1, another({ id: 'src-a', size: 3_000 }))
+    await playing()
+    const token = film().src.split('mt=')[1]
+    await gone(403, 'file_replaced')
+    expect(looks()).toBe(1)
+    await opens()
+    expect(film().src).toContain('/v1/stream/src-a')
+    expect(film().src).not.toContain(token)
+    expect(really()).toBe(610)
+    expect(seen().notes).toContain(IN_THE_NEW_FILE)
+  })
+
+  it('and played with a new token while the library has not read it yet', async () => {
+    comesAt(99)
+    await playing()
+    await gone(403, 'file_replaced')
+    await opens()
+    expect(film().src).toContain('/v1/stream/src-a?mt=tok2')
+    expect(really()).toBe(610)
+    expect(seen().notes).toBe('')
   })
 })

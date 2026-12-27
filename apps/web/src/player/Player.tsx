@@ -36,6 +36,8 @@ export interface PlayerProps {
   next?: Item | null
   onNext?: () => void
   onEnded?: () => void
+  /** The file that plays is gone from the server, or another one by now: asks for the item again. True: it has another file, and the item given next is of that one. */
+  onOtherFile?: () => Promise<boolean>
 }
 
 const REPORT_EVERY_MS = 10_000
@@ -169,6 +171,21 @@ export const NO_ANSWER_WAIT_SEC = 3
 /** Said when the file in the library's place is another one than the player opened. */
 export const FILE_REPLACED = 'This file was replaced on the server. Try again to play the new copy from where you were.'
 
+/**
+ * The file went while it played: how long the player looks for the one that takes its place,
+ * in ms between the looks (the app's NEW_FILE_LOOKS_MS). An import takes the old file away
+ * before the library has the new one.
+ */
+export const NEW_FILE_LOOKS_MS = [0, 1_500, 2_500, 4_000, 5_000]
+/**
+ * With the final words on screen it is still looked for, this often: the library reads a
+ * changed folder once it has been still for half a minute (watchQuiet in the server's
+ * library/watch.go), and only an import by the TV or movie manager is told to it at once.
+ */
+export const NEW_FILE_LATER_MS = [5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000, 5_000]
+export const LOOKING_FOR_NEW_FILE = 'This video was changed on the server. Looking for the new file\u2026'
+export const IN_THE_NEW_FILE = 'This video was replaced on the server. Playing the new file.'
+
 /** What kind of error the player shows: over when the server is back (net), never to be tried again (final), or another. */
 type ErrorKind = 'net' | 'final' | 'other'
 
@@ -185,7 +202,7 @@ type ErrorKind = 'net' | 'final' | 'other'
  * start point, a remux's the keyframe before it (the server says which), and the player
  * adds it back. Subtitles are jassub over either stream.
  */
-export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
+export function Player({ item, series, next, onNext, onEnded, onOtherFile }: PlayerProps) {
   const source = primarySource(item)
   const sourceId = source?.id ?? ''
   const duration = (source?.durationMs ?? item.runtimeMs ?? 0) / 1000
@@ -398,6 +415,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   // the film again, a skip made at once on the next episode opened it where the last one
   // had been, and a seek made while the server was away was forgotten.
   const opening = useRef<number | null>(startsAt)
+  /** The title that goes on in another file of its own with the item given next (see otherFile). */
+  const movesTo = useRef<string | null>(null)
+  const onOtherFileRef = useRef(onOtherFile)
+  onOtherFileRef.current = onOtherFile
   const autoplayRef = useRef(true)
   const [skip, setSkip] = useState<MediaSegment | null>(null)
   const [advisory, setAdvisory] = useState(true)
@@ -785,6 +806,38 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (errorNow.current?.text === TOKEN_EXPIRED) tokenRef.current = ''
     reload(absTime(), audioIndexRef.current, pressed)
   }
+  /**
+   * The file is gone, or another one: the video goes on in the one that took its place,
+   * where it is and paused or not as it is (see the start effect). Looked for after each of
+   * [looks] ms; in vain, [otherwise] is what happens.
+   */
+  const otherFile = (looks: number[], otherwise: () => void) => {
+    if (!onOtherFileRef.current) return otherwise()
+    const my = loadGen.current
+    asking.current = awaiting.current = true
+    setWaiting(true)
+    /** After each wait: is it there? 'moved': another title by now, or a seek that asks for itself. */
+    const found = async (waits: number[], says: boolean): Promise<boolean | 'moved'> => {
+      for (const ms of waits) {
+        if (ms > 0) {
+          if (says) showNotice(LOOKING_FOR_NEW_FILE)
+          await new Promise((r) => window.setTimeout(r, ms))
+        }
+        if (my !== loadGen.current) return 'moved'
+        movesTo.current = item.id
+        if (await (onOtherFileRef.current?.() ?? Promise.resolve(false)).catch(() => false)) return true
+        movesTo.current = null
+        if (my !== loadGen.current) return 'moved'
+      }
+      return false
+    }
+    void (async () => {
+      if (await found(looks, true)) return
+      setNotice(null)
+      otherwise()
+      if (looks.length > 1) await found(NEW_FILE_LATER_MS, false)
+    })()
+  }
   const tryAgainRef = useRef(tryAgain)
   tryAgainRef.current = tryAgain
 
@@ -844,9 +897,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     lastAbs.current = 0 // a new item: never carry the last one's position over
     lastMoved.current = { pos: -1, at: 0, tracks: '' }
     if (seekReport.current) window.clearTimeout(seekReport.current) // a seek in the last item is not this one's
+    // The same title in another file (see otherFile): it goes on where it is, as it is.
+    const goesOn = movesTo.current === item.id
+    movesTo.current = null
     started.current = false
     // It plays by itself, whatever the last title did (a next episode was left paused once).
-    means(true)
+    means(!goesOn || meantToPlay.current)
     asking.current = awaiting.current = true
     setWaiting(true)
     resumeWhenBack.current = false
@@ -855,7 +911,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // resumed, as the apps do; from the start when the position is in the last seconds or
     // past this file's end. No stream holds it yet, and the element (and the mode) still
     // say where the last title was.
-    const at = resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
+    const at = goesOn ? Math.min(opening.current ?? 0, duration || Infinity) : resumeFrom((item.userData?.positionMs ?? 0) / 1000, duration)
     opening.current = askedStart.current = at
     modeRef.current = { kind: 'direct' }
     setCurrent(at)
@@ -869,6 +925,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // The first report waits a full interval after the start, like every later one.
     lastReport.current = Date.now()
     setNotice(null)
+    if (goesOn) showNotice(IN_THE_NEW_FILE)
     const subs = createSubtitleRenderer(v, (names) => {
       if (!live) return
       showNotice(`${names.length === 1 ? `The subtitle font ${names[0]} didn't` : `${names.length} subtitle fonts didn't`} load, so some signs may look wrong.`)
@@ -918,7 +975,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       last.load()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item.id, sourceId])
+  }, [item.id, sourceId, source?.size])
 
   // ---- video events ----
   useEffect(() => {
@@ -1181,6 +1238,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const gone = () => {
         opening.current ??= absTime()
       }
+      const renew = () => {
+        tokenRenewed.current = true
+        tokenRef.current = '' // the load asks for a new one
+        reload(absTime(), audioIndexRef.current)
+      }
       lookAtStream(server ? v.src : api.streamUrl(source.id, tokenRef.current), server).then((look) => {
         if (my !== loadGen.current || !still()) return // a newer load replaced this stream meanwhile
         if (look.kind === 'away') {
@@ -1194,15 +1256,18 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         }
         gone()
         if (look.kind === 'expired') {
+          // (Refused for another file under the old one's name: its tracks and length first.)
+          if (look.replaced && !tokenRenewed.current) return otherFile([0], renew)
           if (tokenRenewed.current) return setError(TOKEN_EXPIRED)
-          tokenRenewed.current = true
-          tokenRef.current = '' // the load asks for a new one
-          reload(absTime(), audioIndexRef.current)
-          return
+          return renew()
         }
         if (look.kind === 'busy') return later(look.waitSec, look.words)
-        if (look.kind === 'refused') return setError(look.words, look.final ? 'final' : 'other')
+        if (look.kind === 'refused') {
+          if (look.final) return otherFile(started.current ? NEW_FILE_LOOKS_MS : [0], () => setError(look.words, 'final'))
+          return setError(look.words, 'other')
+        }
         const text = served(look.length)
+        if (text === FILE_REPLACED) return otherFile([0], () => setError(text))
         if (text) setError(text)
       })
     }

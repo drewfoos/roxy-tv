@@ -64,6 +64,15 @@ export function Watch() {
   const toNext = (replace: boolean) => {
     if (next && next.id !== id) nav(`/watch/${next.id}`, { replace })
   }
+  // The file that plays was deleted or replaced on the server: the item as it is there now.
+  const otherFile = async () => {
+    const now = await api.item(item.id)
+    const had = primarySource(item)
+    const has = primarySource(now)
+    if (!has || (has.id === had?.id && has.size === had.size)) return false
+    setLoaded((was) => (was?.item?.id === now.id && was.id === id ? { id, item: now, error: null } : was))
+    return true
+  }
   const prev = at > 0 ? (siblings.slice(0, at).reverse().find(isPlayable) ?? null) : null
   const rating = item.officialRating ?? series?.officialRating
   const movie = isMovie(item)
@@ -77,7 +86,7 @@ export function Watch() {
     <div className="page">
       <TopBar />
       <div className="watch__band">
-        <Player item={item} series={series} next={next} onNext={() => toNext(false)} onEnded={() => toNext(true)} />
+        <Player item={item} series={series} next={next} onNext={() => toNext(false)} onEnded={() => toNext(true)} onOtherFile={otherFile} />
       </div>
       <div className="watch">
         <div>

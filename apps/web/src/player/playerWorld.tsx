@@ -36,14 +36,14 @@ export let host: HTMLDivElement
 let root: Root | null = null
 let show: (it: Item) => void = () => undefined
 /** [first]: what a title's first picture on the screen says, before any effect of the player's has run. */
-export const page = { first: null as ReturnType<typeof seen> | null, ended: 0, onEnded: () => undefined as void, onNext: undefined as undefined | (() => void) }
+export const page = { first: null as ReturnType<typeof seen> | null, ended: 0, onEnded: () => undefined as void, onNext: undefined as undefined | (() => void), /** The item is asked for again: its file is gone, or another. */ onOtherFile: undefined as undefined | (() => Promise<boolean>) }
 
 type PlayerType = typeof import('./Player').Player
 function Page({ Player, first }: { Player: PlayerType; first: Item }) {
   const [it, setIt] = useState(first)
   show = setIt
   useLayoutEffect(() => { page.first = seen() }, [it])
-  return <Player item={it} next={page.onNext ? it : null} onNext={() => page.onNext?.()} onEnded={() => { page.ended++; page.onEnded() }} />
+  return <Player item={it} next={page.onNext ? it : null} onNext={() => page.onNext?.()} onEnded={() => { page.ended++; page.onEnded() }} onOtherFile={page.onOtherFile} />
 }
 
 /** The page's own work done: promises settled, React's updates in. */
@@ -68,7 +68,7 @@ export function begin() {
     await Promise.resolve()
     if (!server.up) throw new TypeError('Failed to fetch')
     if (url === '/healthz') return { ok: true, status: 200, json: async () => ({ status: 'ok' }) }
-    return { ok: server.status < 300, status: server.status, headers: new Headers() }
+    return { ok: server.status < 300, status: server.status, headers: new Headers(server.code ? { 'X-Roxy-Code': server.code } : {}) }
   })
   prefs.set({ subMode: 'none', audioLang: 'jpn', subLang: 'eng', quality: 'original', autoplay: true, autoSkip: false, skipWindowSec: 0 })
   connection.reset()
@@ -76,6 +76,7 @@ export function begin() {
   page.ended = 0
   page.onEnded = () => undefined
   page.onNext = undefined
+  page.onOtherFile = undefined
 }
 export async function end() {
   if (root) act(() => root!.unmount())
@@ -96,6 +97,8 @@ export async function open(Player: PlayerType, first: Item) {
   await act(async () => root!.render(<Page Player={Player} first={first} />))
   await settle()
 }
+/** The page has another item for the player by itself, while the test waits for something else. */
+export const gives = (it: Item) => show(it)
 export const turnTo = async (it: Item) => {
   await act(async () => show(it))
   await settle()

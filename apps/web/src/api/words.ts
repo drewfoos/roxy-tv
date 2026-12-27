@@ -108,6 +108,7 @@ export const CODE_WORDS: Record<string, Said> = {
   check_running: 'A check of the database is already running.',
   // playing a video or a song
   file_gone: 'This video is no longer on the server.',
+  file_replaced: 'This video was replaced on the server. Playing the new file.',
   file_unreadable: "The server can't read this file. The server's owner can see why.",
   not_media: "This file isn't a video or a song any more. The server's owner can see why.",
   conversions_full: 'The server is converting as many videos as it can. Try again when one ends, or choose Original quality.',
