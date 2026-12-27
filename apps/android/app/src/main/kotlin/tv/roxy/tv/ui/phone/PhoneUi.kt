@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
+import tv.roxy.tv.ui.components.showsItScrolls
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
@@ -327,7 +328,11 @@ internal fun TellsWhenUnfocused(tell: ((android.view.View) -> Unit)? = null) {
 @Composable
 internal fun PageMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     ClosedForPip(open = expanded, onClose = onDismissRequest)
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, containerColor = RoxyColors.surfaceHigh) {
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    DropdownMenu(
+        expanded = expanded, onDismissRequest = onDismissRequest, containerColor = RoxyColors.surfaceHigh, scrollState = scroll,
+        modifier = Modifier.showsItScrolls(scroll, RoxyColors.surfaceHigh),
+    ) {
         TellsWhenUnfocused()
         content()
     }
@@ -515,6 +520,8 @@ fun TabHeader(
     title: String, onSearch: (() -> Unit)? = null, modifier: Modifier = Modifier, cast: Boolean = true,
     /** What stands in the name's place, between the hat and what is at the row's end (a tab whose head is a choice of lists). It takes the room itself. */
     middle: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null,
+    /** The picture of the search: the music's side has its own, in the hand of the icons under it. */
+    glass: ImageVector = Icons.Filled.Search,
 ) {
     Row(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (canSwitchSides()) {
@@ -530,7 +537,7 @@ fun TabHeader(
         if (cast) CastIcon()
         if (onSearch != null) {
             Spacer(Modifier.size(18.dp))
-            Icon(Icons.Filled.Search, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onSearch))
+            Icon(glass, contentDescription = "Search", tint = Color.White, modifier = Modifier.size(26.dp).clickable(onClick = onSearch))
         }
     }
 }

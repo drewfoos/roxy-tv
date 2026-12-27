@@ -104,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import tv.roxy.tv.api.MediaSegment
+import tv.roxy.tv.ui.components.showsItScrolls
 import tv.roxy.tv.ui.components.tapClick
 import tv.roxy.tv.ui.theme.RoxyColors
 
@@ -989,12 +990,14 @@ private fun PhoneMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) 
     // A long list opens where the viewer is (the chapter that plays, the track in use), two
     // rows above it in view; the remote's panel gets there by its focus.
     val opensAt = with(androidx.compose.ui.platform.LocalDensity.current) { (rowHeight * (rows.indexOfFirst { it.key == menuFocusKey(rows) } - 2).coerceAtLeast(0)).roundToPx() }
+    val scroll = rememberScrollState(opensAt)
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .pointerInput(Unit) { detectTapGestures { } } // taps here are the panel's, not the scrim's
-            .verticalScroll(rememberScrollState(opensAt))
+            .showsItScrolls(scroll, Color.Black)
+            .verticalScroll(scroll)
             .padding(horizontal = if (compact) 12.dp else 20.dp, vertical = 4.dp),
     ) {
         // Header and rows sized so the six settings (seven with Chapters) fit under the title

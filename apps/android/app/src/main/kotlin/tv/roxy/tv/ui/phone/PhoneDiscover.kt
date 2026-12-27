@@ -4,6 +4,7 @@ import androidx.compose.ui.platform.testTag
 import tv.roxy.tv.ui.FilmState
 import tv.roxy.tv.ui.buttonFilms
 import tv.roxy.tv.ui.filmLine
+import tv.roxy.tv.ui.components.showsItScrolls
 import tv.roxy.tv.ui.filmState
 import tv.roxy.tv.ui.filmsSuffix
 import tv.roxy.tv.ui.placeFilms
@@ -348,7 +349,8 @@ private fun FilterSheet(filters: BrowseFilters, genres: List<Genre>, onDismiss: 
                 Text("Reset", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { f = BrowseFilters(type = f.type) }.padding(8.dp))
             }
             // The sections scroll; Show results stays pinned underneath.
-            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            val scroll = rememberScrollState()
+            Column(modifier = Modifier.weight(1f).showsItScrolls(scroll, RoxyColors.surface).verticalScroll(scroll).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             FilterGroup("Show") {
                 Chip("Series", selected = f.type == "tv", onClick = { f = f.copy(type = "tv", genres = emptyList()) })
                 Chip("Movies", selected = f.type == "movie", onClick = { f = f.copy(type = "movie", genres = emptyList(), status = "") })

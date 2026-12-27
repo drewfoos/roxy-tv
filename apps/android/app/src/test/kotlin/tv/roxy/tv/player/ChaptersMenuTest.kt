@@ -8,11 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -30,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The file's chapters in the player (interop PLAY-11): the list under the gear, on the phone and with the TV's remote, and the name beside the phone's time. */
 @OptIn(ExperimentalTestApi::class)
@@ -90,6 +93,23 @@ class ChaptersMenuTest {
         compose.waitForIdle()
         assertEquals(listOf(14 * 60.0), sought)
         assertEquals("closed", Sheet.None, sheet)
+    }
+
+    /** How tall the bar at the list's right is, in dp (ScrollHint.kt). */
+    private fun bar(): Float {
+        val p = compose.onRoot().captureToImage().toPixelMap()
+        val x = p.width - (5.5f * compose.density.density).toInt()
+        // Under the title bar, whose shade is grey too.
+        return ((70 * compose.density.density).toInt() until p.height).count { y -> p[x, y].let { it.red in 0.4f..0.5f && it.red == it.green } } / compose.density.density
+    }
+
+    // "I had no idea I could scroll" (the owner, 2026-12-27, of the music's menu): the player's lists say it too.
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aLongListSaysThatItCanBeScrolledAndOneThatFitsDoesNot() {
+        show(Sheet.Chapters, fullscreen = true)
+        assertTrue("twenty chapters, seven in view: ${bar()} dp", bar() in 60f..180f)
+        sheet = Sheet.Settings
+        compose.waitForIdle()
+        assertEquals("the settings are in view whole", 0f, bar())
     }
 
     @Test fun thePhoneNamesTheChapterAfterTheTimeAndAPressOpensTheList() {

@@ -80,7 +80,7 @@ class TellsWhenUnfocusedTest {
         val dir = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "src/main/kotlin/tv/roxy/tv/ui/phone") }.first { it.isDirectory }
         val ui = File(dir, "PhoneUi.kt").readText()
         assertTrue("the activity is told", "(tell ?: { root -> main?.ownWindowLostFocus(root) })(view.rootView)" in ui)
-        assertTrue("every menu", "DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, containerColor = RoxyColors.surfaceHigh) {\n        TellsWhenUnfocused()" in ui)
+        assertTrue("every menu", Regex("DropdownMenu\\([^{]*\\) \\{\\n        TellsWhenUnfocused\\(\\)").containsMatchIn(ui))
         assertTrue("File info", "text = {\n            TellsWhenUnfocused()" in File(dir, "PhoneSeries.kt").readText())
         val downloads = File(dir, "PhoneDownloads.kt").readText()
         assertEquals("the three dialogs of downloads (not enough room, not started, and the ask before a delete)", 3, Regex("text = \\{ TellsWhenUnfocused\\(\\); Text\\(").findAll(downloads).count())

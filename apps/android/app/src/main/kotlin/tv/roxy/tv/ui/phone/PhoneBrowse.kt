@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.components.RoxyImage
+import tv.roxy.tv.ui.components.showsItScrolls
 import androidx.compose.material.icons.outlined.Movie
 import tv.roxy.tv.ui.phone.music.tile
 import androidx.compose.foundation.background
@@ -559,7 +560,8 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
                 Text("Filter", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
                 if (picked.isNotEmpty()) Text("Clear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.clickable { picked = emptySet() }.padding(8.dp).testTag("browse-filter-clear"))
             }
-            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp)) {
+            val scroll = rememberScrollState()
+            Column(modifier = Modifier.weight(1f).showsItScrolls(scroll, RoxyColors.surface).verticalScroll(scroll).padding(horizontal = PhonePad).padding(top = 12.dp, bottom = 16.dp)) {
                 Text("Genres", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 8.dp))
                 androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     genres.forEach { g ->

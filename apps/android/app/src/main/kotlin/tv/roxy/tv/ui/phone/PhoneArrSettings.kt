@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -220,7 +219,7 @@ private fun Picker(label: String, options: List<Pair<String, String>>, value: St
         Text(label, fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(bottom = 4.dp))
         Box {
             Chip(options.firstOrNull { it.first == value }?.second ?: options.firstOrNull()?.second ?: "—", selected = false, trailing = Icons.Filled.ArrowDropDown, onClick = { open = true })
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = RoxyColors.surfaceHigh) {
+            PageMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { (v, l) ->
                     DropdownMenuItem(text = { Text(l, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (v == value) FontWeight.Bold else FontWeight.Normal) }, onClick = { open = false; onPick(v) })
                 }
