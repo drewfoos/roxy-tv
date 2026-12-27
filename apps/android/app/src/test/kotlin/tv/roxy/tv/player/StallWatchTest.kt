@@ -81,12 +81,13 @@ class StallWatchTest {
     }
 
     // The session's side, in its source (it needs a server and a stream to run): something
-    // comes in when the read-ahead's end moves (mpv's cache-speed stands still while a read
-    // waits on a dead connection), and an answer to reopen reconnects where it stands.
+    // comes in when the read-ahead's end moves or the app was sent bytes (mpv's cache-speed stands
+    // still while a read waits on a dead connection; PlayerMomentsTest has both), and an answer to
+    // reopen reconnects where it stands.
     @Test fun theSessionDrivesItByTheReadAheadsEnd() {
         val src = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         val body = src.substring(src.indexOf("    private fun watchStall() {")).substringBefore("\n    }\n")
-        assertTrue("val receiving = end != null && end != stallCacheEnd" in body)
+        assertTrue("val receiving = (end != null && end != stallCacheEnd) || (stallBytes >= 0 && bytes - stallBytes >= StallWatch.RECEIVING_BYTES)" in body)
         assertTrue("if (stallWatch.tick(receiving) != StallWatch.Act.Ask) return" in body)
         assertTrue("if (stallWatch.answered(up, standing) == StallWatch.Act.Reopen) {" in body)
         assertTrue("reconnect(at)" in body.substringAfter("StallWatch.Act.Reopen"))

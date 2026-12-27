@@ -73,6 +73,13 @@ internal class StallWatch {
         const val CHECK_TICKS = 16
         /** Looks on end with nothing come in that make a stream with the server there a dead one: 6 s. */
         const val QUIET_TICKS = 12
+        /**
+         * What a look must find the app was sent for the stream to count as coming in: 16 KB in
+         * half a second, a quarter of a megabit a second, where the lightest video needs six
+         * times that. The app's own small questions (is the server there, a place saved) are
+         * far under it.
+         */
+        const val RECEIVING_BYTES = 16_384L
         /** While the server is away, it is asked again every 2 s. */
         const val AWAY_TICKS = 4
         /** A stream that still brings nothing after 45 s is opened again however the first look went. */

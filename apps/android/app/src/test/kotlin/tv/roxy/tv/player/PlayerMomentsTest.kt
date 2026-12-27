@@ -899,6 +899,37 @@ class PlayerMomentsTest {
         assertEquals("1", w.lib.now("sid").toString())
     }
 
+    // ---- a slow start ----
+
+    // A heavy file on a slow line: mpv reads from the keyframe before the place and throws that away, 8-9 s
+    // in which its read-ahead's end stands though the line is full. It was opened again, and again, for ever.
+    @Test fun aStartThatStillLoadsIsNotBegunAnew() {
+        val w = world(start = 700).shown()
+        w.mpv.opened(); w.settle()
+        w.lib.say("paused-for-cache", true); w.lib.say("cache-speed", 350_000L)
+        var brought = 0L
+        w.session.receivedBytes = { brought }
+        repeat(30) { brought += 175_000; w.idle(500) } // (after 20 s a lower quality is tried: SlowLink)
+        assertEquals("asked for once: ${w.mpv.asked}", 1, w.mpv.asked.size)
+        assertNull(w.session.osd)
+        w.mpv.picture(); w.settle(); w.idle(1_000)
+        w.shows(701.0)
+    }
+
+    // A connection that died: mpv's speed stands at what its last second brought, and only the app's own questions are answered.
+    @Test fun aStartWhoseConnectionDiedIsBegunAnew() {
+        val w = world(start = 700).shown()
+        w.mpv.opened(); w.settle()
+        w.lib.say("paused-for-cache", true)
+        w.lib.say("cache-speed", 350_000L)
+        var brought = 0L
+        w.session.receivedBytes = { brought }
+        var tries = 0
+        while (w.mpv.asked.size < 2 && tries++ < 30) { brought += 900; w.idle(500) }
+        assertEquals("opened again", 2, w.mpv.asked.size)
+        assertEquals(700.0, w.askedAt, 0.5)
+    }
+
     // ---- what is said over the picture ----
 
     // Another quality picked under "Lost connection": the words stood over the video from then on.

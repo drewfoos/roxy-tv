@@ -476,6 +476,10 @@ class PlayerSession(
     private val stallWatch = StallWatch()
     /** Where the read-ahead ended at the stall watch's last look (see [watchStall]). */
     private var stallCacheEnd: Double? = null
+    /** The bytes the network has brought this app so far; the same number for ever where Android does not count them. */
+    internal var receivedBytes: () -> Long = { android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()) }
+    /** Those at the stall watch's last look; -1: not counted yet (Android is asked only while a stream stands). */
+    private var stallBytes = -1L
     private var stallShown = false
 
     /** The viewer's timing offsets, kept on this device (see [Offsets]). */
@@ -1659,14 +1663,20 @@ class PlayerSession(
             if (stallShown) { stallShown = false; if (osd == LOST_CONNECTION) flashOsd(null) }
             stallWatch.reset()
             stallCacheEnd = player.cacheEndSeconds()
+            stallBytes = -1
             return
         }
-        // Something came in: the read-ahead's end moved since the last look. (Not mpv's
-        // cache-speed: it is worked out when a read returns, and a read that waits on a dead
-        // connection leaves it at what the last second brought.)
+        // Something came in: the read-ahead's end moved since the last look, or the app was sent
+        // enough bytes. The end stands while mpv reads what lies before the place it was sent to
+        // and throws it away: 8-9 s of a heavy file at 3 Mbit/s, which was taken for a dead
+        // stream and opened again, from the start of the same reading, for ever. (mpv's own
+        // cache-speed does not tell: it is worked out when a read returns, and stood for 4 s on
+        // end in that reading, as it stands on a dead connection.)
         val end = player.cacheEndSeconds()
-        val receiving = end != null && end != stallCacheEnd
+        val bytes = receivedBytes()
+        val receiving = (end != null && end != stallCacheEnd) || (stallBytes >= 0 && bytes - stallBytes >= StallWatch.RECEIVING_BYTES)
         stallCacheEnd = end
+        stallBytes = bytes
         if (stallWatch.tick(receiving) != StallWatch.Act.Ask) return
         scope.launch {
             val up = app.api.reachable()
