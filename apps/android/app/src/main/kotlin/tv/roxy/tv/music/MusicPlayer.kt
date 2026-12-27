@@ -41,10 +41,12 @@ data class NowPlaying(
 /**
  * What the player says of itself, as the pages take it. [track]: the song its current item
  * is (null: none, or one the app does not know). It is "loading" while it is meant to play
- * and is still fetching: a paused player that buffers is paused, not loading.
+ * and is still fetching: a paused player that buffers is paused, not loading. So is a player
+ * that gave up on the song and is about to try it again, or to go on ([Recovery]): shown as
+ * paused then, its button said Play over music that went on by itself a moment later.
  */
 fun nowPlaying(track: MusicTrack?, isPlaying: Boolean, playWhenReady: Boolean, state: Int, index: Int, count: Int, shuffled: Boolean = false, repeat: Repeat = Repeat.Off, from: PlayedFrom? = null): NowPlaying =
-    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && state == Player.STATE_BUFFERING, index = index, count = count, shuffled = shuffled, repeat = repeat, from = from)
+    NowPlaying(track = track, playing = isPlaying, loading = playWhenReady && track != null && (state == Player.STATE_BUFFERING || state == Player.STATE_IDLE), index = index, count = count, shuffled = shuffled, repeat = repeat, from = from)
 
 /**
  * What a queue counts as started from once the player is in [state]. A queue that has
@@ -260,6 +262,8 @@ class MusicPlayer(
 
     private fun empty() {
         controller?.run {
+            // (Paused as well: an emptied player still "meant to play" would be so for the next queue it is handed.)
+            pause()
             stop()
             clearMediaItems()
         }
@@ -389,7 +393,8 @@ class MusicPlayer(
     /** Play when it is paused, pause when it plays. A queue that ran out starts over at the song it is on. */
     fun toggle() = withController { c ->
         when {
-            c.playWhenReady && c.playbackState != Player.STATE_ENDED && c.playbackState != Player.STATE_IDLE -> c.pause()
+            // (Idle too: given up on and about to be tried again, or the server being asked. It is shown as loading: a press is Pause.)
+            c.playWhenReady && c.playbackState != Player.STATE_ENDED -> c.pause()
             else -> {
                 if (c.playbackState == Player.STATE_IDLE) c.prepare()
                 if (c.playbackState == Player.STATE_ENDED) c.seekTo(c.currentMediaItemIndex, 0L)
@@ -670,9 +675,19 @@ class MusicPlayer(
     private var autoplayAgainAt = 0L // after a server that did not answer (elapsedRealtime)
     private val autoplayAgain = Runnable { autoplayAtTheEnd() }
 
-    /** Whether autoplay is to put songs at the end of [q] now: its last song plays (or is meant to), nothing follows it. */
+    /** Since when the queue stands played to its end (elapsedRealtime; 0: it does not). */
+    private var endedAt = 0L
+
+    /**
+     * Whether autoplay is to put songs at the end of [q] now: its last song plays (or is
+     * meant to), nothing follows it. A queue that ended a while ago is over: with the server
+     * away (songs kept on the phone, on a flight) it was asked every half a minute without
+     * end, and when it answered, hours later, the music began again out of nowhere (music
+     * audit 2026-12-27, MA-8).
+     */
     private fun autoplayWanted(q: PlayQueue, p: Player?): Boolean =
-        q.index >= 0 && q.index == q.entries.lastIndex && repeat == Repeat.Off && restoredAt == null && p?.playWhenReady == true && autoplay()
+        q.index >= 0 && q.index == q.entries.lastIndex && repeat == Repeat.Off && restoredAt == null && p?.playWhenReady == true && autoplay() &&
+            (endedAt == 0L || android.os.SystemClock.elapsedRealtime() - endedAt < AUTOPLAY_GOES_ON_MS)
 
     /**
      * YouTube Music's autoplay (the owner: "yt music keeps music going by playing similar
@@ -782,6 +797,7 @@ class MusicPlayer(
 
     /** The pages are told what the player says of itself. */
     private fun tell(p: Player) {
+        if (p.playbackState != Player.STATE_ENDED) endedAt = 0L else if (endedAt == 0L) endedAt = android.os.SystemClock.elapsedRealtime()
         // Until the player has taken the queue kept from earlier, that queue is what the pages see.
         if (restoredAt != null) return
         // The player moved on by itself: the queue follows. (While the queue is being put
@@ -802,13 +818,17 @@ class MusicPlayer(
 
     private fun say(p: Player? = controller) {
         val q = _queue.value
-        _now.value = if (p == null) _now.value.copy(track = q.current?.track, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
+        // (A queue put back and not handed to the player yet is paused, whatever the player says of the one before it.)
+        _now.value = if (p == null || restoredAt != null) _now.value.copy(track = q.current?.track, index = q.index, count = q.entries.size, shuffled = q.shuffled, repeat = repeat, from = from)
         else nowPlaying(q.current?.track, p.isPlaying, p.playWhenReady, p.playbackState, q.index, q.entries.size, q.shuffled, repeat, from)
     }
 
     private companion object {
         /** How long the player and the queue may hold other songs (a change on its way) before they are put back together. */
         const val MEND_AFTER_MS = 2_000L
+
+        /** How long after the queue's end autoplay's songs may still come, for the music to go on with them by itself. */
+        const val AUTOPLAY_GOES_ON_MS = 60_000L
 
         /** How many songs autoplay asks for, and puts at most (some are in the queue already). */
         const val AUTOPLAY_ASKED = 40

@@ -8,8 +8,12 @@ sealed interface Step {
     /** The server is not answering: back to [at], paused, to go on from there when it answers again. */
     data class Wait(val at: Stalled) : Step
 
-    /** The network dropped the song and the server is there: this song once more, from where it stood. */
-    data object TryAgain : Step
+    /**
+     * The network dropped the song and the server is there: this song once more, from where
+     * it stood, [afterMs] from now. [say]: it did not help before, and the listener is told
+     * what the music waits for.
+     */
+    data class TryAgain(val afterMs: Long, val say: Boolean) : Step
 
     /** This song cannot be played and the server is there: say so and play the next one. */
     data object NextSong : Step
@@ -25,18 +29,29 @@ sealed interface Step {
     data class SkipTo(val index: Int, val say: Boolean) : Step
 }
 
-/** What the listener is told while the server is away. */
-const val NOTE_SERVER_AWAY = "The server is not answering. The music goes on when it is back."
+/** What the listener is told while a song the line keeps dropping is tried again. */
+const val NOTE_POOR_LINE = "Poor connection. Trying again…"
+
+/**
+ * How long is waited before each new try of a song the network dropped, the server being
+ * there: five tries, the better part of a minute in all. The server answers a question on a
+ * line that does not carry a song; tried once and passed over, one good song after another
+ * was "could not be played", and the third stopped the music (music audit 2026-12-27, MA-2).
+ */
+val TRY_AGAIN_AFTER_MS = listOf(0L, 2_000L, 5_000L, 10_000L, 20_000L)
+
+/** What the listener is told while the server is away. (This and what else is said here fits the two lines the bar has for it: BarNoteTest.) */
+const val NOTE_SERVER_AWAY = "Server not answering. The music waits for it."
 
 /** What the listener is told once the music no longer goes on by itself (see [RESUME_WITHIN_MS]). */
-const val NOTE_SERVER_GONE = "The server did not answer for a while. Press Play when it is back."
+const val NOTE_SERVER_GONE = "Server not answering. Press Play to try again."
 
 /**
  * The same with no network at all (offline audit 2026-12-20, OA-6): there is no server to
- * answer on a plane, and "the music goes on when it is back" was not true there. What still
+ * answer on a plane, and "the music waits for it" was not true there. What still
  * plays is said instead.
  */
-const val NOTE_NO_NETWORK = "No network connection. Songs on this phone still play."
+const val NOTE_NO_NETWORK = "No network. Songs on this phone still play."
 
 /** What the listener is told while the music waits for the server, with a network ([hasNetwork]) or none. */
 fun noteServerAway(hasNetwork: Boolean): String = if (hasNetwork) NOTE_SERVER_AWAY else NOTE_NO_NETWORK
@@ -75,10 +90,10 @@ const val RESUME_WITHIN_MS = 9 * 60_000L
  * the artist after Play was pressed and the music played again, song after song (error audit
  * 2026-12-20, PM-3; the six-area L5 fix cleared only the other one).
  */
-fun serverNote(note: String?): Boolean = note == NOTE_SERVER_AWAY || note == NOTE_SERVER_GONE || note == NOTE_NO_NETWORK
+fun serverNote(note: String?): Boolean = note == NOTE_POOR_LINE || note == NOTE_SERVER_AWAY || note == NOTE_SERVER_GONE || note == NOTE_NO_NETWORK
 
-/** What the listener is told of a song that was passed over, and for how long. */
-fun noteCouldNotPlay(title: String?): String = if (title.isNullOrBlank()) "That song could not be played." else "\"$title\" could not be played."
+/** What the listener is told of a song that was passed over, and for how long. (What happened first: a long title is cut on the bar, not that.) */
+fun noteCouldNotPlay(title: String?): String = if (title.isNullOrBlank()) "That song could not be played." else "Could not play \"$title\"."
 const val NOTE_SHOWN_MS = 6_000L
 
 /**
@@ -97,9 +112,10 @@ const val NOTE_SHOWN_MS = 6_000L
  * is instead of racing through the whole queue; Play then tries that song again.
  *
  * One thing is the phone's own. A phone changes network under a song (out of the door, off
- * the Wi-Fi): the player then gives up on a song that is fine, and the server answers a
- * moment later on the new network. Such a song is tried once more from where it stood
- * before it is taken for one that cannot be played.
+ * the Wi-Fi), or is on a line that drops everything longer than a word: the player then
+ * gives up on a song that is fine, while the server answers when it is asked. Such a song is
+ * tried again from where it stood, at once and then after longer and longer waits
+ * ([TRY_AGAIN_AFTER_MS]), before it is taken for one that cannot be played.
  *
  * And one more, for songs kept on the phone (offline audit 2026-12-20, OM-1): with the
  * server away, a queue that holds songs kept on the phone after the one that failed goes on
@@ -117,8 +133,9 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
     /** When the player stopped to wait for the server (null: it is not waiting). */
     private var waitingSince: Long? = null
 
-    /** The song that was tried once more already (its place in the queue and its id). */
-    private var retried: Pair<Int, String>? = null
+    /** The song that is tried again, and how often it was. */
+    private var tried: String? = null
+    private var tries = 0
 
     /** The places passed on to since a song last sounded: a kept song that fails too is not gone round to again and again. */
     private val skippedTo = HashSet<Int>()
@@ -131,7 +148,7 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
         failures = 0
         stalled = null
         resumeWhenBack = false
-        retried = null
+        tried = null
         waitingSince = null
         skippedTo.clear()
     }
@@ -151,9 +168,12 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
      */
     fun gaveUp(index: Int, id: String, positionMs: Long, playing: Boolean, serverThere: Boolean, hasOther: Boolean, network: Boolean = false, nextKept: Int? = null): Step {
         if (serverThere) saidSkipping = false
+        // Paused only because it waits for the server: another song gone to meanwhile (Next) that fails as the server comes
+        // back is still music that is to go on (it was "could not be played", and stopped).
+        val meant = playing || resumeWhenBack && waits()
         // Away, with a song on the phone further on: on to it, if the music was meant to play (a paused player waits, and
         // goes on to it when Play is pressed). Not where it went already with nothing sounding since (a kept copy that fails too).
-        if (!serverThere && playing && nextKept != null && nextKept != index && skippedTo.add(nextKept)) {
+        if (!serverThere && meant && nextKept != null && nextKept != index && skippedTo.add(nextKept)) {
             failures = 0
             stalled = null
             resumeWhenBack = false
@@ -170,12 +190,15 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
             if (waitingSince == null) waitingSince = now()
             return Step.Wait(at)
         }
-        if (network && playing && retried != index to id) {
-            retried = index to id
-            return Step.TryAgain
+        if (network && meant) {
+            if (tried != id) tries = 0
+            tried = id
+            if (tries < TRY_AGAIN_AFTER_MS.size) return Step.TryAgain(TRY_AGAIN_AFTER_MS[tries], say = tries > 0).also { tries++ }
         }
+        // Not the network's doing, or it was tried enough: were it to come round again, it is tried anew.
+        tried = null
         failures++
-        return if (playing && hasOther && failures < most) Step.NextSong else Step.Stop
+        return if (meant && hasOther && failures < most) Step.NextSong else Step.Stop
     }
 
     /**
@@ -184,13 +207,17 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
      * asked of the server for it.
      */
     fun stillWaiting(): Boolean {
-        val since = waitingSince ?: return false
-        if (now() - since < RESUME_WITHIN_MS) return true
+        if (waits()) return true
         resumeWhenBack = false
         return false
     }
 
-    /** A video was opened while the server is waited for: the music does not go on by itself any more (it waits for Play, as after any video). */
+    private fun waits(): Boolean = waitingSince?.let { now() - it < RESUME_WITHIN_MS } == true
+
+    /**
+     * The music does not go on by itself any more: a video was opened while the server is
+     * waited for (it waits for Play, as after any video), or Pause was pressed.
+     */
     fun giveWay() {
         resumeWhenBack = false
         waitingSince = null
@@ -208,6 +235,35 @@ class Recovery(private val most: Int = 3, private val now: () -> Long = { System
         return stalled
     }
 }
+
+/**
+ * Whether a song that is waited for has stopped coming: a server that hangs, a line that
+ * drops everything without closing anything. The player itself waits for its connection's
+ * own limit, half a minute each time and four times over, and says "loading" all the while
+ * (music audit 2026-12-27, MA-3; the web's player looks into it after the same time: STALL_MS
+ * in apps/web/src/music/player.ts). A song that does come, however slowly, is not taken for
+ * one: what counts is that nothing more of it arrived.
+ */
+class SongStall(private val now: () -> Long) {
+    private var was: Pair<String, Long>? = null
+    private var since = 0L
+
+    /** Asked every second of a song that is meant to play. [waiting]: it is and does not sound. [bufferedMs]: how far it has come. True: look into it (said once, and watched anew from then). */
+    fun look(waiting: Boolean, id: String?, bufferedMs: Long): Boolean {
+        val at = if (waiting && id != null) id to bufferedMs else null
+        if (at == null || at != was) {
+            was = at
+            since = now()
+            return false
+        }
+        if (now() - since < SONG_STALL_MS) return false
+        was = null
+        return true
+    }
+}
+
+/** How long nothing more of a song may arrive while it is waited for. */
+const val SONG_STALL_MS = 15_000L
 
 /**
  * The place of the first song after [from] in a queue of [count] songs that is on the

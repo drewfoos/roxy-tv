@@ -37,7 +37,8 @@ class SongStreamsTest {
     private val mp3 = MusicTrack(id = "m", container = "mp3", codec = "mp3", bitrate = 320_000)
     private val aac = MusicTrack(id = "a", container = "m4a", codec = "aac", bitrate = 256_000)
     private val bigMp3 = MusicTrack(id = "b", container = "mp3", codec = "mp3", bitrate = 320_000)
-    private val songs = listOf(flac, mp3, aac, bigMp3).associateBy { it.id }
+    private val thin = MusicTrack(id = "t", container = "ogg", codec = "opus", bitrate = 70_000)
+    private val songs = listOf(flac, mp3, aac, bigMp3, thin).associateBy { it.id }
 
     private var metered = false
     private var quality = MOBILE_QUALITY_AT_FIRST
@@ -62,6 +63,46 @@ class SongStreamsTest {
         assertEquals("http://roxy:8097/v1/music/tracks/f/stream", open("f").toString())
         assertEquals("frames", open("m").getQueryParameter("seek"))
         assertNull(open("a").query)
+    }
+
+    /** MA-9: on Wi-Fi every song was sent as it is, however slowly it came. */
+    @Test fun aSongTheLineIsTooSlowForIsAskedForLighterAndSoAreTheNext() {
+        open("f")
+        assertTrue(streams.tooSlow("f", 0.6))
+        assertTrue(streams.lighter)
+        assertEquals("the opening in the middle of it is of the lighter one too", "256", open("f", at = 5_000).getQueryParameter("bitrate"))
+        assertEquals("an MP3 at 320 fits what the line carries", "frames", open("m").getQueryParameter("seek"))
+        // The lighter one is too much as well.
+        open("f")
+        assertTrue(streams.tooSlow("f", 0.7))
+        assertEquals("128", open("f").getQueryParameter("bitrate"))
+        assertEquals("128", open("m").getQueryParameter("bitrate"))
+        // Mobile data's own setting, where that is lighter still.
+        metered = true; quality = "96"
+        assertEquals("96", open("f").getQueryParameter("bitrate"))
+        clock += LINE_LIMIT_MS
+        metered = false
+        assertFalse(streams.lighter)
+        assertNull("as it is again", open("f").query)
+    }
+
+    @Test fun whatCannotBeHadLighterIsNotOpenedAgain() {
+        assertFalse("nothing was opened", streams.tooSlow("f", 0.5))
+        kept["f"] = folder.newFile()
+        open("f")
+        assertFalse("it plays from the phone", streams.tooSlow("f", 0.5))
+        kept.clear()
+        open("f")
+        streams.plainFor("f")
+        open("f")
+        assertFalse("the server could not convert it", streams.tooSlow("f", 0.5))
+        assertFalse(streams.lighter)
+        open("a")
+        repeat(6) { streams.tooSlow("a", 0.3); open("a") }
+        assertEquals("64", open("a").getQueryParameter("bitrate"))
+        assertFalse("nothing lighter there", streams.tooSlow("a", 0.3))
+        open("t")
+        assertFalse("it would be sent as it is all the same", streams.tooSlow("t", 0.3))
     }
 
     @Test fun onMobileDataASongAboveTheQualityChosenComesConverted() {

@@ -107,7 +107,8 @@ class GivesWayTest {
             player.setMediaItems(songs.map { songItem(it, server.url, null) })
             player.prepare(); player.play()
             if (whileAsked) {
-                assertTrue("the player gave up on the song", until(120_000) { player.playerError != null })
+                // (By its own error, or stopped because nothing of the song came for a while: it stands idle either way.)
+                assertTrue("the player gave up on the song", until(120_000) { player.playbackState == Player.STATE_IDLE })
                 assertTrue("and the server is only being asked", player.playWhenReady)
                 meanwhile(app.musicPlayer, player)
             }

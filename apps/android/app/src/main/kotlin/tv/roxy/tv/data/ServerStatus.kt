@@ -130,6 +130,20 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
         }
     }
 
+    /**
+     * Asks now whether the server answers, for what has to know before it goes on (the music's
+     * player, about a song that failed), and the whole app goes by the answer: calls are let
+     * through again, or not. Asked past this, the server was "there" to the music while every
+     * call it made was still refused unsent on the look before, and two good songs were passed
+     * over as "could not be played" as the line came back (music audit 2026-12-27, MA-1).
+     */
+    suspend fun look(): Boolean {
+        val answers = api.reachable()
+        gate.looked(answers)
+        if (answers) markUp() else markDown()
+        return answers && _online.value
+    }
+
     /** The probe is waiting for its next look (main thread only). */
     private var resting = false
 

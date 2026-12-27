@@ -12,7 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Which bytes a song is fetched as. The player's items name the song's plain stream
  * (MusicPlayer.songItem); each time the player opens one, [SongStreams] says what is read
  * instead: the copy kept on the phone; on mobile data, a conversion at the quality chosen
- * for it; an MP3 with its seek table in front (?seek=frames); or the file as it is.
+ * for it; an MP3 with its seek table in front (?seek=frames); or the file as it is. And on
+ * any line that turns out too slow for the song (SlowLine.kt), a conversion it does carry.
  */
 
 /** The file as it is. */
@@ -90,7 +91,10 @@ class SongStreams(
     /** The quality chosen for mobile data. */
     private val quality: () -> String,
     private val now: () -> Long = android.os.SystemClock::elapsedRealtime,
+    /** The way to the server ("tailscale mobile"): what is found out about one says nothing of another. */
+    private val way: () -> String = { "" },
 ) {
+    private val limit = LineLimit(now, way)
     /** What each song was opened as at its last start. */
     private val chosen = ConcurrentHashMap<String, Uri>()
     private val plainSince = ConcurrentHashMap<String, Long>()
@@ -107,14 +111,35 @@ class SongStreams(
     private fun choose(id: String, plain: Uri): Uri {
         kept(id)?.let { return Uri.fromFile(it) }
         val t = trackOf(id) ?: return plain
-        val plainOnly = plainSince[id]?.let { now() - it < PLAIN_ONLY_MS } == true
-        val c = if (plainOnly || !metered()) null else conversionFor(t, quality())
+        val c = if (plainOnly(id)) null else conversionFor(t, lighterOf(if (metered()) quality() else QUALITY_ORIGINAL, limit.kbps))
         return when {
             c != null -> convertedStream(plain, c)
             isMp3(t) -> framesStream(plain)
             else -> plain
         }
     }
+
+    private fun plainOnly(id: String) = plainSince[id]?.let { now() - it < PLAIN_ONLY_MS } == true
+
+    /**
+     * The song [id] ran dry and comes at [part] of the speed it plays at: from here on songs
+     * are asked for as light as the line carries, for a while ([LineLimit]). True: this one
+     * can be had lighter than it was opened, so it is to be opened again.
+     */
+    fun tooSlow(id: String, part: Double): Boolean {
+        val open = chosen[id] ?: return false
+        val t = trackOf(id) ?: return false
+        if (open.scheme == "file" || plainOnly(id)) return false
+        val has = open.getQueryParameter("bitrate")?.toIntOrNull() ?: Math.round((t.bitrate ?: 0) / 1000.0).toInt()
+        val to = lighterFor(has, part) ?: return false
+        if (conversionFor(t, to.toString()) == null) return false
+        limit.set(to)
+        chosen.remove(id)
+        return true
+    }
+
+    /** Whether songs are asked for lighter than the setting says, for the line's sake. */
+    val lighter: Boolean get() = limit.kbps != null
 
     /** Whether the song [id] was last begun as a conversion. */
     fun converted(id: String): Boolean = chosen[id]?.getQueryParameter("format") != null

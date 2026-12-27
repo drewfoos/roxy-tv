@@ -71,14 +71,26 @@ class RecoveryTest {
         assertEquals(1, r.serverBack()?.index)
     }
 
-    @Test fun aSongTheNetworkDroppedIsTriedOnceMoreBeforeItIsPassedOver() {
+    // Music audit 2026-12-27, MA-2: on a line that answered a question and carried no song, one good song after another was
+    // tried once and passed over as one that "could not be played", and the third stopped the music.
+    @Test fun aSongTheNetworkDroppedIsTriedAgainAfterLongerAndLongerWaitsBeforeItIsPassedOver() {
         val r = Recovery()
-        // The phone left the Wi-Fi under the song; the server answers on the new network.
-        assertEquals(Step.TryAgain, r.fails(3, at = 40_000, network = true))
-        assertEquals("once: a second time it is the song", Step.NextSong, r.fails(3, at = 40_000, network = true))
-        assertEquals("and the next song has a try of its own", Step.TryAgain, r.fails(4, network = true))
+        // At once first (the phone left the Wi-Fi under the song; the server answers on the new network), and nothing is said of that.
+        assertEquals(Step.TryAgain(0, say = false), r.fails(3, at = 40_000, network = true))
+        assertEquals("then after a while each time, and said", TRY_AGAIN_AFTER_MS.drop(1).map { Step.TryAgain(it, say = true) }, TRY_AGAIN_AFTER_MS.drop(1).map { r.fails(3, at = 40_000, network = true) })
+        assertEquals("in the end it is the song", Step.NextSong, r.fails(3, at = 40_000, network = true))
+        assertEquals("and the next song has tries of its own", Step.TryAgain(0, say = false), r.fails(4, network = true))
+        r.fails(4, network = true)
         r.played()
-        assertEquals("as has a song that sounded since", Step.TryAgain, r.fails(4, at = 90_000, network = true))
+        assertEquals("as has a song that sounded since", Step.TryAgain(0, say = false), r.fails(4, at = 90_000, network = true))
+        assertEquals("the waits add up to the better part of a minute", true, TRY_AGAIN_AFTER_MS.sum() in 30_000..60_000)
+    }
+
+    /** The queue changed around the song (one before it was taken out): it is still that song, and its tries go on. */
+    @Test fun aSongTriedAgainIsKnownByItsNameNotItsPlace() {
+        val r = Recovery()
+        r.gaveUp(3, "a", 0, playing = true, serverThere = true, hasOther = true, network = true)
+        assertEquals(Step.TryAgain(TRY_AGAIN_AFTER_MS[1], say = true), r.gaveUp(2, "a", 0, playing = true, serverThere = true, hasOther = true, network = true))
     }
 
     @Test fun onlyTheNetworksDoingIsTriedAgainAndNotForAPausedPlayer() {
@@ -87,9 +99,46 @@ class RecoveryTest {
         assertEquals("with the server away it waits, whatever failed", Step.Wait(Stalled(0, "t0", 0, playing = true)), Recovery().fails(0, serverThere = false, network = true))
     }
 
-    @Test fun aTryThatDidNotHelpDoesNotCountTheSongTwice() {
+    @Test fun triesThatDidNotHelpCountTheSongOnce() {
         val r = Recovery()
-        assertEquals(listOf(Step.TryAgain, Step.NextSong, Step.TryAgain, Step.NextSong, Step.TryAgain, Step.Stop), listOf(0, 0, 1, 1, 2, 2).map { r.fails(it, network = true) })
+        val passed = (0..2).map { song -> repeat(TRY_AGAIN_AFTER_MS.size) { r.fails(song, network = true) }; r.fails(song, network = true) }
+        assertEquals(listOf(Step.NextSong, Step.NextSong, Step.Stop), passed)
+        assertEquals("Play pressed on the song it stopped at: tried anew", Step.TryAgain(0, say = false), r.fails(2, network = true))
+    }
+
+    // MA-4: the music waits for the server, to go on when it is back; Next is pressed on the lock screen meanwhile. The song
+    // gone to was fetched by a player that stood paused, failed as the server came back, and that was the end of the music.
+    @Test fun anotherSongGoneToWhileItWaitsStillGoesOnWhenTheServerIsBack() {
+        var clock = 0L
+        val r = Recovery(now = { clock })
+        r.fails(1, serverThere = false)
+        clock += 60_000
+        assertEquals(Step.TryAgain(0, say = false), r.fails(2, playing = false, network = true))
+        assertEquals("one that cannot be played is passed over", Step.NextSong, r.fails(2, playing = false))
+        // Paused by hand while the server is asked once more: that is a pause.
+        val paused = Recovery(now = { clock })
+        paused.fails(1, serverThere = false)
+        paused.giveWay()
+        assertEquals(Step.Wait(Stalled(1, "t1", 0, playing = false)), paused.fails(1, playing = false, serverThere = false))
+        assertNull(paused.serverBack())
+        // And after the nine minutes nothing starts by itself this way either.
+        val late = Recovery(now = { clock })
+        late.fails(1, serverThere = false)
+        clock += RESUME_WITHIN_MS
+        assertEquals(Step.Stop, late.fails(2, playing = false, network = true))
+    }
+
+    // MA-3: a server that hangs, or a line that drops everything, left the page "loading" for two minutes with no word.
+    @Test fun aSongThatStopsComingIsSeenAfterAWhile() {
+        var clock = 0L
+        val s = SongStall(now = { clock })
+        fun second(buffered: Long, waiting: Boolean = true, id: String = "a"): Boolean { clock += 1_000; return s.look(waiting, id, buffered) }
+        assertEquals("it plays", false, (1..60).any { second(10_000, waiting = false) })
+        assertEquals("it comes, slowly", false, (1..60).any { second(10_000L + it / 10 * 100) })
+        val seen = (1..40).map { second(20_000) }
+        assertEquals("nothing more of it for fifteen seconds: once, and again only after as long", listOf(15, 31), seen.indices.filter { seen[it] })
+        repeat(10) { second(20_000) }
+        assertEquals("another song starts a watch of its own", false, (1..14).any { second(0, id = "b") } || second(0, waiting = false) || (1..14).any { second(0, id = "b") })
     }
 
     @Test fun whatIsTheNetworksDoingAndWhatIsTheSongs() {
@@ -100,7 +149,7 @@ class RecoveryTest {
     }
 
     @Test fun theListenerIsToldWhichSongWasPassedOver() {
-        assertEquals("\"Blue Hour\" could not be played.", noteCouldNotPlay("Blue Hour"))
+        assertEquals("Could not play \"Blue Hour\".", noteCouldNotPlay("Blue Hour"))
         assertEquals("That song could not be played.", noteCouldNotPlay(null))
         assertEquals("That song could not be played.", noteCouldNotPlay(" "))
     }
@@ -209,7 +258,7 @@ class RecoveryTest {
         val body = service.substring(at, service.indexOf("// The music's notification wears", at))
         assertEquals(body, true, "nextKeptIndex(player.mediaItemCount, index, round = player.repeatMode == Player.REPEAT_MODE_ALL) { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }" in body)
         assertEquals(true, "nextKept = nextKept)" in body)
-        assertEquals("on to it from its start, still meant to play", true, Regex("""is Step\.SkipTo -> \{[^}]*player\.seekTo\(step\.index, 0\)\s*player\.prepare\(\)""").containsMatchIn(body))
+        assertEquals("on to it from its start, still meant to play", true, Regex("""is Step\.SkipTo -> \{[^}]*player\.seekTo\(step\.index, 0\)\s*goOn\(\)""").containsMatchIn(body))
         assertEquals("said once, for its own time", true, "if (step.say) say(NOTE_SKIPPING, NOTE_SKIPPING_MS)" in body)
         assertEquals("with no network, its own words", true, "say(noteServerAway(hasNetwork))" in body)
     }

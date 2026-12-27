@@ -42,12 +42,14 @@ import androidx.media3.session.SessionResult
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
@@ -82,6 +84,17 @@ class MusicService : MediaLibraryService() {
 
     /** The server is being asked about a song that failed, or waited for. */
     private var asking: Job? = null
+
+    /** The player gave up on its song and stands idle on it; and it waits to try it again ([Step.TryAgain]). */
+    private var gaveUp = false
+    private var tryingAgain = false
+
+    /** Whether the song that is waited for still comes, and what is done when it does not. */
+    private val stall = SongStall(now = android.os.SystemClock::elapsedRealtime)
+    private var songStalled: () -> Unit = {}
+    private val pace = SongPace(now = android.os.SystemClock::elapsedRealtime)
+    /** The song that plays ran dry and comes at this part of its speed. */
+    private var songTooSlow: (part: Double) -> Unit = {}
 
     /** Follows whether the server answers, for what the player says while it is away. */
     private var serverWatch: Job? = null
@@ -126,6 +139,7 @@ class MusicService : MediaLibraryService() {
             trackOf = { id -> app.musicPlayer.queue.value.entries.firstOrNull { it.track.id == id }?.track },
             metered = { connectivity?.isActiveNetworkMetered == true },
             quality = { app.prefs.musicMobileQuality.value },
+            way = { "${tv.roxy.tv.player.StartTimeline.viaOf(app.api.baseUrl)} ${tv.roxy.tv.player.LineMemory.transport(app)}" },
         )
         val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(this, OkHttpDataSource.Factory(songHttp(app.api.http))), streams::resolve)))
@@ -153,7 +167,7 @@ class MusicService : MediaLibraryService() {
         // The library as a tree, for what browses it through the session (a car's screen): music/Browse.kt.
         val tree = Browse(app.api.music)
         val cover = { art: String -> CoverProvider.uri(packageName, art) }
-        session = MediaLibraryService.MediaLibrarySession.Builder(this, SessionPlayer(player, restarts = told::restarted), object : MediaLibraryService.MediaLibrarySession.Callback {
+        session = MediaLibraryService.MediaLibrarySession.Builder(this, SessionPlayer(player, restarts = told::restarted, gaveUp = { gaveUp }), object : MediaLibraryService.MediaLibrarySession.Callback {
                 override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
                     if (mayControl(controller.packageName, packageName, trusted = controller.isTrusted || session.isMediaNotificationController(controller))) {
                         // What is let in may also read covers (CoverProvider).
@@ -313,6 +327,7 @@ class MusicService : MediaLibraryService() {
             // Within one song: it was dragged to another place. Else the song is left where it
             // stood (its end, or the place a skip found it at), before the next one starts.
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                pace.forget()
                 if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION && old.mediaItemIndex == new.mediaItemIndex && old.periodUid == new.periodUid) told.moved(old.positionMs, new.positionMs)
                 else told.left(old.positionMs)
             }
@@ -346,11 +361,36 @@ class MusicService : MediaLibraryService() {
                 if (serverNote(app.musicPlayer.note.value)) say(null)
             }
 
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_IDLE) gaveUp = false
+            }
+
+            /** The player is paused by what is done here, not by the listener (or a call, or a video). */
+            private var waitsHere = false
+            private fun pauseHere() { waitsHere = true; player.pause(); waitsHere = false }
+
+            /** The song in the player is fetched, and plays: the music was meant to, or only waited for the server. */
+            private fun goOn() {
+                player.prepare()
+                if (!player.playWhenReady) player.play()
+            }
+
+            // Paused while the server was asked, or the song about to be tried again: nothing goes on by itself any more.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // Play, with the server believed away: it is looked at now, as a Retry on a page does. (Else the app refused the
+                // song's call on its look of up to ten seconds before, and the music began that much after the line was back.)
+                if (playWhenReady && !app.server.online.value) app.server.checkSoon()
+                if (playWhenReady || waitsHere) return
+                recovery.giveWay()
+                if (!tryingAgain) return
+                asking?.cancel()
+                asking = null
+                tryingAgain = false
+                if (app.musicPlayer.note.value == NOTE_POOR_LINE) say(null)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
-                val index = player.currentMediaItemIndex
                 val song = player.currentMediaItem ?: return
-                val at = player.currentPosition
-                val playing = player.playWhenReady
                 Timber.w("music: the player gave up on a song (%s)", error.errorCodeName)
                 // A conversion the server could not make (or not now): the song as it is, from where it stood, as the web does.
                 if (conversionRefused(error.errorCode, streams.converted(song.mediaId))) {
@@ -359,18 +399,31 @@ class MusicService : MediaLibraryService() {
                     player.prepare()
                     return
                 }
+                lookInto(networkFault(error.errorCode))
+            }
+
+            /** The player stands idle on a song that failed, or stopped coming ([network]: that is the connection's doing): what now? */
+            private fun lookInto(network: Boolean) {
+                val song = player.currentMediaItem ?: return
+                gaveUp = true
+                tryingAgain = false
+                // Held back by a call (or another app for a moment), the music is not to begin over it: the song that
+                // failed gave the sound up, and one begun now would ask for it anew (MA-5).
+                val held = player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
                 asking?.cancel()
                 asking = app.scope.launch {
-                    val there = app.api.reachable()
+                    val there = app.server.look()
                     // The listener went on to something else while the server was asked.
                     fun stillThere() = session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == song.mediaId
                     if (!stillThere()) return@launch
+                    // (Its place is asked for now: the queue may have been changed around it meanwhile.)
+                    val index = player.currentMediaItemIndex
                     val next = player.nextMediaItemIndex
                     // Away: the next song of the queue that is on the phone, which the music goes on to (OM-1).
                     val nextKept = if (there) null else nextKeptIndex(player.mediaItemCount, index, round = player.repeatMode == Player.REPEAT_MODE_ALL) { app.keptSongs.file(player.getMediaItemAt(it).mediaId) != null }
                     // (Paused while the server was asked, by the listener or for a video: it is not meant to play any more.)
-                    val step = recovery.gaveUp(index, song.mediaId, at, playing && player.playWhenReady, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = networkFault(error.errorCode), nextKept = nextKept)
-                    Timber.i("music: the server is %s: %s", if (there) "there" else "away", step::class.simpleName)
+                    val step = recovery.gaveUp(index, song.mediaId, player.currentPosition, player.playWhenReady && !held, serverThere = there, hasOther = next != C.INDEX_UNSET && next != index, network = network, nextKept = nextKept)
+                    Timber.i("music: the server is %s: %s", if (there) "there" else "away", step) // (its class has no name of its own in a release build)
                     // With no network at all there is no server to blame (OA-6).
                     val hasNetwork = app.server.hasNetwork.value
                     when (step) {
@@ -379,43 +432,73 @@ class MusicService : MediaLibraryService() {
                             // The queue is not changed: when the server is back, the others play when they come round.
                             if (step.say) say(NOTE_SKIPPING, NOTE_SKIPPING_MS)
                             player.seekTo(step.index, 0)
-                            player.prepare()
+                            goOn()
                         }
                         is Step.Wait -> {
                             // Back to where the failing began (songs may have been passed over before the server was known to be away).
                             val to = step.at
                             if (to.index != player.currentMediaItemIndex && to.index < player.mediaItemCount && player.getMediaItemAt(to.index).mediaId == to.id) player.seekTo(to.index, to.positionMs)
-                            player.pause()
+                            pauseHere()
                             say(noteServerAway(hasNetwork))
                             var wait = 3_000L
-                            while (!app.api.reachable()) {
+                            while (!app.server.look()) {
                                 // Too long: it no longer goes on by itself (Recovery.RESUME_WITHIN_MS), and the server is not asked again for it.
                                 if (!recovery.stillWaiting()) {
                                     Timber.i("music: the server stayed away; the music waits for Play")
                                     say(noteServerGone(app.server.hasNetwork.value))
                                     return@launch
                                 }
-                                delay(wait)
+                                // (Sooner when the app hears that it is back: a network that came up is looked at at once.)
+                                withTimeoutOrNull(wait) { app.server.online.first { it } }
                                 wait = (wait * 2).coerceAtMost(30_000)
                             }
                             say(null)
-                            val from = recovery.serverBack() ?: return@launch
-                            if (session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == from.id) {
-                                player.prepare()
+                            recovery.serverBack() ?: return@launch
+                            // From where it stood, or on the song the listener went on to meanwhile (Next on the lock screen).
+                            if (session != null && player.mediaItemCount > 0 && !player.playWhenReady) {
+                                if (player.playbackState == Player.STATE_IDLE) player.prepare()
                                 player.play()
                             }
                         }
-                        Step.TryAgain -> player.prepare()
+                        is Step.TryAgain -> {
+                            if (step.say) say(NOTE_POOR_LINE)
+                            if (step.afterMs > 0) {
+                                tryingAgain = true
+                                delay(step.afterMs)
+                                tryingAgain = false
+                            }
+                            if (stillThere()) goOn()
+                        }
                         Step.NextSong -> {
                             say(noteCouldNotPlay(song.mediaMetadata.title?.toString()), NOTE_SHOWN_MS)
                             player.seekToNextMediaItem()
-                            player.prepare()
+                            goOn()
                         }
                         Step.Stop -> {
                             // Shown paused, on the song: Play tries it again.
                             say(noteCouldNotPlay(song.mediaMetadata.title?.toString()), NOTE_SHOWN_MS)
-                            player.pause()
+                            pauseHere()
                         }
+                    }
+                }
+            }
+
+            init {
+                songStalled = {
+                    Timber.w("music: a song stopped coming")
+                    player.stop()
+                    lookInto(network = true)
+                }
+                songTooSlow = { part ->
+                    val id = player.currentMediaItem?.mediaId
+                    val before = streams.lighter
+                    if (id != null && streams.tooSlow(id, part)) {
+                        Timber.i("music: a song comes at %.2f of its speed: it is asked for lighter", part)
+                        pace.forget()
+                        // (From where it stands: a song stopped keeps its place, and whether it is meant to play.)
+                        player.stop()
+                        player.prepare()
+                        if (!before) say(NOTE_LIGHTER, NOTE_SHOWN_MS)
                     }
                 }
             }
@@ -434,8 +517,15 @@ class MusicService : MediaLibraryService() {
     /** While a song sounds or is meant to: has the play earned its listen, and is it time to say again that it plays. */
     private val everySecond = object : Runnable {
         override fun run() {
-            session?.player?.let { p -> reports?.tick(p.currentPosition, songLength(p.duration, p.mediaMetadata.durationMs)) }
+            val p = session?.player
+            if (p != null) reports?.tick(p.currentPosition, songLength(p.duration, p.mediaMetadata.durationMs))
             main.postDelayed(this, 1000)
+            // (Last: what is done about it may end this looking.)
+            if (p == null) return
+            val waiting = meant(p) && p.playbackState == Player.STATE_BUFFERING
+            pace.look(p.currentMediaItem?.mediaId, p.bufferedPosition)
+            if (stall.look(waiting, p.currentMediaItem?.mediaId, p.bufferedPosition)) songStalled()
+            else if (waiting) pace.part()?.takeIf { it < PACE_ENOUGH }?.let { songTooSlow(it) }
         }
     }
 
@@ -671,15 +761,66 @@ fun browseItem(node: BrowseNode, cover: (String) -> Uri?): MediaItem =
 
 /**
  * The player as the session hands it to whatever works it (the app's pages, the
- * notification, a headset), with the one thing Media3 cannot tell by itself: Previous that
- * starts the song over begins a play of its own ([restarts] is told just before), where a
- * drag back to the start is still the play it was.
+ * notification, a headset), with what Media3 does not do by itself:
+ *  - Next and Previous fetch the song they go to where the player had given up on the one
+ *    before ([gaveUp]);
+ *  - a song started over by Previous, by Next (a queue of one song that repeats) or by its
+ *    own row of the queue begins a play of its own ([restarts] is told just before), as the
+ *    web's does, where a drag back to the start is still the play it was;
+ *  - on the queue's last song with "repeat one" on, Next goes to the first, as the app's own
+ *    button does (Media3 has no next song there: a headset's Next did nothing).
  */
 @OptIn(UnstableApi::class)
-internal class SessionPlayer(player: Player, private val restarts: () -> Unit) : ForwardingPlayer(player) {
+internal class SessionPlayer(player: Player, private val restarts: () -> Unit, private val gaveUp: () -> Boolean = { false }) : ForwardingPlayer(player) {
+    /** For each listener, the one that says after it what may be done here ([getAvailableCommands]) and not what the player under this one says. */
+    private val told = java.util.concurrent.ConcurrentHashMap<Player.Listener, Player.Listener>()
+
     override fun seekToPrevious() {
         if (mediaItemCount > 0 && MusicService.previousStartsOver(currentPosition, hasPreviousMediaItem())) restarts()
-        super.seekToPrevious()
+        other { super.seekToPrevious() }
+    }
+    override fun seekToNext() = if (wraps()) toTheFirst() else other { super.seekToNext() }
+    override fun seekToNextMediaItem() = if (wraps()) toTheFirst() else other { super.seekToNextMediaItem() }
+    override fun seekToPreviousMediaItem() = other { super.seekToPreviousMediaItem() }
+
+    /** (A drag is `seekTo(ms)`: this is a song of the queue gone to.) */
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        if (mediaItemCount > 0 && mediaItemIndex == currentMediaItemIndex && positionMs == 0L) restarts()
+        super.seekTo(mediaItemIndex, positionMs)
+    }
+
+    /** The last song repeats: there is a next one to press for, though the music does not go to it by itself. */
+    private fun wraps() = repeatMode == Player.REPEAT_MODE_ONE && mediaItemCount > 0 && !super.hasNextMediaItem()
+    private fun toTheFirst() = other { seekTo(0, 0L) }
+
+    override fun hasNextMediaItem() = super.hasNextMediaItem() || wraps()
+    override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
+    override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().let {
+        if (wraps()) it.buildUpon().addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM).build() else it
+    }
+    override fun addListener(listener: Player.Listener) {
+        super.addListener(listener)
+        told.getOrPut(listener) {
+            object : Player.Listener {
+                override fun onAvailableCommandsChanged(commands: Player.Commands) = listener.onAvailableCommandsChanged(availableCommands)
+            }
+        }.let { super.addListener(it) }
+    }
+    override fun removeListener(listener: Player.Listener) {
+        super.removeListener(listener)
+        told.remove(listener)?.let { super.removeListener(it) }
+    }
+
+    /**
+     * Another song is gone to. A player that gave up on its song stands idle, and Next only
+     * moved it: from the lock screen, a headset or a car nothing was fetched, and the music
+     * that was to go on when the server is back never did (music audit 2026-12-27, MA-4). (One
+     * that was only handed a queue stays idle until Play: see MusicPlayer.handOver.)
+     */
+    private fun other(go: () -> Unit) {
+        val again = gaveUp() && playbackState == Player.STATE_IDLE
+        go()
+        if (again && mediaItemCount > 0) prepare()
     }
 }
 

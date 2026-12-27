@@ -212,8 +212,9 @@ fun MusicBar(
                 Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover, modifier = Modifier.testTag("music-bar-cover"))
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    // What the player has to say (a song passed over, the server away) takes the artist's line while it is said.
-                    if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
+                    // What the player has to say (a song passed over, the server away) takes the artist's line while it is said, and one
+                    // more under it: on one, "Slow connection. Playing a…" was all there was to read (seen on the emulator, 2026-12-27).
+                    if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
                     else Text(track.artist, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 RoundButton(MusicIcons.Previous, "Previous song", 42.dp, tag = "music-bar-previous", tint = look.mid, onClick = hands.previous)
