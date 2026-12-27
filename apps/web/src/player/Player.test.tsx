@@ -667,6 +667,7 @@ describe('Player', () => {
       await mount(tall('a', 1080, 1500))
       click(host.querySelector('[aria-label="Settings"]'))
       expect([...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.textContent)).toEqual([
+        'AutoThe best your connection has room for',
         '1080p (Original)1.5 Mbit/s, the file as it is',
         '720pUp to 1.2 Mbit/s',
         '480pUp to 0.6 Mbit/s',
@@ -691,7 +692,7 @@ describe('Player', () => {
     }
     const listed = () => {
       click(host.querySelector('[aria-label="Settings"]'))
-      const rows = [...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.querySelector('b')?.textContent)
+      const rows = [...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.querySelector('b')?.textContent).slice(1) // (Auto)
       click(host.querySelector('[aria-label="Settings"]'))
       return rows
     }
@@ -732,7 +733,7 @@ describe('Player', () => {
     describe('a file this browser cannot play', () => {
       const hints = () => {
         click(host.querySelector('[aria-label="Settings"]'))
-        const out = [...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.querySelector('small')?.textContent)
+        const out = [...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.querySelector('small')?.textContent).slice(1) // (Auto)
         click(host.querySelector('[aria-label="Settings"]'))
         return out
       }

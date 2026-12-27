@@ -2,12 +2,12 @@
 // set in its DataStore; neither syncs to the server). One listener set so pages and the
 // player re-render on change, and a one-time migration of the old `roxy.autoplay` key.
 import { useSyncExternalStore } from 'react'
-import { CONVERSIONS, rateLabel, streamKbps, type Quality } from '../player/quality'
+import { CONVERSIONS, rateLabel, streamKbps, type QualityChoice } from '../player/quality'
 import { session } from './session'
 
 export type SubMode = 'signs' | 'foreign' | 'full' | 'none'
-/** The qualities the web player can be given (its own menu and the apps offer the same): the file as it is, or a conversion lighter than it. */
-export type QualityPref = Quality
+/** The qualities the web player can be given (its own menu and the apps offer the same): what the line has room for, the file as it is, or a conversion lighter than it. */
+export type QualityPref = QualityChoice
 
 export interface Prefs {
   /** ISO 639-2 of the audio to pick when a title has more than one. */
@@ -22,7 +22,7 @@ export interface Prefs {
   autoplay: boolean
 }
 
-export const DEFAULT_PREFS: Prefs = { audioLang: 'eng', subLang: 'eng', subMode: 'full', quality: 'original', autoSkip: false, skipWindowSec: 20, autoplay: true }
+export const DEFAULT_PREFS: Prefs = { audioLang: 'eng', subLang: 'eng', subMode: 'full', quality: 'auto', autoSkip: false, skipWindowSec: 20, autoplay: true }
 
 export const SUB_MODES: { id: SubMode; label: string; hint: string }[] = [
   { id: 'signs', label: 'Signs & songs with a dub', hint: 'Full subtitles with the original audio; only signs and songs when you watch a dub' },
@@ -32,6 +32,7 @@ export const SUB_MODES: { id: SubMode; label: string; hint: string }[] = [
 ]
 
 export const QUALITY_PREFS: { id: QualityPref; label: string }[] = [
+  { id: 'auto', label: 'Auto (the best your connection has room for)' },
   { id: 'original', label: 'Best (the file as it is)' },
   // A ceiling: a file that takes no more of the line plays as it is (the player's `played`),
   // so 4K and 1440p change something for very heavy files only.
@@ -49,12 +50,12 @@ export const SKIP_WINDOWS: { id: number; label: string }[] = [
 
 /**
  * A saved quality as one of the choices. The settings page used to save a picked height as
- * text ("720"), which the player took for no choice at all, and "Best" picked after a
- * height as nothing (null): both are read as what was meant.
+ * text ("720"), which the player took for no choice at all: it is read as what was meant.
+ * What is no choice is Auto.
  */
 export function qualityPref(saved: unknown): QualityPref {
-  if (typeof saved !== 'number' && typeof saved !== 'string') return 'original'
-  return QUALITY_PREFS.find((q) => String(q.id) === String(saved))?.id ?? 'original'
+  if (typeof saved !== 'number' && typeof saved !== 'string') return 'auto'
+  return QUALITY_PREFS.find((q) => String(q.id) === String(saved))?.id ?? 'auto'
 }
 
 // KEY alone is the set this browser had before each profile got its own
@@ -62,6 +63,12 @@ export function qualityPref(saved: unknown): QualityPref {
 // lost their settings, and a login with no profile picked still uses it.
 const KEY = 'roxy.prefs'
 const keyFor = (profile: string | null) => (profile ? `${KEY}.${profile}` : KEY)
+/**
+ * What a saved set was saved as (`v` in it). 4 (2026-12-26): the quality starts at Auto. The
+ * default was "Best" before, and every save carried it, so one of before is read as Auto (at
+ * home that is the file itself too).
+ */
+const SAVED_AS = 4
 const listeners = new Set<() => void>()
 let cached: Prefs | undefined
 let cachedFor: string | null = null // the profile `cached` belongs to
@@ -73,9 +80,15 @@ function read(): Prefs {
   try {
     const own = profile ? localStorage.getItem(keyFor(profile)) : null
     const raw = own ?? localStorage.getItem(KEY)
-    if (raw) p = { ...p, ...(JSON.parse(raw) as Partial<Prefs>) }
+    let savedAs = SAVED_AS
+    if (raw) {
+      const { v, ...saved } = JSON.parse(raw) as Partial<Prefs> & { v?: number }
+      p = { ...p, ...saved }
+      savedAs = v ?? 1
+    }
     else if (localStorage.getItem('roxy.autoplay') === 'off') p.autoplay = false
     p.quality = qualityPref(p.quality)
+    if (savedAs < 4 && p.quality === 'original') p.quality = 'auto'
     // Defaults that changed: every save stores the whole set, so a save made before carried
     // the old default. v2 (2026-10-28): full subtitles. v3 (2026-11-08): the Skip button
     // stays 20 s, not 15 (a saved 15 was the old default; any other choice is kept).
@@ -85,7 +98,7 @@ function read(): Prefs {
       if (v < 2) p.subMode = 'full'
       if (p.skipWindowSec === 15) p.skipWindowSec = 20
       localStorage.setItem('roxy.prefs.v', '3')
-      if (raw) localStorage.setItem(KEY, JSON.stringify(p))
+      if (raw) localStorage.setItem(KEY, JSON.stringify({ ...p, v: SAVED_AS }))
     }
   } catch {
     /* defaults */
@@ -105,7 +118,7 @@ export const prefs = {
   set(patch: Partial<Prefs>) {
     cached = { ...read(), ...patch }
     try {
-      localStorage.setItem(keyFor(cachedFor), JSON.stringify(cached))
+      localStorage.setItem(keyFor(cachedFor), JSON.stringify({ ...cached, v: SAVED_AS }))
     } catch {
       /* private mode */
     }

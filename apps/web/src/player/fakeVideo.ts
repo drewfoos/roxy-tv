@@ -15,12 +15,17 @@
 //  - a stream from the server is a pipe: Chrome can seek nowhere in it but to its start,
 //    Firefox anywhere in what it has;
 //  - a piped stream that breaks off plays what there is of it; Chrome jumps to the length in
-//    its header then, and both pause and end.
+//    its header then, and both pause and end;
+//  - Chrome says of a pipe that 2.4 s of it are here (what its decoder holds), whatever it
+//    has read; that it has all it wants for now it says by networkState (idle);
+//  - Firefox stands with a second or five of the film there, to gather more, and its
+//    readyState stays at 4 meanwhile.
 //
 // Nothing comes from the "network" by itself: a test says when the header is in, when there
 // is a picture, when time passes, and lets the events out (`say`).
 
 type Kind = 'file' | 'piped' | 'none'
+export const CHROME_TELLS_SEC = 2.4
 
 export class FakeVideo {
   static browser: 'chrome' | 'firefox' = 'chrome'
@@ -45,6 +50,10 @@ export class FakeVideo {
   error: { code: number } | null = null
   /** How far there is data, on the stream's own clock. */
   loaded = 0
+  /** Firefox: it stands to gather more, and says that it has enough to play on. */
+  gathers = false
+  /** The browser is reading (networkState); a test says when it has its fill. */
+  reads = true
   /** The length the stream's header says. */
   duration = 0
   /** Nothing more comes of it (see cut). */
@@ -56,6 +65,10 @@ export class FakeVideo {
 
   constructor(readonly el: HTMLMediaElement) {}
 
+  /** How far the browser says it has data. */
+  get told(): number {
+    return this.kind === 'piped' && FakeVideo.browser === 'chrome' ? Math.min(this.loaded, this.t + CHROME_TELLS_SEC) : this.loaded
+  }
   get kind(): Kind {
     if (!this.src) return 'none'
     return /\/(remux|transcode)\?/.test(this.src) ? 'piped' : 'file'
@@ -110,6 +123,7 @@ export class FakeVideo {
     this.rate = 1
     this.error = null
     this.loaded = 0
+    this.reads = true
     this.duration = 0
     this.over = false
     if (had) for (const e of ['abort', 'emptied', 'timeupdate']) this.add(e)
@@ -195,7 +209,7 @@ export class FakeVideo {
   /** Time passes: a time update every quarter of a second, as far as there is data. */
   pass(sec: number) {
     this.say() // (what it has to say takes milliseconds, not a quarter of a second)
-    for (let left = sec; left > 1e-9 && !this.paused && this.readyState >= 3 && !this.ended; left -= 0.25) {
+    for (let left = this.gathers ? 0 : sec; left > 1e-9 && !this.paused && this.readyState >= 3 && !this.ended; left -= 0.25) {
       this.t = Math.min(this.loaded, this.t + 0.25 * this.rate)
       this.add('timeupdate')
       if (this.duration > 0 && this.t >= this.duration - 1e-9) {
@@ -275,7 +289,8 @@ export class FakeVideo {
       duration: { get() { return get(this).duration || NaN } },
       error: { get() { return get(this).error } },
       playbackRate: { get() { return get(this).rate }, set(x: number) { get(this).rate = x } },
-      buffered: { get() { const f = get(this); return range(0, f.loaded > 0 ? f.loaded : null) } },
+      buffered: { get() { const f = get(this); return range(0, f.loaded > 0 ? f.told : null) } },
+      networkState: { get() { const f = get(this); return f.src === '' ? 0 : f.error ? 3 : f.reads ? 2 : 1 } },
       seekable: { get() { const f = get(this); return range(0, f.readyState < 1 ? null : f.kind === 'file' ? f.duration : FakeVideo.browser === 'chrome' ? 0 : f.loaded) } },
       src: { get() { return get(this).src }, set(x: string) { get(this).open(x) } },
     }

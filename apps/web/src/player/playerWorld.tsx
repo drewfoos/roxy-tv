@@ -17,7 +17,7 @@ import { DURATION, keyframe, server } from './fakeServer'
 import { FakeVideo } from './fakeVideo'
 import { placeSaves } from './placeSaves'
 
-export function episode(id: string, o: { at?: number; codec?: string; segments?: MediaSegment[] } = {}): Item {
+export function episode(id: string, o: { at?: number; codec?: string; segments?: MediaSegment[]; /** What the file takes, in kb/s (not said without it). */ kbps?: number } = {}): Item {
   const streams: MediaStream[] = [
     { index: 0, type: 'video', codec: 'h264', width: 1920, height: 1080 },
     { index: 1, type: 'audio', codec: o.codec ?? 'aac', language: 'jpn' },
@@ -28,7 +28,7 @@ export function episode(id: string, o: { at?: number; codec?: string; segments?:
     type: 'episode',
     title: id,
     userData: { positionMs: (o.at ?? 0) * 1000, played: false, isFavorite: false },
-    mediaSources: [{ id: 'src-' + id, durationMs: DURATION * 1000, streams, segments: o.segments ?? [{ type: 'intro', startMs: 0, endMs: 90_000 }] }],
+    mediaSources: [{ id: 'src-' + id, durationMs: DURATION * 1000, size: o.kbps && (o.kbps * 1000 * DURATION) / 8, streams, segments: o.segments ?? [{ type: 'intro', startMs: 0, endMs: 90_000 }] }],
   } as Item
 }
 
@@ -155,7 +155,11 @@ export const press = async (el: Element | null | undefined) => {
   act(() => { (el as HTMLElement).click() })
   await settle()
 }
-const row = (name: string) => [...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.includes(name))
+// (By its own words first: "Auto" is a quality, and the beginning of "Autoplay Next".)
+const row = (name: string) => {
+  const rows = [...host.querySelectorAll('.panel__row')]
+  return rows.find((b) => [...b.querySelectorAll('span, b')].some((s) => s.textContent === name)) ?? rows.find((b) => b.textContent?.includes(name))
+}
 export const pick = async (menu: 'Settings' | 'Playback speed' | 'Audio and subtitles', name: string) => {
   await press(host.querySelector(`[aria-label="${menu}"]`))
   await press(row(name))

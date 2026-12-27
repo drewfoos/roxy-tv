@@ -61,7 +61,7 @@ describe('prefs: each profile has its own', () => {
     expect(prefs.get().audioLang).toBe('eng')
     prefs.set({ quality: 720 })
     session.update({ profileId: 'p1', profileName: 'Drew' })
-    expect(prefs.get()).toMatchObject({ subMode: 'none', audioLang: 'jpn', quality: 'original' })
+    expect(prefs.get()).toMatchObject({ subMode: 'none', audioLang: 'jpn', quality: 'auto' })
   })
 
   it('survives a reload', async () => {
@@ -122,20 +122,29 @@ describe('prefs: the saved video quality', () => {
   it('reads a height saved as text as that height', async () => {
     localStorage.setItem('roxy.prefs', JSON.stringify({ quality: '720' }))
     expect((await load()).quality).toBe(720)
-    const { played } = await import('../player/quality')
-    expect(played((await load()).quality, 'prefs', true, 1080, 6500)?.id).toBe(720)
   })
-  it('reads nothing, or something that is not a choice, as Best', async () => {
+  it('reads nothing, or something that is not a choice, as Auto', async () => {
     for (const saved of [null, 'NaN', 999, '72p', {}, '']) {
       localStorage.setItem('roxy.prefs', JSON.stringify({ quality: saved }))
-      expect((await load()).quality, JSON.stringify(saved)).toBe('original')
+      expect((await load()).quality, JSON.stringify(saved)).toBe('auto')
     }
   })
   it('keeps a quality saved the right way', async () => {
     localStorage.setItem('roxy.prefs', JSON.stringify({ quality: 1080 }))
     expect((await load()).quality).toBe(1080)
-    localStorage.setItem('roxy.prefs', JSON.stringify({ quality: 'original' }))
-    expect((await load()).quality).toBe('original')
+  })
+  // Every save carries the whole set, so a "Best" of before is the old default as a rule.
+  it('starts at Auto; a Best saved before there was one is Auto, one chosen since is kept', async () => {
+    expect((await load()).quality).toBe('auto')
+    localStorage.setItem('roxy.prefs', JSON.stringify({ quality: 'original', autoplay: false }))
+    expect(await load()).toMatchObject({ quality: 'auto', autoplay: false })
+    vi.resetModules()
+    const { prefs } = await import('./prefs')
+    prefs.set({ autoSkip: true })
+    expect(await load(), 'kept so once anything is saved').toMatchObject({ quality: 'auto', autoSkip: true })
+    vi.resetModules()
+    ;(await import('./prefs')).prefs.set({ quality: 'original' })
+    expect(await load()).toMatchObject({ quality: 'original', autoSkip: true, autoplay: false })
   })
 })
 
@@ -151,13 +160,13 @@ describe('prefs: the qualities offered', () => {
     vi.resetModules()
     const { QUALITY_PREFS } = await import('./prefs')
     const { CONVERSIONS } = await import('../player/quality')
-    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', 2160, 1440, 1080, '1080-light', 720, 480])
-    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', ...CONVERSIONS.map((c) => c.id)])
+    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['auto', 'original', 2160, 1440, 1080, '1080-light', 720, 480])
+    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['auto', 'original', ...CONVERSIONS.map((c) => c.id)])
   })
   it('names them as the apps do, with what each takes at most', async () => {
     vi.resetModules()
     const { QUALITY_PREFS } = await import('./prefs')
-    expect(QUALITY_PREFS.map((q) => q.label)).toEqual(['Best (the file as it is)', '4K, up to 40 Mbit/s', '1440p, up to 16 Mbit/s', '1080p, up to 8.3 Mbit/s', '1080p light, up to 2 Mbit/s', '720p, up to 1.2 Mbit/s', '480p, up to 0.6 Mbit/s'])
+    expect(QUALITY_PREFS.map((q) => q.label)).toEqual(['Auto (the best your connection has room for)', 'Best (the file as it is)', '4K, up to 40 Mbit/s', '1440p, up to 16 Mbit/s', '1080p, up to 8.3 Mbit/s', '1080p light, up to 2 Mbit/s', '720p, up to 1.2 Mbit/s', '480p, up to 0.6 Mbit/s'])
   })
   it('keeps a saved 4K, 1440p or 1080p light', async () => {
     for (const [saved, want] of [[2160, 2160], [1440, 1440], ['2160', 2160], ['1440', 1440], ['1080-light', '1080-light']] as const) {
@@ -165,10 +174,10 @@ describe('prefs: the qualities offered', () => {
       expect((await load()).quality, String(saved)).toBe(want)
     }
   })
-  it('reads a size that is not offered as Best', async () => {
+  it('reads a size that is not offered as Auto', async () => {
     for (const saved of [4320, 900, '360']) {
       localStorage.setItem('roxy.prefs', JSON.stringify({ quality: saved }))
-      expect((await load()).quality, String(saved)).toBe('original')
+      expect((await load()).quality, String(saved)).toBe('auto')
     }
   })
 })

@@ -9,8 +9,9 @@ import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type Tri
 import { IconChevronRight, IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
 import { ChangeOver, LEAD_SEC, leadSec } from './changeOver'
-import { classHeight, fileKbps, played, qualityRows, sameStream, type Conversion, type Quality } from './quality'
-import { chooseStream, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, opensAsIs, prefersMp4, ReopenBudget, resumeFrom, seeksWithin, StreamClock, streamEnded, type Mode } from './stream'
+import { atHome, AutoUp, choices, firstChoice, lineKnown, noteLine, Pace, SlowLink, stepDown, Trial, TRY_LEAD_SEC, type Choice } from './autoQuality'
+import { classHeight, fileKbps, played, qualityRows, sameStream, standIn, streamKbps, type Conversion, type QualityChoice } from './quality'
+import { chooseStream, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, opensAsIs, prefersMp4, ReopenBudget, resumeFrom, seeksWithin, StreamClock, streamEnded, readTo, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { chapterAt, chaptersOf, chapterStep, type ChapterMark } from './chapters'
 import { ChaptersPanel, SettingsPanel, SpeedPanel, TracksPanel } from './PlayerPanels'
@@ -40,6 +41,20 @@ export interface PlayerProps {
 const REPORT_EVERY_MS = 10_000
 const HIDE_AFTER_MS = 3000
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
+/** Between two looks at how the film comes in, and how long after an opening or a seek they say nothing yet. */
+const LINE_LOOK_MS = 500
+/** What it brings where it is too slow is told from its last seconds: it was faster before. */
+const LATELY_MS = 3_000
+const LINE_SETTLE_MS = 5_000
+/** With less of the film read ahead than this it does not play without trouble (Auto); with less than the other, nothing else is tried beside it. */
+const EASY_AHEAD_SEC = 5
+/**
+ * Or the browser stopped reading in this time, because it has all it wants for now. Chrome
+ * says of a conversion that 2.4 s of it are here, however much it has; and once it has its
+ * fill it reads a little every eight seconds.
+ */
+const FULL_SAYS_MS = 10_000
+const LEAST_AHEAD_SEC = 2
 /** Another quality this near the film's end begins where the viewer is, not ahead of it. */
 const LAST_SEC = 15
 /** Keyframes are at most this far apart in most files: how much further ahead a copied picture is asked for when the first answer was too near. */
@@ -196,7 +211,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   /** The conversion the stream on the screen is (null: the file's own picture). What was chosen may be on its way still. */
   const made = useRef<Conversion | null>(null)
   /** The new stream behind the picture (see changeOver), and the number of the change it is for. */
-  const coming = useRef<{ id: number; el: HTMLVideoElement; over: ChangeOver } | null>(null)
+  const coming = useRef<{ id: number; el: HTMLVideoElement; over: ChangeOver; look: () => void; tried: boolean } | null>(null)
   const change = useRef(0)
   /** What the last stream took from being asked for to playing, in ms (null: not known), and when the one on its way was asked for. */
   const took = useRef<number | null>(null)
@@ -353,8 +368,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const srcHeight = classHeight(srcVideo?.width, srcVideo?.height)
   const srcKbps = fileKbps(source)
   /** What was chosen, and on which item it was picked (null: it is Preferences'). */
-  const [wish, setWish] = useState<{ quality: Quality; on: string | null }>(() => ({ quality: prefs.get().quality, on: null }))
-  const conversionOf = (w: typeof wish, ok: boolean) => played(w.quality, w.on === null ? 'prefs' : w.on === item.id ? 'now' : 'before', ok, srcHeight, srcKbps)
+  const [wish, setWish] = useState<{ quality: QualityChoice; on: string | null }>(() => ({ quality: prefs.get().quality, on: null }))
+  /** What Auto plays of this item (null: the file itself), and when it tries something better. */
+  const [autoPick, setAutoPick] = useState<Conversion | null>(null)
+  const auto = useRef({ pick: autoPick, up: new AutoUp(false) })
+  const autoTakes = (pick: Conversion | null) => {
+    auto.current.pick = pick
+    setAutoPick(pick)
+  }
+  const conversionOf = (w: typeof wish, ok: boolean, pick = auto.current.pick) =>
+    w.quality === 'auto' ? (pick ?? (ok ? null : standIn(srcHeight))) : played(w.quality, w.on === null ? 'prefs' : w.on === item.id ? 'now' : 'before', ok, srcHeight, srcKbps)
   const [autoplay, setAutoplay] = useState(() => prefs.get().autoplay)
   useEffect(() => {
     autoplayRef.current = autoplay
@@ -538,6 +561,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       setWaiting(false)
     }
   }, [means])
+
+  /** What Auto begins this item with ([keep]: what plays stays where nothing is known of the line). */
+  const autoBegins = (keep = false) => {
+    const first = firstChoice(choices(playableRef.current, srcHeight, srcKbps), lineKnown(), atHome(window.location.hostname))
+    auto.current.up = new AutoUp(first.guess)
+    autoTakes(keep && first.guess ? made.current : first.conversion)
+  }
 
   /** The sound track a stream carries when [audio] is picked, and how the server sends the picture with it. */
   const wayTo = (conversion: Conversion | null, audio: number | null) => {
@@ -863,6 +893,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (!live) return
       playableRef.current = ok
       setPlayable(ok)
+      autoBegins()
       // (From where the viewer went meanwhile, if anywhere.)
       const loading = load(absTime(), tracks.audio)
       const my = loadGen.current
@@ -1112,6 +1143,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (!ownPicture() || !playableRef.current) return false
       playableRef.current = false
       setPlayable(false)
+      autoBegins()
       // From where it was, or, when it never started, from where it was meant to.
       reload(absTime(), audioIndexRef.current)
       return true
@@ -1390,8 +1422,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    * With the film paused, or nothing left of the old stream to play on, it opens where the
    * viewer is and the picture stands meanwhile. What cannot be had so is opened as every
    * other stream is, with the picture gone until it comes.
+   *
+   * [by]: Auto's doing. On its way down that is said in words of its own. On its way up the
+   * other stream is only tried: it takes its place if it comes in fast enough, and nothing is
+   * seen or said of it if not.
    */
-  const changeOver = async (conversion: Conversion | null, audio: number | null): Promise<void> => {
+  const changeOver = async (conversion: Conversion | null, audio: number | null, by?: 'down' | 'up'): Promise<void> => {
     dropComing()
     const my = change.current
     const load = loadGen.current
@@ -1400,9 +1436,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (!old || !source) return
     const { chosen, mp4, direct } = wayTo(conversion, audio)
     const from = absTime()
-    const ahead = leadSec(took.current)
+    const ahead = by === 'up' ? TRY_LEAD_SEC : leadSec(took.current)
     const lead = ahead * rateRef.current
     const stands = old.paused || old.readyState < 3 || from + lead > duration - LAST_SEC
+    if (by === 'up' && stands) return
     let at = stands ? from : from + lead
     if (!conversion) {
       // The file's own picture begins at a keyframe, so that is where they change places. A
@@ -1416,23 +1453,37 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         if (zero !== null && zero >= absTime() + lead / 2) break
         zero = null
       }
-      if (zero === null && !direct) return reload(absTime(), audioIndexRef.current)
+      if (zero === null && !direct) return by === 'up' ? auto.current.up.failed() : reload(absTime(), audioIndexRef.current)
       at = zero ?? at
     }
     const mode: Mode = direct ? { kind: 'direct' } : { kind: 'server', audio: chosen?.index ?? null, offset: at }
     const id = ++lastScreen.current
     flushSync(() => {
       setScreens((s) => ({ front: s.front, all: [s.front, id] }))
-      setChanging(`Changing to ${conversion ? conversion.label : 'the original'}\u2026`)
+      if (!by) setChanging(`Changing to ${conversion ? conversion.label : 'the original'}\u2026`)
     })
     const el = elements.current.get(id)
     if (!el || stale()) return
+    const trial = new Trial()
+    const start = direct ? at : 0
+    const look = () => trial.look(performance.now(), readTo(el, start) - start, el.networkState === el.NETWORK_IDLE && el.readyState >= 3)
+    el.addEventListener('progress', look)
+    // (What plays shares the line with what is tried: both together are what it carries.)
+    const played = { ms: performance.now(), end: readTo(old, old.currentTime), kbps: made.current ? streamKbps(made.current) : srcKbps }
+    const noteTrial = (short: boolean) => {
+      const takes = conversion ? streamKbps(conversion) : srcKbps
+      if (trial.pace === null || takes <= 0 || (!short && !trial.tells)) return
+      const beside = (Math.max(0, readTo(old, old.currentTime) - played.end) * 1000) / Math.max(1, performance.now() - played.ms)
+      noteLine(trial.pace * takes + beside * played.kbps, short)
+      if (short) measureAnew()
+    }
     const over = new ChangeOver({
       front: old,
       back: el,
       at,
-      start: direct ? at : 0,
+      start,
       place: absTime,
+      tried: by === 'up' ? () => { look(); return trial.fastEnough } : undefined,
       meant: () => meantToPlay.current,
       onReady: (ms) => {
         took.current = ms
@@ -1449,11 +1500,17 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       },
       onShow: () => {
         coming.current = null
+        look()
+        noteTrial(false)
         change.current++
         frontRef.current = id
         videoRef.current = onScreen.current = el
         modeRef.current = mode
         made.current = conversion
+        if (by === 'up') {
+          autoTakes(conversion)
+          auto.current.up.had()
+        }
         askedStart.current = at
         clock.current = new StreamClock()
         clock.current.reset(el)
@@ -1470,11 +1527,17 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         if (!meantToPlay.current) el.pause()
       },
       onGiveUp: (why) => {
-        if (why === 'dry') void changeOver(conversion, audioIndexRef.current)
+        if (by === 'up') {
+          if (why === 'late' || why === 'dry') noteTrial(true)
+          dropComing()
+          auto.current.up.failed()
+          return
+        }
+        if (why === 'dry') void changeOver(conversion, audioIndexRef.current, by)
         else reload(absTime(), audioIndexRef.current)
       },
     })
-    coming.current = { id, el, over }
+    coming.current = { id, el, over, look, tried: by === 'up' }
     el.src = conversion
       ? api.transcodeUrl(source.id, conversion, chosen?.index ?? null, at, tokenRef.current, mp4)
       : direct
@@ -1483,9 +1546,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (direct) el.currentTime = at
     over.begin()
   }
-  const changeQuality = (q: Quality) => {
+  const changeQuality = (q: QualityChoice) => {
     wishRef.current = { quality: q, on: item.id }
     setWish(wishRef.current)
+    if (q === 'auto') autoBegins(started.current)
     setMenu('none')
     reopens.current.reset() // a new stream the viewer asked for: a fresh start
     if (resumeWhenBack.current) return // (it goes on with it when the server is back)
@@ -1503,7 +1567,102 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     setWaiting(false)
     if (meantToPlay.current) void startPlaying()
   }
-  const converted = conversionOf(wish, playable)
+
+  // ---- what the line carries, and Auto (autoQuality.ts) ----
+  /** How the stream on the screen comes in: [el] and [src] say which one that is. */
+  const line = useRef({ pace: new Pace(), slow: new SlowLink(), el: null as HTMLVideoElement | null, src: '', of: '', settled: 0, full: -Infinity, at: -1, noted: 0 })
+  /** What the line carries is seen anew: it was another one before, or is not what it was. */
+  const measureAnew = () => {
+    line.current.pace.begin()
+    line.current.noted = 0
+  }
+  const lineBegins = (v: HTMLVideoElement, now: number) => {
+    const l = line.current
+    l.el = v
+    l.src = v.src
+    measureAnew()
+    // (Opened again as it was: the stalls before still count.)
+    const of = `${item.id} ${made.current?.id ?? 'file'}`
+    if (of !== l.of) l.slow.reset()
+    else l.slow.notLooking()
+    l.of = of
+    l.full = -Infinity
+    l.settled = now + LINE_SETTLE_MS
+  }
+  /** A look at it, twice a second, whatever was chosen: what is seen is what Auto begins the next film with. */
+  const lookAtLine = () => {
+    const v = videoRef.current
+    const l = line.current
+    if (!v || !source) return
+    const now = performance.now()
+    if (v !== l.el || v.src !== l.src) lineBegins(v, now)
+    if (errorNow.current || opening.current !== null || asking.current || resumeWhenBack.current || v.readyState === 0 || v.seeking || v.ended) {
+      l.pace.rest()
+      l.slow.notLooking()
+      l.settled = now + LINE_SETTLE_MS
+      return
+    }
+    const rate = rateRef.current
+    const end = readTo(v, v.currentTime)
+    const ahead = (end - v.currentTime) / rate
+    const c = coming.current
+    if (c) {
+      // (Two streams on the line: neither says what it carries.)
+      l.pace.rest()
+      l.slow.notLooking()
+      c.look()
+      if (c.tried && ahead < LEAST_AHEAD_SEC && !v.paused) {
+        dropComing()
+        auto.current.up.failed()
+      }
+      return
+    }
+    l.pace.look(now, end)
+    const takes = made.current ? streamKbps(made.current) : srcKbps
+    if (l.pace.best !== null && takes > 0) {
+      const kbps = l.pace.best * takes
+      if (kbps > l.noted * 1.1) {
+        l.noted = kbps
+        noteLine(kbps, false)
+      }
+    }
+    // (Firefox says it has enough to play on while it stands and gathers more.)
+    const stands = v.readyState < 3 || v.currentTime === l.at
+    l.at = v.paused ? -1 : v.currentTime
+    if (v.paused || now < l.settled) return l.slow.notLooking()
+    if (v.networkState === v.NETWORK_IDLE) l.full = now
+    const pace = l.pace.now()
+    const isAuto = wishRef.current.quality === 'auto'
+    const all: Choice[] = isAuto ? choices(playableRef.current, srcHeight, srcKbps) : []
+    const brings = l.pace.lately(LATELY_MS)
+    if (l.slow.look(now, stands, pace === null ? null : pace / rate, ahead, brings === null ? null : brings / rate)) {
+      l.slow.reset()
+      const kbps = brings !== null && takes > 0 ? brings * takes : null
+      if (kbps !== null) noteLine(kbps, true)
+      measureAnew()
+      const to = isAuto ? stepDown(all, takes, kbps === null ? null : kbps / rate) : null
+      if (!to) return
+      autoTakes(to.conversion)
+      auto.current.up.slowed()
+      showNotice(`Slow connection: playing at ${qualityRows(playableRef.current, srcHeight, srcKbps, to.conversion).find((r) => r.id === to.conversion?.id)?.label ?? ''}`)
+      void changeOver(to.conversion, audioIndexRef.current, 'down')
+      return
+    }
+    if (!isAuto) return
+    const easy = !stands && (ahead >= EASY_AHEAD_SEC || now - l.full < FULL_SAYS_MS)
+    const better = auto.current.up.look(now, easy, stands, all, takes, l.pace.best === null || takes <= 0 ? null : (l.pace.best * takes) / rate)
+    if (!better) return
+    auto.current.up.began() // (given up for the viewer's sake, a seek or another sound: tried again after as long)
+    void changeOver(better.conversion, audioIndexRef.current, 'up')
+  }
+  const lookAtLineRef = useRef(lookAtLine)
+  lookAtLineRef.current = lookAtLine
+  useEffect(() => {
+    const t = window.setInterval(() => lookAtLineRef.current(), LINE_LOOK_MS)
+    return () => window.clearInterval(t)
+  }, [])
+
+  const converted = conversionOf(wish, playable, autoPick)
   // (Said while something is on its way: paused before the film got there, nothing is.)
   const saysChanging = changing && (playing || waiting) ? changing : null
   const changeSub = (idx: number | null) => {
@@ -1641,7 +1800,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
               <IconSettings size={26} />
             </button>
             {menu === 'quality' && (
-              <SettingsPanel autoplay={autoplay} onAutoplay={() => setAutoplay((a) => !a)} rows={qualityRows(playable, srcHeight, srcKbps, converted)} quality={converted?.id ?? 'original'} onQuality={changeQuality} />
+              <SettingsPanel autoplay={autoplay} onAutoplay={() => setAutoplay((a) => !a)} rows={qualityRows(playable, srcHeight, srcKbps, converted, wish.quality === 'auto')} quality={wish.quality === 'auto' ? 'auto' : (converted?.id ?? 'original')} onQuality={changeQuality} />
             )}
           </div>
           <button className="controls__btn" onClick={toggleFullscreen} aria-label="Fullscreen">

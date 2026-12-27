@@ -4,7 +4,7 @@ import { IconCheckCircle } from '../components/Icons'
 import type { ChapterMark } from './chapters'
 import { fmt, trackLabel } from './format'
 import { delayLabel } from './subOffset'
-import type { Quality, QualityRow } from './quality'
+import type { QualityChoice, QualityRow } from './quality'
 
 /**
  * Audio and Subtitles/CC side by side; "None" turns subtitles off. Under the subtitles,
@@ -118,9 +118,9 @@ export function SettingsPanel({ autoplay, onAutoplay, rows, quality, onQuality }
   autoplay: boolean
   onAutoplay: () => void
   rows: QualityRow[]
-  /** What plays. */
-  quality: Quality
-  onQuality: (q: Quality) => void
+  /** What was chosen. */
+  quality: QualityChoice
+  onQuality: (q: QualityChoice) => void
 }) {
   return (
     <div className="panel panel--settings">

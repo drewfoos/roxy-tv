@@ -12,6 +12,8 @@
 /** The choices, by what they are saved as: a size, or a size made light where there are both. */
 export type QualityStep = 2160 | 1440 | 1080 | '1080-light' | 720 | 480
 export type Quality = 'original' | QualityStep
+/** What can be chosen: one of them, or whatever the line has room for (autoQuality.ts). */
+export type QualityChoice = Quality | 'auto'
 
 /** A conversion as the server is asked for it. */
 export interface Conversion {
@@ -148,22 +150,24 @@ export function played(quality: Quality, chosen: Chosen, playable: boolean, srcH
 
 /** A row of the gear menu. (Its hint is one line long: with two a row, the last ones were out of sight in a window of 1440 x 900.) */
 export interface QualityRow {
-  id: Quality
+  id: QualityChoice
   label: string
   hint: string
 }
 
 /**
- * What the gear menu lists: the file itself (or its stand-in, where this browser cannot play
- * it), then the conversions lighter than that. What plays ([now]) is there whatever the file,
- * at the rate it has.
+ * What the gear menu lists: Auto, the file itself (or its stand-in, where this browser cannot
+ * play it), then the conversions lighter than that. What plays ([now]) is there whatever the
+ * file, at the rate it has; [auto]: Auto chose it, and says so.
  */
-export function qualityRows(playable: boolean, srcHeight: number, file: number, now: Conversion | null): QualityRow[] {
+export function qualityRows(playable: boolean, srcHeight: number, file: number, now: Conversion | null, auto = false): QualityRow[] {
   const top = standIn(srcHeight)
   const lower = playable ? smallerThan(srcHeight, file) : CONVERSIONS.filter((c) => (c.light ? !(srcHeight > 0) || c.height * 0.94 <= srcHeight : c.height < top.height))
   const listed = !now || now.id === 'original' ? lower : lower.some((c) => c.id === now.id) ? lower.map((c) => (c.id === now.id ? named(now, srcHeight) : c)) : [...lower, named(now, srcHeight)].sort((a, b) => streamKbps(b) - streamKbps(a))
   const first: QualityRow = playable
     ? { id: 'original', label: srcHeight ? `${resolutionLabel(srcHeight)} (Original)` : 'Original', hint: file > 0 ? `${rateLabel(file)}, the file as it is` : 'The file as it is' }
     : { id: 'original', label: top.label, hint: 'Converted by the server: this browser cannot play the file itself.' }
-  return [first, ...listed.map((c) => ({ id: c.id, label: c.label, hint: `Up to ${rateLabel(streamKbps(c))}` }))]
+  const rows: QualityRow[] = [first, ...listed.map((c) => ({ id: c.id, label: c.label, hint: `Up to ${rateLabel(streamKbps(c))}` }))]
+  const plays = auto ? rows.find((r) => r.id === (now?.id ?? 'original')) : undefined
+  return [{ id: 'auto', label: 'Auto', hint: plays ? `Now ${plays.label}` : 'The best your connection has room for' }, ...rows]
 }

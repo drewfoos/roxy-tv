@@ -54,6 +54,12 @@ export interface ChangeOverOptions {
   /** The new stream has its picture up (or stands on it, when the film is paused): change places. */
   onShow: () => void
   onGiveUp: (why: GaveUp) => void
+  /**
+   * The new stream is only tried (Auto, on its way up): the film never waits for it. It is
+   * given up when the film gets there before it does, when the old one has to wait for
+   * data meanwhile, and where [tried] says that it does not come in fast enough.
+   */
+  tried?: () => boolean
 }
 
 export class ChangeOver {
@@ -82,6 +88,7 @@ export class ChangeOver {
     })
     on(back, ['error'], () => this.giveUp('error'))
     on(front, ['waiting'], () => {
+      if (o.tried) return this.giveUp('dry')
       if (!this.held && this.dry == null) this.dry = window.setTimeout(() => this.ranDry(), DRY_MS)
     })
     on(front, ['playing', 'pause'], () => this.notDry())
@@ -118,7 +125,9 @@ export class ChangeOver {
       this.look = window.setTimeout(() => this.tick(), Math.max(4, Math.min(LOOK_MS, (left * 1000) / (this.o.front.playbackRate || 1) - 10)))
       return
     }
-    if (this.isReady) return this.go()
+    const { tried } = this.o
+    if (this.isReady && (!tried || tried())) return this.go()
+    if (tried) return this.giveUp('late')
     if (this.held) return
     this.held = true
     this.notDry()

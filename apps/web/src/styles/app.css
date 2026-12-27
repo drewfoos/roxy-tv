@@ -470,7 +470,7 @@ img { display: block; }
 .panel { position: absolute; right: 0; bottom: 56px; min-width: 220px; max-height: min(440px, calc(100cqh - 80px)); display: flex; flex-direction: column; background: #23252b; border-radius: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6); z-index: 5; overflow: hidden; }
 .panel--settings .panel__list { flex: 1; min-height: 0; }
 .panel--tracks { flex-direction: row; min-width: 400px; }
-.panel--settings { min-width: 240px; }
+.panel--settings { min-width: 240px; max-height: min(720px, calc(100cqh - 80px)); } /* every quality in sight where the window has the room */
 .panel--chapters { left: 0; right: auto; width: 360px; max-width: calc(100cqw - 32px); }
 .panel--chapters .panel__row { min-height: 44px; padding-top: 10px; padding-bottom: 10px; }
 .panel__chapter { min-width: 0; overflow-wrap: anywhere; }

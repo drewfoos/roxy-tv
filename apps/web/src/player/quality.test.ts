@@ -8,7 +8,8 @@ import { classHeight, CONVERSIONS, fileKbps, played, qualityRows, rateLabel, res
 // 1080p, 720p was heavier than the file itself for 1,541, and 480p for 589.
 
 const of = (id: Quality): Conversion => CONVERSIONS.find((c) => c.id === id)!
-const menu = (height: number, file: number, playable = true, now: Conversion | null = null) => qualityRows(playable, height, file, now).map((r) => `${r.label}: ${r.hint.split(', ')[0]}`)
+// (Without Auto, which is always the first: below.)
+const menu = (height: number, file: number, playable = true, now: Conversion | null = null) => qualityRows(playable, height, file, now).slice(1).map((r) => `${r.label}: ${r.hint.split(', ')[0]}`)
 
 // A film wider than 16:9 has fewer lines than its size's name says: 3840 x 1604 is 4K. By
 // height alone it read as "1604p" and was offered nothing between itself and 1080p.
@@ -51,6 +52,13 @@ describe('resolutionLabel', () => {
 })
 
 describe('the gear menu', () => {
+  it('begins with Auto, which says what it plays', () => {
+    const first = (now: Conversion | null, auto: boolean, playable = true) => qualityRows(playable, 1080, 6500, now, auto)[0]
+    expect(first(null, false)).toEqual({ id: 'auto', label: 'Auto', hint: 'The best your connection has room for' })
+    expect(first(null, true).hint).toBe('Now 1080p (Original)')
+    expect(first(of('1080-light'), true).hint).toBe('Now 1080p light')
+    expect(first(standIn(1080), true, false).hint).toBe('Now 1080p')
+  })
   it('lists each with what it takes', () => {
     expect(menu(1080, 6500)).toEqual(['1080p (Original): 6.5 Mbit/s', '1080p light: Up to 2 Mbit/s', '720p: Up to 1.2 Mbit/s', '480p: Up to 0.6 Mbit/s'])
     expect(menu(2160, 60_000)).toEqual(['4K (Original): 60 Mbit/s', '1440p: Up to 16 Mbit/s', '1080p: Up to 8.3 Mbit/s', '1080p light: Up to 2 Mbit/s', '720p: Up to 1.2 Mbit/s', '480p: Up to 0.6 Mbit/s'])
@@ -81,9 +89,9 @@ describe('the gear menu', () => {
     expect(menu(1080, 6500, true, { ...of('1080-light'), kbps: 1530 })[1]).toBe('1080p light: Up to 1.5 Mbit/s')
   })
   it('begins with the stand-in where this browser cannot play the file', () => {
-    expect(qualityRows(false, 2160, 60_000, standIn(2160)).map((r) => [r.id, r.label])).toEqual([['original', '1440p'], [1080, '1080p'], ['1080-light', '1080p light'], [720, '720p'], [480, '480p']])
-    expect(qualityRows(false, 1080, 6500, standIn(1080)).map((r) => r.id)).toEqual(['original', '1080-light', 720, 480])
-    expect(qualityRows(false, 1080, 6500, standIn(1080))[0].hint).toBe('Converted by the server: this browser cannot play the file itself.')
+    expect(qualityRows(false, 2160, 60_000, standIn(2160)).map((r) => [r.id, r.label])).toEqual([['auto', 'Auto'], ['original', '1440p'], [1080, '1080p'], ['1080-light', '1080p light'], [720, '720p'], [480, '480p']])
+    expect(qualityRows(false, 1080, 6500, standIn(1080)).map((r) => r.id)).toEqual(['auto', 'original', '1080-light', 720, 480])
+    expect(qualityRows(false, 1080, 6500, standIn(1080))[1].hint).toBe('Converted by the server: this browser cannot play the file itself.')
   })
 })
 

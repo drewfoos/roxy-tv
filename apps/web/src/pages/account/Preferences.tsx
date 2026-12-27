@@ -22,7 +22,7 @@ export function PreferencesPage() {
         <span className="ffield__label">Subtitles</span>
         <RadioList value={p.subMode} options={SUB_MODES} onChange={(v) => prefs.set({ subMode: v })} />
       </div>
-      <Field label="Video Quality" hint="The most a video may use of your connection. A file that needs no more plays as it is; the server converts a heavier one. The player's gear menu changes it while you watch.">
+      <Field label="Video Quality" hint="Auto follows your connection while you watch. Anything else is the most a video may use of it: a file that needs no more plays as it is, and the server converts a heavier one. The player's gear menu changes it for one video.">
         <Select value={p.quality} options={QUALITY_PREFS} onChange={(v) => prefs.set({ quality: v })} />
       </Field>
 

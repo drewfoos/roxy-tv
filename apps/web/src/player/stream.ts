@@ -156,6 +156,12 @@ export function seeksWithin(v: { seekable: SeekRange; buffered: SeekRange }, t: 
   return inside(v.seekable) && inside(v.buffered)
 }
 
+/** How far a video is read without a gap from [t] on (a stream's first picture may be a little after its zero); [t] where nothing is there. */
+export function readTo(v: { buffered: SeekRange }, t: number): number {
+  for (let i = 0; i < v.buffered.length; i++) if (t >= v.buffered.start(i) - 0.5 && t <= v.buffered.end(i)) return v.buffered.end(i)
+  return t
+}
+
 /** How many times in a row a stream is reopened before the player gives up. */
 export const MAX_REOPENS = 3
 
