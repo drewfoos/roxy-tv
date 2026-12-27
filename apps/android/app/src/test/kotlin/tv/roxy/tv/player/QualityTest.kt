@@ -64,7 +64,7 @@ class QualityTest {
     }
 
     @Test fun whatPlaysIsInTheMenuWhateverTheFile() {
-        fun keys(playing: QualityOption?, file: Int) = qualityMenu(1080, true, true, false, true, file, playing).options.map { "${it.key} ${it.rate}" }
+        fun keys(playing: QualityOption?, file: Int) = qualityMenu(1080, true, true, false, true, file, playing).options.filter { !it.isAuto }.map { "${it.key} ${it.rate}" }
         assertEquals(listOf("original 1 Mbit/s", "480 up to 0.6 Mbit/s"), keys(null, 1000))
         assertEquals(listOf("original 1 Mbit/s", "720 up to 1.2 Mbit/s", "480 up to 0.6 Mbit/s"), keys(QualityOption.byKey("720"), 1000))
         assertEquals("an interlaced file's stand-in", listOf("original 6.5 Mbit/s", "1080 up to 8.3 Mbit/s", "1080-light up to 2 Mbit/s", "720 up to 1.2 Mbit/s", "480 up to 0.6 Mbit/s"), keys(QualityOption.StandIns[1], 6500))

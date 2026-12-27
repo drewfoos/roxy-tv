@@ -479,7 +479,7 @@ fun PlayerControls(
                         rows = (if (state.chapters.isEmpty()) emptyList() else listOf(MenuRow("chapters", "Chapters", state.chapters.getOrNull(chapterNow.value)?.name, submenu = true))) + listOf(
                             MenuRow("audio", "Audio", state.audioTracks.firstOrNull { it.id == state.currentAid }?.let { shortTrackName(it) } ?: "—", submenu = true),
                             MenuRow("subtitles", "Subtitles", state.subtitleTracks.firstOrNull { it.id == state.currentSid }?.let { shortTrackName(it) } ?: "Off", submenu = true),
-                            MenuRow("quality", "Quality", state.qualityOptions.firstOrNull { it.key == state.qualityKey }?.label ?: QualityOption.byKey(state.qualityKey).label, submenu = true),
+                            MenuRow("quality", "Quality", chosenQuality(state.qualityOptions, state.qualityKey), submenu = true),
                             MenuRow("speed", "Playback speed", if (state.speed == 1.0) "Normal" else "${state.speed}×", submenu = true),
                             MenuRow("autoskip", "Auto-skip intro & outro", if (state.autoSkip) "On" else "Off", checked = state.autoSkip, toggle = true),
                             MenuRow("autoplay", "Autoplay", if (state.autoplay) "On" else "Off", checked = state.autoplay, toggle = true),

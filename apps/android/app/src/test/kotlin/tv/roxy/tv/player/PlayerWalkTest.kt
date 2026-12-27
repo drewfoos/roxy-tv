@@ -44,7 +44,7 @@ class PlayerWalkTest(private val seed: Long) {
         private val startQuality = listOf("original", "original", "480").random(r)
         /** The episodes are on the phone: another quality comes from the server, and the file is there when that one goes. */
         private val downloaded = r.nextInt(4) == 0
-        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, downloaded = downloaded)
+        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, downloaded = downloaded, beside = r.nextInt(4) != 0)
         private val s get() = w.session
 
         // ---- what the viewer knows ----
@@ -150,7 +150,7 @@ class PlayerWalkTest(private val seed: Long) {
         }
 
         private fun around() {
-            when (r.nextInt(9)) {
+            when (r.nextInt(12)) {
                 0 -> if (w.mpv.picture && !w.mpv.current!!.url.startsWith("/")) step("the stream is lost") { w.mpv.lost() }
                 1 -> { w.mpv.stall(true); step("nothing comes in") {} }
                 2 -> step("it comes in again") { w.mpv.stall(false) }
@@ -160,6 +160,8 @@ class PlayerWalkTest(private val seed: Long) {
                 6 -> { val p = listOf("/token", "/v1/sources/s1", "/v1/sources/s2", "/v1/stream/s1", "/v1/sources/s3").random(r); if (held.add(p)) step("no answer of $p") { w.hold(p) } }
                 7 -> free()
                 8 -> w.mpv.holdLetGo = !w.mpv.holdLetGo
+                // (The other quality, opened beside what plays: see ChangeOver.)
+                else -> if (w.lib.ahead != null) { val sec = listOf(-1.0, 0.0, 2.0, 5.0, 20.0).random(r); step(if (sec < 0) "the other one cannot be opened" else "$sec s of the other one are here") { w.lib.aheadHas(sec) } }
             }
         }
 
@@ -182,6 +184,7 @@ class PlayerWalkTest(private val seed: Long) {
 
         fun go(steps: Int) {
             w.mpv.quickSeeks = r.nextBoolean()
+            w.lib.aheadHolds = listOf(0.0, 0.0, 20.0).random(r)
             step("opens at $first, $startQuality${if (downloaded) ", from the phone" else ""}") { s.player.surfaceCreated(w.holder) }
             repeat(steps) {
                 when (r.nextInt(20)) {
@@ -200,6 +203,7 @@ class PlayerWalkTest(private val seed: Long) {
         private fun allIsWell() {
             free()
             w.away = false; w.mpv.holdLetGo = false; w.mpv.quickSeeks = true
+            w.lib.aheadHolds = 20.0; w.lib.aheadHas(20.0)
             if (left) comesBack()
             step("all is well again") { w.mpv.letGo(); w.mpv.stall(false) }
             var good = 0
@@ -209,7 +213,7 @@ class PlayerWalkTest(private val seed: Long) {
                 if (w.mpv.opening || (w.mpv.open && !w.mpv.picture)) { mpvGoesOn(well = true); good = 0; continue }
                 if (s.refused != null || "press play" in s.osd.orEmpty().lowercase() && looks % 40 == 39) { paused = false; step("play") { s.playPause(true) }; good = 0; continue }
                 passes(500)
-                if (hasFile() && w.mpv.picture && !s.ui.buffering && s.osd == null && (paused || !w.pausedNow)) good++ else good = 0
+                if (hasFile() && w.mpv.picture && !s.ui.buffering && s.osd == null && w.lib.ahead == null && (paused || !w.pausedNow)) good++ else good = 0
             }
             must(!w.mpv.black) { "the picture is black" }
             must(wasAway || w.mpv.current!!.url.startsWith("/") || w.app.prefs.session.value.serverUrl in w.mpv.current!!.url) { "plays from an address that is not in use any more" }

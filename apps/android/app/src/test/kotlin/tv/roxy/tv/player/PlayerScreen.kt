@@ -111,6 +111,11 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     var playsOn = true
     /** How long an open file takes to its first picture: a conversion says 0:00 until then, as mpv does of one. */
     var pictureAfterMs = 200L
+    /** The line has room for a second stream: another quality is opened beside the one that plays (ChangeOver), and is here after [besideAfterMs] (below 0: it cannot be opened). */
+    var beside = false
+    var besideAfterMs = 800L
+    private var besideIn = -1L
+    private var besidesSeen = 0
     private var loadsSeen = 0
     private var pictureIn = -1L
 
@@ -118,13 +123,17 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     private fun mpvGoesOn() {
         if (!::lib.isInitialized || session.destroyed || !session.player.settled() || !lib.initialised || lib.destroyed) return
         lib.settle()
-        if (lib.loads != loadsSeen) { loadsSeen = lib.loads; pictureIn = if (lib.refuseLoads > 0) -1 else pictureAfterMs }
+        lib.say("demuxer-cache-duration", if (beside) 30.0 else null)
+        if (lib.aheads.size != besidesSeen) { besidesSeen = lib.aheads.size; besideIn = maxOf(besideAfterMs, 0L); lib.aheadHas(0.0) }
+        if (besideIn >= 0) { besideIn -= LOOK_MS; if (besideIn < 0) lib.aheadHas(if (besideAfterMs < 0) -1.0 else 20.0) }
+        if (lib.loads != loadsSeen) { loadsSeen = lib.loads; pictureIn = if (lib.refuseLoads > 0) -1 else if (lib.tookAhead) 0 else pictureAfterMs }
         if (pictureIn >= 0) {
             pictureIn -= LOOK_MS
             if (pictureIn < 0) {
                 val url = lib.calls.last { it.kind == "command" && it.name == "loadfile" }.let { (it.value as List<*>)[1].toString() }
                 val conversion = Regex("/transcode\\?.*start=([0-9.]+)").find(url)
-                conversion?.let { lib.say("time-pos", it.groupValues[1].toDouble()) }
+                // (One that was open beside the last goes on from the place it is told.)
+                conversion?.let { lib.say("time-pos", lib.now("start")?.toString()?.toDoubleOrNull() ?: it.groupValues[1].toDouble()) }
                 // A conversion has no length of its own; a file's is not the server's to the last digit.
                 lib.say("duration", if (conversion != null) null else EPISODE_SEC + 0.023)
                 lib.say("eof-reached", false)

@@ -108,12 +108,44 @@ class MPVLib private constructor() {
         } else latch.await(30, TimeUnit.SECONDS)
     }
 
+    // ---- a stream opened beside the one that plays (`open-ahead`, our mpv/0022) ----
+
+    /** The one there is: read from [from] on, its keyframes at [firstKey] and every [gop] seconds after it. */
+    class Ahead(val url: String, val from: Double, val firstKey: Double, val gop: Double, @Volatile var held: Double)
+    @Volatile var ahead: Ahead? = null; private set
+    /** Every address one was asked for of. */
+    val aheads = CopyOnWriteArrayList<String>()
+    /** How much of one is here as soon as it is asked for (0: it opens, 20: all mpv reads of it; below 0: it cannot be opened). */
+    @Volatile var aheadHolds = 20.0
+    /** The last `loadfile` went on with what was opened beside. */
+    @Volatile var tookAhead = false; private set
+
+    /** [seconds] of it are here (below 0: it could not be opened). */
+    fun aheadHas(seconds: Double) { ahead?.held = seconds; sayAhead() }
+
+    private fun askAhead(url: String, start: Double?) {
+        val from = start ?: url.substringAfter("start=", "0").substringBefore('&').toDouble()
+        aheads += url
+        // (A file is read from the keyframe before the place it is asked for at: one every 5 s.)
+        ahead = Ahead(url, from, if (start == null) from else kotlin.math.floor(start / 5) * 5, if (start == null) 10.0 else 5.0, aheadHolds)
+        sayAhead()
+    }
+
+    private fun sayAhead() {
+        val a = ahead
+        val at = props["time-pos"] as? Double
+        val keys = if (a == null || a.held <= 0) emptyList() else generateSequence(a.firstKey) { it + a.gop }.takeWhile { it <= a.from + a.held }.toList()
+        for ((name, v) in listOf("open-ahead" to a?.held, "open-ahead-last" to at?.let { p -> keys.lastOrNull { it <= p } }, "open-ahead-next" to at?.let { p -> keys.firstOrNull { it > p } }))
+            if (props[name] != v) { if (v == null) props.remove(name) else props[name] = v; report(name) }
+    }
+
     // ---- what a test makes mpv do ----
 
     /** mpv's [name] becomes [value] (null: not available), and its observers hear of it. */
     fun say(name: String, value: Any?) {
         if (value == null) props.remove(name) else props[name] = value
         report(name)
+        if (name == "time-pos" && ahead != null) sayAhead()
     }
 
     /** What mpv's [name] is now, for a test. */
@@ -190,6 +222,8 @@ class MPVLib private constructor() {
         check(!destroyed) { "command after destroy: ${cmd.firstOrNull()}" }
         note("command", cmd.firstOrNull().orEmpty(), cmd.toList())
         core()
+        if (cmd.firstOrNull() == "open-ahead") { if (cmd[1].isEmpty()) { ahead = null; sayAhead() } else askAhead(cmd[1], cmd.getOrNull(2)?.toDouble()); return }
+        if (cmd.firstOrNull() == "loadfile") { tookAhead = ahead?.let { it.url == cmd[1] && it.held > 0 } == true; ahead = null; sayAhead() }
         // (A subtitle file is added here for a test's own core too: it has nothing to do with the file's moments.)
         if (cmd.firstOrNull() != "sub-add") core?.let { if (cmd.firstOrNull() == "loadfile") loads++; it.command(cmd.toList()); return }
         when (cmd.firstOrNull()) {

@@ -246,3 +246,24 @@ internal val SUBTITLE_SURFACE_REFUSALS = listOf("The subtitle surface has the wr
  */
 internal fun subtitleSurfaceRefused(prefix: String, line: String): Boolean =
     prefix.startsWith("vo/mediacodec_embed") && SUBTITLE_SURFACE_REFUSALS.any { it in line }
+
+/**
+ * [f] with its text in a file of [dir] (one at a time: the last one's goes), read from the
+ * server by [http], which signs in by itself; null when it could not be had. Never on the main
+ * thread.
+ */
+internal fun keepSubtitles(f: Sidecar, dir: java.io.File, http: okhttp3.OkHttpClient): Sidecar? = try {
+    // (Its own client unpacks what comes packed, asked for as it asks: see subtitleAddress.)
+    http.newCall(okhttp3.Request.Builder().url(f.source.substringBefore('?')).build()).execute().use { r ->
+        if (!r.isSuccessful) null else {
+            dir.deleteRecursively()
+            dir.mkdirs()
+            val to = java.io.File(dir, "${System.nanoTime()}-${f.streamIndex}")
+            val n = r.body.byteStream().use { tv.roxy.tv.data.downloads.copyAtMost(it, to, tv.roxy.tv.data.downloads.maxSidecarBytes) }
+            if (n in 1..tv.roxy.tv.data.downloads.maxSidecarBytes) f.copy(source = to.path) else { to.delete(); null }
+        }
+    }
+} catch (e: java.io.IOException) {
+    timber.log.Timber.i("subtitle file %d is not kept: %s", f.streamIndex, e.message)
+    null
+}

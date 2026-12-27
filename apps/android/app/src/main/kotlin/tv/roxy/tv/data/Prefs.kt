@@ -131,12 +131,13 @@ data class PlayerSettings(
      */
     val passthrough: String = "auto",
     /**
-     * Quality a playback starts at, by network: "original" (the file itself) or a
-     * transcode preset key ("1080", "720", "480"). A preset is skipped for a file that is
-     * already smaller. The player's Quality menu changes it for one playback.
+     * Quality a playback starts at, by network: "auto" (what the line has room for, see
+     * AutoQuality), "original" (the file itself) or a transcode preset key ("1080", "720",
+     * "480"). A preset is skipped for a file that is already smaller. The player's Quality
+     * menu changes it for one playback.
      */
-    val qualityWifi: String = "original",
-    val qualityMobile: String = "original",
+    val qualityWifi: String = "auto",
+    val qualityMobile: String = "auto",
 ) {
     /** mpv `alang` list: every spelling of each preferred language, since tags vary. */
     val mpvAudioLangs: List<String>
@@ -641,6 +642,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it[KEY_PASSTHROUGH] = s.passthrough
             it[KEY_QUALITY_WIFI] = s.qualityWifi
             it[KEY_QUALITY_MOBILE] = s.qualityMobile
+            it[KEY_QUALITY_AUTO] = true
         }
     }
 
@@ -670,6 +672,13 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             if (parts.size == 3 && parts[0].isNotBlank()) ServerPin(parts[0], parts[1], parts[2]) else null
         }
 
+    /**
+     * A quality as it was saved. Every settings save stored the default of its day,
+     * "original": before there was Auto that is nobody's choice, and Auto plays the same at
+     * home. Saved since, it is one.
+     */
+    private fun Preferences.chosenQuality(saved: String?): String? = saved.takeIf { it != "original" || this[KEY_QUALITY_AUTO] == true }
+
     private fun Preferences.toSettings(): PlayerSettings {
         val d = PlayerSettings()
         return PlayerSettings(
@@ -689,8 +698,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             skipWindowSec = this[KEY_SKIP_WINDOW_2] ?: this[KEY_SKIP_WINDOW]?.takeIf { it != 15 } ?: d.skipWindowSec,
             nextCard = this[KEY_NEXT_CARD] ?: d.nextCard,
             passthrough = this[KEY_PASSTHROUGH] ?: d.passthrough,
-            qualityWifi = this[KEY_QUALITY_WIFI] ?: d.qualityWifi,
-            qualityMobile = this[KEY_QUALITY_MOBILE] ?: d.qualityMobile,
+            qualityWifi = chosenQuality(this[KEY_QUALITY_WIFI]) ?: d.qualityWifi,
+            qualityMobile = chosenQuality(this[KEY_QUALITY_MOBILE]) ?: d.qualityMobile,
         )
     }
 
@@ -736,6 +745,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_PASSTHROUGH = stringPreferencesKey("audio_passthrough")
         val KEY_QUALITY_WIFI = stringPreferencesKey("quality_wifi")
         val KEY_QUALITY_MOBILE = stringPreferencesKey("quality_mobile")
+        /** Saved by an app that has Auto: see [chosenQuality]. */
+        val KEY_QUALITY_AUTO = booleanPreferencesKey("quality_auto_known")
         val KEY_DL_WIFI = booleanPreferencesKey("downloads_wifi_only")
         val KEY_PROFILES_CACHE = stringPreferencesKey("profiles_cache")
         val KEY_DISMISSED_UPDATE = intPreferencesKey("dismissed_update")

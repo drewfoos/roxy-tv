@@ -181,7 +181,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
                 }
             }
             Divider()
-            val qLabels = QualityOption.Presets.map { it.key to it.settingLabel }
+            val qLabels = QualityOption.Settings.map { it.key to it.settingLabel }
             fun qLabel(k: String) = qLabels.firstOrNull { it.first == k }?.second ?: qLabels.first().second
             SettingRow(Icons.Outlined.HighQuality, "Video quality on Wi-Fi", qLabel(settings.qualityWifi)) {
                 pick = Pick("Video quality on Wi-Fi", qLabels.map { it.second }, qLabel(settings.qualityWifi)) { picked ->

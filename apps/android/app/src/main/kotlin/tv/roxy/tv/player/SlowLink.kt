@@ -12,7 +12,9 @@ package tv.roxy.tv.player
  *   the stream's rate) while the reader is at work and little is read ahead: a cache that is
  *   full, or a stream read to its end, reads nothing and says nothing of the link. For
  *   [farTooSlowForMs] where the line was measured to carry not even half of it: an 8.6 Mb/s
- *   file on a line of 1.7 showed its first picture after 27 s, all of them waited in vain.
+ *   file on a line of 1.7 showed its first picture after 27 s, all of them waited in vain, or
+ * - so little that what is read ahead will be gone in three seconds: the other quality is
+ *   opened beside this one ([ChangeOver]), which plays on meanwhile, on what is left of it.
  *
  * Before, a stream that kept stalling with the server answering was reopened at the same
  * quality, which stalled again: a 5-20 Mb/s original over a relayed Tailscale path or weak
@@ -50,14 +52,20 @@ internal class SlowLink(
      * [speedBps]: what the link brings, bytes per second (null: not known); [needBps]: what the
      * stream needs, bytes per second (0: not known); [aheadSec]: seconds read ahead;
      * [readerIdle]: the reader has stopped (cache full, or the stream read to its end);
-     * [lineKbps]: what the line carried lately ([LineRate]; null: not measured).
+     * [lineKbps]: what the line carried lately ([LineRate]; null: not measured); [lateKbps]: in
+     * the last moments (null: not measured, or nothing came: an outage is no slow line).
      * True when the link is too slow for this stream (said once: [reset] after acting on it).
      */
-    fun look(nowMs: Long, starved: Boolean, speedBps: Long?, needBps: Long, aheadSec: Double?, readerIdle: Boolean, lineKbps: Int? = null): Boolean {
+    fun look(nowMs: Long, starved: Boolean, speedBps: Long?, needBps: Long, aheadSec: Double?, readerIdle: Boolean, lineKbps: Int? = null, lateKbps: Int? = null): Boolean {
         while (stalls.isNotEmpty() && nowMs - stalls.first() > windowMs) stalls.removeFirst()
         if (starved && !starving) stalls.addLast(nowMs)
         starving = starved
         if (stalls.size >= 2) return true
+        // What is left of it is gone in three seconds: another stream needs that to be opened beside this one.
+        if (!readerIdle && needBps > 0 && lateKbps != null && aheadSec != null && aheadSec < 5) {
+            val pace = lateKbps * 1000.0 / 8 / needBps
+            if (pace < 0.9 && aheadSec / (1 - pace) < 3) return true
+        }
         val measuring = !readerIdle && needBps > 0 && speedBps != null && (aheadSec ?: 0.0) < lowAheadSec
         if (measuring && speedBps!! * 10 < needBps * 9) {
             val since = slowSince ?: nowMs.also { slowSince = it }
@@ -115,14 +123,31 @@ internal class LineRate(private val windowMs: Long = 30_000L, private val outage
         if (sinceMs >= 0 && totalBytes > sinceBytes && nowMs - sinceMs in 1 until outageMs) stretches.addLast(Stretch(nowMs, nowMs - sinceMs, totalBytes - sinceBytes))
         sinceMs = nowMs
         sinceBytes = totalBytes
+        lately(nowMs, LEAST_MS)?.let { if (it > (best ?: 0)) best = it }
     }
 
     /** The reader stands (paused, the cache full, no stream): what comes now says nothing of the line. */
     fun rest() { sinceMs = -1L }
 
+    /** It is another line, or not what it was. */
+    fun begin() { stretches.clear(); sinceMs = -1L; best = null }
+
+    /** The most it was seen to carry for four seconds, in kb/s, since [begin]; null: not measured. */
+    var best: Int? = null
+        private set
+
     /** In kb/s; null until four seconds of it were seen. */
-    fun kbps(): Int? {
-        val ms = stretches.sumOf { it.ms }
-        return if (ms < 4_000L) null else (stretches.sumOf { it.bytes } * 8 / ms).toInt()
+    fun kbps(): Int? = over(Long.MAX_VALUE, LEAST_MS)
+
+    /** The same of the last [forMs] alone; null where nothing came in the last [outageMs]. */
+    fun lately(nowMs: Long, forMs: Long): Int? = if (stretches.isEmpty() || nowMs - stretches.last().endMs > outageMs) null else over(forMs, minOf(forMs, LEAST_MS))
+
+    private fun over(forMs: Long, leastMs: Long): Int? {
+        var ms = 0L
+        var bytes = 0L
+        for (s in stretches.asReversed()) { if (ms >= forMs) break; ms += s.ms; bytes += s.bytes }
+        return if (ms < leastMs) null else (bytes * 8 / ms).toInt()
     }
+
+    private companion object { const val LEAST_MS = 4_000L }
 }

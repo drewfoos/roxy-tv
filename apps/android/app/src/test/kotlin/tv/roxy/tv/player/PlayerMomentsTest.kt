@@ -956,11 +956,12 @@ class PlayerMomentsTest {
     @Test fun aLineALittleShortOfItHasItAtLess() {
         val w = PlayerWorld(start = 300, fileBytes = { 1_170_000_000 }).also { world = it }.shown().plays(16.0)
         w.starvedAt(1700, 24_000)
-        assertTrue(w.lastAsked, Regex("height=1080&bitrate=15[0-9]0&").containsMatchIn(w.lastAsked))
+        // (After three seconds of it, not after four: of a stream with a second left. Not at the 2,000 it is offered at.)
+        assertTrue(w.lastAsked, Regex("height=1080&bitrate=1[45][0-9]0&").containsMatchIn(w.lastAsked))
         w.plays(1.0)
         assertEquals("up to 1.5 Mbit/s", w.session.ui.qualityOptions.first { it.key == "1080-light" }.rate)
         w.knowsNext(); w.session.actions.next(); w.quiet()
-        assertTrue(w.lastAsked, "s2/transcode" in w.lastAsked && Regex("height=1080&bitrate=15[0-9]0&").containsMatchIn(w.lastAsked))
+        assertTrue(w.lastAsked, "s2/transcode" in w.lastAsked && Regex("height=1080&bitrate=1[45][0-9]0&").containsMatchIn(w.lastAsked))
     }
 
     // Two stalls right after the start: the line was not measured yet, and what plays best on one of 3 was tried on 1.7.

@@ -132,8 +132,10 @@ class FontsTest {
     @Test fun theSessionAsksForTheViewAndReloadsTheSameWay() {
         val session = java.io.File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         assertTrue("itemApart = src != null && playerViewWanted(src.container, src.attachments.size, fontsHad = itemFonts != null, local = false, transcoded = false)" in session)
-        assertEquals("the first open, a reconnect, a reopen after a refusal and a reload of the item", 4, Regex("""softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec\)""").findAll(session).count())
-        assertEquals("every play of the item's own file passes its fonts with the view (the one more is the conversion's: it has fonts, and no view)", Regex("""fontsDir = itemFonts""").findAll(session).count(), Regex("""apart = itemApart""").findAll(session).count() + 1)
+        assertEquals("the first open, and every later one (playFile)", 2, Regex("""softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec(\)|, goOnFrom)""").findAll(session).count())
+        assertEquals("a reconnect, a reopen after a refusal, a reload of the item, and one opened beside what plays", 4, Regex("""(?<!fun )playFile\(""").findAll(session).count())
+        assertTrue("which is asked for as the same view it is then played as", "transcoded = !file, apart = file && itemApart, bytesPerSec = fileBytesPerSec)" in session)
+        assertEquals("every play of the item's own file passes its fonts with the view (the two more are the conversions': they have fonts, and no view)", Regex("""fontsDir = itemFonts""").findAll(session).count(), Regex("""apart = itemApart""").findAll(session).count() + 2)
         assertTrue("a new item starts without it", "        itemApart = false\n" in session.substring(session.indexOf("private fun prepareAndPlay(")).substringBefore("val wantTranscode ="))
         assertTrue("its fonts are still fetched only when it has any", "fontsApartWanted(src.container, src.attachments.size, local = false)" in session)
         val mpv = java.io.File("src/main/kotlin/tv/roxy/tv/player/MpvPlayer.kt").readText()

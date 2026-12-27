@@ -65,7 +65,9 @@ class AddressFollowTest {
         assertTrue("directUrl = app.api.streamUrl(sid, token)" in follow)
         assertTrue("reopenSameItem(place() ?: at)" in follow)
         val reopen = body("private fun reopenSameItem(at: Double)")
-        assertTrue("sid = tracks.sid, aid = tracks.aid" in reopen && "fontsDir = itemFonts" in reopen)
+        assertTrue("playFile(directUrl, at.toInt())" in reopen)
+        val play = body("private fun playFile(url: String, start: Int, goOnFrom: Double? = null)")
+        assertTrue("sid = tracks.sid, aid = tracks.aid" in play && "fontsDir = itemFonts" in play)
         // (A paused video stays paused over any load: PlayerMomentsTest.)
     }
 }

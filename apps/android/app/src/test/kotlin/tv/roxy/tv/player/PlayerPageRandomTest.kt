@@ -34,7 +34,7 @@ class PlayerPageRandomTest {
     private inner class Run(val seed: Int) {
         val random = Random(seed)
         val shows = PlayerScreen.Shows()
-        val s = PlayerScreen(shows).also { screen = it }
+        val s = PlayerScreen(shows).also { screen = it; it.beside = true }
         val done = mutableListOf("0. episode 1 is pressed")
         val before = MPVLib.made.size
         fun players() = MPVLib.made.drop(before).count { !it.destroyed }
@@ -84,11 +84,12 @@ class PlayerPageRandomTest {
                 7 -> if (open && s.dock.mini) step("a press on the small picture") { s.tap("dock-card") }
                 8 -> if (open && s.dock.mini) step("its X") { s.tap("dock-close") }
                 9 -> if (open && s.dock.mini && s.shows("dock-play")) step("its Pause or Play") { s.tap("dock-play") }
-                10 -> if (s.app.remote.activePlayer != null) when (random.nextInt(5)) {
+                10 -> if (s.app.remote.activePlayer != null) when (random.nextInt(8)) {
                     0 -> step("the stream drops") { s.streamDrops() }
                     1 -> step("the line is slow") { s.pictureAfterMs = 5_000 }
                     2 -> step("the line is quick") { s.pictureAfterMs = 150 }
                     3 -> step("the next opens are refused") { s.lib.refusal = "http: HTTP error 403 Forbidden"; shows.head = 403 to "file_unreadable"; s.lib.refuseLoads = 2 }
+                    4, 5 -> { val q = listOf("480", "720", "original").random(random); step("quality $q") { s.app.remote.activePlayer?.actions?.setQuality(q) } }
                     else -> step("a tap on the picture") { if (!s.dock.mini) s.tap("dock-video") }
                 }
                 else -> { val ms = listOf(100L, 1_000L, 5_000L).random(random); step("$ms ms go by") { s.pass(ms) } }

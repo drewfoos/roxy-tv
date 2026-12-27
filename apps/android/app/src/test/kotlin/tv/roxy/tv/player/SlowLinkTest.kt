@@ -83,6 +83,19 @@ class SlowLinkTest {
         assertFalse(link.looks(2_000, 1_000, starved = true))
     }
 
+    // Another quality is opened beside the one that plays, which goes on meanwhile: on what is left of it.
+    @Test fun oneWhoseLastIsGoneInThreeSecondsIsTooSlow() {
+        val link = SlowLink()
+        fun look(ms: Long, ahead: Double, late: Int?, idle: Boolean = false) = link.look(ms, false, 8 * mb, 8 * mb, ahead, idle, null, late)
+        assertFalse(look(0, 2.4, 8_000))
+        assertFalse("seven seconds", look(500, 2.1, 5_600))
+        assertFalse("nearly enough comes", look(1_000, 1.4, 7_600))
+        assertFalse("an outage", look(1_500, 0.4, null))
+        assertFalse("read to its end", look(2_000, 0.4, 4_000, idle = true))
+        assertFalse("there is enough of it here", look(2_500, 5.5, 100))
+        assertTrue(look(3_000, 1.4, 4_000))
+    }
+
     private fun key(q: QualityOption?) = q?.let { "${it.key} ${it.streamKbps}" }
 
     @Test fun aLineNotMeasuredGoesOneDownNeverBelowTheLowest() {
@@ -147,12 +160,12 @@ class SlowLinkTest {
         }
         assertTrue("looked at with every tick", "watchStall()\n                watchLink()" in src)
         val watch = body("private fun watchLink()")
-        assertTrue("on what mpv reports", "slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle(), line)" in watch)
-        assertTrue("to what the line has room for", "SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)" in watch)
-        assertTrue("where it is", "restartTranscode(at)" in watch)
-        assertTrue("said in the player", "flashOsd(\"Slow connection: playing at \${to.label}\"" in watch)
+        assertTrue("on what mpv reports", "slowLink.look(now, player.starved(), player.cacheSpeed(), (takes * 1000L / 8 * speed).toLong(), player.readAhead(), player.readerIdle(), line, lately)" in watch)
+        assertTrue("to what the line has room for", "SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line?.let { (it / speed).toInt() })" in watch)
+        assertTrue("without a break where the film has something left to play (PlayerChangeOverTest), else where it is", "if (!goesOver(Coming(to, words, down = true))) {" in watch && "restartTranscode(at)" in watch)
+        assertTrue("said in the player", "val words = \"Slow connection: playing at \${to.label}\"" in watch && "flashOsd(words, 6000)" in watch)
         assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused()\n" in watch && "now < settlingUntil) { slowLink.notLooking(); return }" in watch && "!serverAway" in watch && "autoQuality" in watch)
-        assertTrue("a pick in the menu is played as picked", "autoQuality = false // picked by the viewer" in body("private fun changeQuality("))
+        assertTrue("a pick in the menu is played as picked", "autoQuality = auto // picked by the viewer" in body("private fun changeQuality("))
         assertTrue("a new item measures afresh", "slowLink.reset()" in body("private fun prepareAndPlay("))
     }
 }

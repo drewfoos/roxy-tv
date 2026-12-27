@@ -29,8 +29,11 @@ data class QualityOption(
 ) {
     val isOriginal: Boolean get() = height == 0
 
+    /** No quality of its own: what the line carries says what plays ([AutoQuality]). */
+    val isAuto: Boolean get() = key == AUTO
+
     /** The most the whole stream takes of the line, in kb/s; 0 for the file itself (its own rate is the file's to say). */
-    val streamKbps: Int get() = when { isOriginal -> 0; light -> kbps; else -> kbps + SOUND_KBPS }
+    val streamKbps: Int get() = when { isOriginal || isAuto -> 0; light -> kbps; else -> kbps + SOUND_KBPS }
 
     /**
      * This quality held to [limitKbps] (0: no limit): as it is where it fits, a light one at a
@@ -66,7 +69,13 @@ data class QualityOption(
         /** A light stream is not asked for at less than this share of its rate: below it the next size down looks better. */
         const val LEAST_SHARE = 0.7
 
+        const val AUTO = "auto"
+
         val Original = QualityOption("original", "Best", 0, 0)
+        val Auto = QualityOption(AUTO, "Auto", -1, 0)
+
+        /** What the settings offer. */
+        val Settings: List<QualityOption> get() = listOf(Auto) + Presets
 
         /** The choices, the heaviest first. */
         val Presets = listOf(
@@ -139,7 +148,7 @@ data class QualityOption(
             return listOf(top) + lower
         }
 
-        fun byKey(key: String): QualityOption = (Presets + StandIns).firstOrNull { it.key == key } ?: Original
+        fun byKey(key: String): QualityOption = (Presets + StandIns + Auto).firstOrNull { it.key == key } ?: Original
     }
 
     /** As the menu shows it: with its rate, and told from the file itself where it is of the same size. */
@@ -149,7 +158,7 @@ data class QualityOption(
     )
 
     /** As the settings list it: "1080p light, up to 2 Mbit/s". */
-    val settingLabel: String get() = if (isOriginal) label else "$label, up to ${rateLabel(streamKbps)}"
+    val settingLabel: String get() = if (isAuto) "Auto, follows your connection" else if (isOriginal) label else "$label, up to ${rateLabel(streamKbps)}"
 }
 
 private const val LIGHT = " light"
@@ -167,9 +176,10 @@ data class QualityMenu(val options: List<QualityOption>, val note: String?)
  * for when it is back.
  *
  * [playing]: the conversion that plays, as it was asked for (null: the file itself). It is in
- * the list whatever the file is, at the rate it really has.
+ * the list whatever the file is, at the rate it really has. [auto]: Auto chose it, and its row
+ * says so (it is offered with what the server streams, first in the list).
  */
-internal fun qualityMenu(sourceHeight: Int, hasSource: Boolean, signedIn: Boolean, local: Boolean, serverOnline: Boolean, fileKbps: Int = 0, playing: QualityOption? = null): QualityMenu {
+internal fun qualityMenu(sourceHeight: Int, hasSource: Boolean, signedIn: Boolean, local: Boolean, serverOnline: Boolean, fileKbps: Int = 0, playing: QualityOption? = null, auto: Boolean = false): QualityMenu {
     val offered = QualityOption.forSource(sourceHeight, fileKbps)
     val now = playing?.takeIf { !it.isOriginal }?.shown(sourceHeight)
     val all = when {
@@ -181,6 +191,17 @@ internal fun qualityMenu(sourceHeight: Int, hasSource: Boolean, signedIn: Boolea
         !hasSource || !signedIn -> QualityMenu(all.take(1), if (local) "Downloads play from this device at their original quality." else null)
         local && !serverOnline -> QualityMenu(all.take(1), "Not connected to Roxy: this download plays from this device at its original quality.")
         local -> QualityMenu(all, "Downloaded: the top quality plays from this phone; lower ones stream from the server.")
-        else -> QualityMenu(all, null)
+        else -> {
+            val plays = all.firstOrNull { it.key == (now ?: all.first()).key } ?: all.first()
+            QualityMenu(listOf(QualityOption.Auto.copy(rate = if (auto) NOW + plays.label else "the best your connection has room for")) + all, null)
+        }
     }
+}
+
+private const val NOW = "now "
+
+/** The quality chosen, as the settings' first page has it: "1080p", "Auto (1080p light)". */
+internal fun chosenQuality(options: List<QualityOption>, key: String): String {
+    val o = options.firstOrNull { it.key == key } ?: QualityOption.byKey(key)
+    return if (o.isAuto && o.rate?.startsWith(NOW) == true) "${o.label} (${o.rate.removePrefix(NOW)})" else o.label
 }

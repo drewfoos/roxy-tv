@@ -49,7 +49,7 @@ class OfflineDownloadPlayerTest {
     // The stream is reconnecting: the choice is for when the server is back.
     @Test fun streamKeepsItsListWhileTheServerIsAway() {
         val m = qualityMenu(1080, hasSource = true, signedIn = true, local = false, serverOnline = false)
-        assertEquals(everything, keys(m))
+        assertEquals(listOf(QualityOption.Auto.key) + everything, keys(m))
         assertNull(m.note)
     }
 

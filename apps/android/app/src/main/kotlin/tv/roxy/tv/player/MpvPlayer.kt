@@ -79,7 +79,13 @@ class MpvPlayer(
             "video-params/gamma" to TEXT, "video-params/w" to WHOLE, "video-params/h" to WHOLE, "video-params/dw" to WHOLE, "video-params/dh" to WHOLE,
             "video-format" to TEXT, "hwdec-current" to TEXT, "container-fps" to NUMBER,
             "audio-out-params/format" to TEXT,
+            // A stream opened beside the one that plays (our mpv/0022; see [openAhead]).
+            AHEAD to NUMBER, AHEAD_LAST to NUMBER, AHEAD_NEXT to NUMBER,
         )
+
+        private const val AHEAD = "open-ahead"
+        private const val AHEAD_LAST = "open-ahead-last"
+        private const val AHEAD_NEXT = "open-ahead-next"
 
         /** libswresample's options for every resampling mpv does (see [start]): 64 taps, cut off at 0.985. */
         internal const val RESAMPLER = "filter_size=64,cutoff=0.985"
@@ -717,7 +723,7 @@ class MpvPlayer(
     // ---- playback control ----
 
     /** Start position for the next loaded file; the first file takes it from [Options.startSeconds]. */
-    @Volatile private var startSeconds: Int = options.startSeconds
+    @Volatile private var startSeconds: Double = options.startSeconds.toDouble()
 
     /** The pending file is a server transcode (starts where the server began it, keeps the file's clock). */
     @Volatile private var pendingTranscode = false
@@ -736,8 +742,11 @@ class MpvPlayer(
      */
     internal fun play(url: String, start: Int = options.startSeconds, transcoded: Boolean = false, sid: Int? = null, aid: Int? = null, sidByPolicy: Boolean = false, picture: KnownPicture? = null,
                       audio: Sound.Track? = null, audioTracks: List<Sound.Track>? = null, fontsDir: String? = null, softwareVideo: Boolean = false,
-                      apart: Boolean = fontsDir != null, bytesPerSec: Long = 0, resume: Boolean = false) {
+                      apart: Boolean = fontsDir != null, bytesPerSec: Long = 0, resume: Boolean = false, goOnFrom: Double? = null) {
         if (destroyed) return
+        // [goOnFrom]: this address is open already, beside what plays ([openAhead]), and is gone
+        // on with from this place of the film, exactly (a conversion too, which is otherwise
+        // played from its own beginning).
         // [resume]: the item's own first open at its saved place (not a reload, a reconnect or a
         // seek's restart, which go on where the picture is): see resumeAtKeyframe.
         pendingResume = resume
@@ -747,9 +756,10 @@ class MpvPlayer(
         // mpv itself learns late (a track's profile).
         pendingAudio = audio
         pendingAudioTracks = audioTracks
-        startSeconds = if (transcoded) 0 else start
+        startSeconds = goOnFrom ?: if (transcoded) 0.0 else start.toDouble()
         pendingTranscode = transcoded
-        pendingSid = if (transcoded) null else sid
+        // (None at all is none in a conversion too: the subtitles come from a file beside it.)
+        pendingSid = if (transcoded) sid?.takeIf { it == 0 } else sid
         pendingSidByPolicy = !transcoded && sid != null && sidByPolicy
         pendingAid = if (transcoded) null else aid
         pendingPicture = if (transcoded) null else picture
@@ -781,6 +791,56 @@ class MpvPlayer(
      * last quality with the menu naming the new one.
      */
     fun forgetComing() { pendingUrl = null; asked++ }
+
+    // ---- another stream beside the one that plays (our mpv/0022) ----
+
+    /**
+     * Opens [url] beside the file that plays, and reads it from [at] on (null: from its own
+     * beginning, a conversion's); [play] with the same address then goes on with what is here,
+     * without a wait. Meanwhile the file that plays reads 3 s ahead and leaves the rest of the
+     * line to the other. The rest is as in [play]; what mpv reads when it opens a stream
+     * is set here, before it does.
+     */
+    internal fun openAhead(url: String, at: Double?, transcoded: Boolean, apart: Boolean, bytesPerSec: Long) {
+        if (destroyed) return
+        val (address, token) = addressed(apartAddress(url, apart, transcoded))
+        val mine = ++aheadAsked
+        Timber.i("opening ahead: %s from %s", url.substringBefore("?"), at?.let(::startOption) ?: "its beginning")
+        mpv.setPropertyString("http-header-fields", tokenHeader(token))
+        // (Of the file that plays, whose own come back with its end: what the other one reads them for is its opening.)
+        for ((name, value) in openAheadOptions(if (transcoded) 0 else bytesPerSec, http = address.startsWith("http"), conversion = transcoded))
+            mpv.setPropertyString("file-local-options/$name", value)
+        mpv.command(if (at == null) arrayOf(AHEAD, address) else arrayOf(AHEAD, address, startOption(at)))
+        // What was said of another one before this is over: asked of mpv itself, once it has
+        // this one (its events of the old one may still be on their way).
+        mpv.post {
+            for (name in listOf(AHEAD, AHEAD_LAST, AHEAD_NEXT)) said.said(name, mpv.now.double(name))
+            aheadTold = mine
+        }
+    }
+
+    /** The other stream is not wanted any more: its connection is closed. */
+    fun letGoAhead() {
+        if (destroyed) return
+        aheadAsked++
+        mpv.command(arrayOf(AHEAD, ""))
+    }
+
+    private var aheadAsked = 0
+    @Volatile private var aheadTold = 0
+
+    /** A figure of the stream asked for with [openAhead] last; null while mpv has not begun with it. */
+    private fun ahead(name: String): Double? = if (aheadTold == aheadAsked) dbl(name) else null
+
+    /** Seconds of it that are here, from where it is read; 0 while it opens, below 0 when it could not be opened; null when there is none. */
+    fun aheadHeld(): Double? = ahead(AHEAD)
+
+    /** Its last keyframe at or before the place of the film, and the first after it, as far as it is here. */
+    fun aheadLastKeyframe(): Double? = ahead(AHEAD_LAST)
+    fun aheadNextKeyframe(): Double? = ahead(AHEAD_NEXT)
+
+    /** There is a surface to show a picture on. */
+    val hasSurface: Boolean get() = surfaceReady
 
     @Volatile private var pendingSoftware = false
     /** The last load was decoded in software by its own option: a retry of that load is too. */
@@ -914,6 +974,16 @@ class MpvPlayer(
     @Volatile var lastOpenHttpStatus: Int? = null
         private set
 
+    /** [url] as mpv is given it, and the media token that travels beside it (see [tokenInHeader]). */
+    private fun addressed(url: String): Pair<String, String?> {
+        val query = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+        val token = (if (tokenInHeader && url.startsWith("http")) query.firstOrNull { it.startsWith("mt=") }?.removePrefix("mt=") else null) ?: return url to null
+        val rest = query.filterNot { it.startsWith("mt=") }
+        return url.substringBefore('?') + (if (rest.isEmpty()) "" else "?" + rest.joinToString("&")) to token
+    }
+
+    private fun tokenHeader(token: String?): String = if (token != null) "X-Roxy-Media-Token: $token" else ""
+
     private fun loadPending() {
         // A surface coming back with nothing to load must not touch the frame-rate gate:
         // the gate is reset on the new file's START_FILE (in event order, see FrameRateGate).
@@ -937,13 +1007,8 @@ class MpvPlayer(
         val previousUrl = lastUrl
         lastUrl = url
         lastTranscoded = pendingTranscode
-        Timber.i("loadfile %s start=%ds transcoded=%s", url.substringBefore("?"), startSeconds, pendingTranscode)
-        val query = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
-        val token = if (tokenInHeader && url.startsWith("http")) query.firstOrNull { it.startsWith("mt=") }?.removePrefix("mt=") else null
-        val loadUrl = if (token == null) url else {
-            val rest = query.filterNot { it.startsWith("mt=") }
-            url.substringBefore('?') + (if (rest.isEmpty()) "" else "?" + rest.joinToString("&"))
-        }
+        Timber.i("loadfile %s start=%ss transcoded=%s", url.substringBefore("?"), startOption(startSeconds), pendingTranscode)
+        val (loadUrl, token) = addressed(url)
         lastLoadUsedHeader = token != null
         lastOpenHttp4xx = false
         lastOpenHttpStatus = null
@@ -953,9 +1018,9 @@ class MpvPlayer(
         copies = SubtitleCopies.forLoad(url, pendingTranscode, subtitleCopies)
         copiesFailed = java.util.concurrent.ConcurrentHashMap.newKeySet()
         if (copies.tracks.isNotEmpty()) Timber.i("subtitles %s of this file: from the server's copy", copies.tracks.sorted())
-        mpv.setPropertyString("http-header-fields", if (token != null) "X-Roxy-Media-Token: $token" else "")
+        mpv.setPropertyString("http-header-fields", tokenHeader(token))
         // `start` is a file-local option: set it as a property right before the load.
-        mpv.setPropertyString("start", if (startSeconds > 0) startSeconds.toString() else "none")
+        mpv.setPropertyString("start", if (startSeconds > 0) startOption(startSeconds) else "none")
         // A resumed file starts at the keyframe at or before its place where that is the rule
         // (resumeAtKeyframe: the TV), not exactly there; every seek after it is exact.
         keyframeStart = pendingResume && startSeconds > 0 && !pendingTranscode && resumeAtKeyframe(options.tv, sysprop("debug.roxy.resumeseek"))
@@ -1798,7 +1863,7 @@ class MpvPlayer(
         if (destroyed || !hdrActive) return
         val url = lastUrl ?: return
         if (!nativeRefused.add(url.substringBefore('?'))) return
-        val at = dbl("time-pos") ?: startSeconds.toDouble()
+        val at = dbl("time-pos") ?: startSeconds
         Timber.w("native HDR output: the video chain did not open; the file plays on the normal output from %.1f s", at)
         leaveNativeHdr()
         if (listener?.onNativeHdrFailed(at) == true) return
@@ -1939,11 +2004,11 @@ class MpvPlayer(
 
     /** Main thread. */
     private fun onFileLoaded() {
-        Timber.i("file loaded: video=%s hwdec=%s start=%ds time-pos=%s", str("video-format"), str("hwdec-current"), startSeconds, dbl("time-pos"))
+        Timber.i("file loaded: video=%s hwdec=%s start=%ss time-pos=%s", str("video-format"), str("hwdec-current"), startOption(startSeconds), dbl("time-pos"))
         // Belt and braces: the `start` property is set before the load, but seek anyway if
         // the file came up at 0 (seen on the refactored player; cheap to be sure).
         if (startSeconds > 0 && !keyframeStart && (dbl("time-pos") ?: 0.0) < startSeconds - 2.0) {
-            seekTo(startSeconds.toDouble())
+            seekTo(startSeconds)
         }
         applyTrackPolicy()
         refreshSound("once open", known = knownAudio() ?: soundTrack)

@@ -245,8 +245,11 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   back by itself, and a pause keeps what was queued.
 - Connections: a Quality menu (the file itself, or a conversion lighter than it: 1080p light
   at 2 Mbit/s, 720p at 1.2, 480p at 0.6, larger ones for 4K films), each with what it takes
-  of the line; on a link too slow for the stream the player goes to the best one that fits
-  what the link brings; it follows the
+  of the line, and **Auto**, which the player starts with: the file itself at home, elsewhere
+  what the link was last seen to have room for, down once to the best that fits when it gets
+  slower, and up again when a better stream, opened beside the one that plays, comes in fast
+  enough. Another quality is changed to while the film plays on: mpv opens the new stream
+  ahead of the picture and goes over to it at a keyframe (our mpv patch). It follows the
   server between its addresses (home network, Tailscale) mid-episode; it pauses at the
   position while the server is away and carries on when it is back.
 - Files it cannot play as they are: native HDR that will not open plays on the normal
@@ -311,6 +314,9 @@ checked by hand.
   from a few seconds ahead of the viewer, while the old one plays on, and takes its place
   when the film gets there; where nothing is left to play on, the last picture stands until
   the new one is up.
+- **Auto**, the quality a browser starts with, follows what the connection carries, by the
+  app's rules: seen on the video itself, down as soon as it must, up without anything to be
+  seen of it. A quality picked by hand is played as picked.
 - Music: a library by songs, artists, albums and playlists with search, and a player bar
   that stays across pages (queue, shuffle, repeat, media keys, synced lyrics). Sound goes
   through the browser, so through the system's own mixer. Everything can be played next,

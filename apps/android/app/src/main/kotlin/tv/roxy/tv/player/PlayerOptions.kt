@@ -32,6 +32,24 @@ internal fun loadfileOptions(software: Boolean, bytesPerSec: Long, http: Boolean
 }
 
 /**
+ * The same of a stream opened beside the one that plays ([MpvPlayer.openAhead]): what is read
+ * when it opens, each with mpv's own value where the file that plays may have another.
+ */
+internal fun openAheadOptions(bytesPerSec: Long, http: Boolean, conversion: Boolean): List<Pair<String, String>> {
+    val direct = http && !conversion
+    val own = SubtitlePreroll.options(bytesPerSec, streamed = direct).associate { it.substringBefore('=') to it.substringAfter('=') }
+    return listOf(
+        "network-timeout" to if (direct) "$DIRECT_READ_TIMEOUT_S" else "$MPV_READ_TIMEOUT_S",
+        "demuxer-mkv-subtitle-preroll-secs-index" to (own["demuxer-mkv-subtitle-preroll-secs-index"] ?: "${SubtitlePreroll.MPV_INDEX_SECS}"),
+        "demuxer-mkv-subtitle-preroll-secs" to (own["demuxer-mkv-subtitle-preroll-secs"] ?: "${SubtitlePreroll.MPV_SECS}"),
+    )
+}
+
+/** A place in a film as mpv's options take it: whole seconds as such, else to the millisecond. */
+internal fun startOption(seconds: Double): String =
+    if (seconds == kotlin.math.floor(seconds)) "%.0f".format(java.util.Locale.ROOT, seconds) else "%.3f".format(java.util.Locale.ROOT, seconds)
+
+/**
  * How much of a stream mpv holds ahead and behind. A minute ahead within 64 MiB on every
  * device (Kodi 22 caches 64 MB a file on the same TV): before, the TV (under 3 GB) held
  * 32 MiB, about 6 s of a remux (Wi-Fi dips of 12 s every 24 s: 3 stalls and 10 s stood; with
@@ -52,6 +70,9 @@ internal const val DISPLAY_SETTLE_MS = 5_000L
 
 /** Seconds a read of a file streamed as it is waits with no byte before it is given up (see [loadfileOptions]). */
 internal const val DIRECT_READ_TIMEOUT_S = 10
+
+/** The same as mpv has it by itself. */
+private const val MPV_READ_TIMEOUT_S = 60
 
 /** Seconds of a conversion read ahead (see [loadfileOptions]). */
 internal const val CONVERSION_AHEAD_S = 60

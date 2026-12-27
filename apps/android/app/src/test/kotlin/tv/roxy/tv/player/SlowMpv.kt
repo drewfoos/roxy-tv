@@ -28,10 +28,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   false once the next is open.
  * - A file whose `start` is not sought exactly (`hr-seek=no`) says that place until its first
  *   picture, and then the keyframe's, before it.
+ * - A stream that was opened beside the one that played is open, with its picture, as soon as
+ *   mpv has let the old one go (0.02 to 0.05 s measured; tools/libmpv-check/run.sh ahead).
  */
 internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     /** A file asked of mpv: [url], where it is to be played from ([at]: a conversion's own beginning, a file's `start`), and where a conversion begins. */
-    class Asked(val url: String, val conversion: Boolean, val begins: Double, val at: Double) {
+    class Asked(val url: String, val conversion: Boolean, val begins: Double, val at: Double, /** It was open already, beside what played. */ val here: Boolean = false) {
         override fun toString() = url.substringAfter("/v1/").substringBefore("&mt=")
     }
 
@@ -88,7 +90,8 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
                 val url = cmd[1]
                 val conversion = "/transcode?" in url
                 val begins = if (conversion) url.substringAfter("start=", "0").substringBefore('&').toDouble() else 0.0
-                val f = Asked(url, conversion, begins, at = if (conversion) begins else lib.now("start")?.toString()?.toDoubleOrNull() ?: 0.0)
+                val start = lib.now("start")?.toString()?.toDoubleOrNull()
+                val f = Asked(url, conversion, begins, at = start ?: begins, here = lib.tookAhead)
                 asked += f
                 next?.let { skipped += it }
                 next = f
@@ -138,7 +141,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         next = null
         say("idle-active", false); say("eof-reached", false)
         lib.send(MpvEvent.MPV_EVENT_START_FILE)
-        if (quick) { opened(); picture() }
+        if (quick || file?.here == true) { opened(); picture() }
     }
 
     /** The file is open (FILE_LOADED), with no picture yet. */
@@ -156,7 +159,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         say("seeking", true); say("paused-for-cache", false)
         lib.send(MpvEvent.MPV_EVENT_FILE_LOADED)
         // A file's `start` is a seek made at once, before anything is decoded.
-        if (!f.conversion) lib.now("start")?.toString()?.toDoubleOrNull()?.let { say("time-pos", it) }
+        lib.now("start")?.toString()?.toDoubleOrNull()?.let { say("time-pos", it) }
     }
 
     /** The first picture of the file, or of the place it was sent to: the clock is its own from here. */

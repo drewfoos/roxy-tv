@@ -45,7 +45,7 @@ class PlayerRandomTest {
         val done = mutableListOf<String>()
         val settings = PlayerSettings(nextCard = random.nextBoolean(), autoSkip = random.nextInt(4) == 0, qualityWifi = if (random.nextInt(3) == 0) "480" else "original").let { it.copy(qualityMobile = it.qualityWifi) }
         val shows = PlayerScreen.Shows(chapters = random.nextBoolean())
-        val s = PlayerScreen(shows, settings).also { screen = it }
+        val s = PlayerScreen(shows, settings).also { screen = it; it.beside = random.nextBoolean() }
         var fingerAt: Offset? = null
         /** What the player said of itself, each line with the step it came in. */
         val log = mutableListOf<String>()
@@ -80,7 +80,7 @@ class PlayerRandomTest {
         }
 
         fun line() {
-            when (random.nextInt(9)) {
+            when (random.nextInt(11)) {
                 0 -> step("the stream drops") { s.streamDrops() }
                 1 -> step("the next opens are refused: every conversion place taken") { s.lib.refusal = "http: HTTP error 503 Service Unavailable"; shows.head = 200 to null; s.lib.refuseLoads = random.nextInt(1, 12) }
                 2 -> step("the next opens are refused: the file cannot be read") { s.lib.refusal = "http: HTTP error 403 Forbidden"; shows.head = 403 to "file_unreadable"; s.lib.refuseLoads = random.nextInt(1, 4) }
@@ -89,6 +89,7 @@ class PlayerRandomTest {
                 5 -> step("the stream runs dry") { s.lib.say("paused-for-cache", true); s.playsOn = false }
                 6 -> step("the stream is back") { s.lib.say("paused-for-cache", false); s.playsOn = true }
                 7 -> step("the file is refused no more") { s.lib.refuseLoads = 0; shows.head = 200 to null }
+                8, 9 -> step("another quality beside this one is quick, slow, or cannot be opened") { s.besideAfterMs = listOf(300L, 5_000L, -1L).random(random) }
                 else -> step("paused or played from another device") { s.session.remotePause(random.nextBoolean()) }
             }
         }
@@ -146,7 +147,7 @@ class PlayerRandomTest {
         /** The line is well and nobody touches anything: the video plays, and nothing of the trouble is left. */
         fun ends() {
             fingerAt?.let { f -> s.finger(MotionEvent.ACTION_UP, f); fingerAt = null }
-            s.inPip = false; s.playsOn = true; s.pictureAfterMs = 150
+            s.inPip = false; s.playsOn = true; s.pictureAfterMs = 150; s.besideAfterMs = 800
             s.lib.refuseLoads = 0; shows.head = 200 to null; s.lib.say("paused-for-cache", false)
             done += "the line is well again"
             s.session.openSheet(Sheet.None)

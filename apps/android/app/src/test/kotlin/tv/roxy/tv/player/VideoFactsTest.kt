@@ -56,6 +56,6 @@ class VideoFactsTest {
         assertEquals("hwdec=no", loadfileOptions(software = true, bytesPerSec = 0, http = false, conversion = false))
         assertTrue("never natively (the device's decoder draws there)", "nativeFromStart = !software && startNative(pendingPicture, url)" in mpv)
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
-        assertEquals("every load of the item's own file says so (a reopen after a refusal too)", 5, Regex("""softwareVideo = itemSoftware""").findAll(session).count())
+        assertEquals("every load of the item's own file says so (the first open's two ways, and playFile, which every later one goes through)", 3, Regex("""softwareVideo = itemSoftware""").findAll(session).count())
     }
 }

@@ -384,7 +384,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
          * The SharedPreferences files read on the main thread (a page, the player's start), by
          * name: loaded ahead at the start. A new one goes here too (PrefsReadAheadTest).
          */
-        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio")
+        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio", "roxy-lines")
 
         /** How long a log out waits for the listens that wait to be sent first (RoxyApp.logOut). */
         const val LOG_OUT_SENDS_MS = 5_000L

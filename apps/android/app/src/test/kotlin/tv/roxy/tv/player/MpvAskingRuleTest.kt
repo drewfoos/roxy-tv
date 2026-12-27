@@ -27,6 +27,7 @@ class MpvAskingRuleTest {
             "readStats", "snapshot",   // the stats overlay: a thread of the session's that may wait
             "readLoaded", "readEndBytes", "readShape", // mpv's own event thread: a file has loaded, has run out, its picture is known
             "trackAsked",               // the calls' thread, right after a track was set
+            "openAhead",                // the calls' thread, right after a stream was opened beside the one that plays
             "sidecarAdder", "subtitleIdsNow", // the thread that adds subtitle files (it waits for the network anyway)
             "destroy",                  // the calls' thread, at the player's end
         ), askers)

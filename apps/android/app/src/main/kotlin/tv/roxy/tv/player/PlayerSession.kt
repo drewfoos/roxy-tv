@@ -216,12 +216,17 @@ class PlayerSession(
         private const val WAITING_FOR_SERVER = "Can't reach Roxy. Playback resumes when it's back (or press play to retry)."
         /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
         private const val SETTLE_MS = 5_000L
+        /** What the line carries is told from the last seconds: whether what is left of the stream is about to run out, and what it is gone down to. */
+        private const val LATELY_MS = 3_000L
+        private const val LINE_MS = 8_000L
         /** A stream that began elsewhere than asked is shown where it is after playing this long. */
         private const val PLACE_OWN_MS = 2_000L
         /** How long a seek is shown as made before mpv says so (see [soughtTo]): its core can be busy for most of a second. */
         private const val SOUGHT_MS = 3_000L
         /** Next is answered by the next one's file within this, or the old one stops: on a fast line nothing stands still in between. */
         private const val NEXT_COMES_MS = 250L
+        /** A stream that is here already takes the film over within this: no spinner for it before. */
+        private const val QUIET_MS = 700L
     }
 
     val player: MpvPlayer
@@ -257,6 +262,8 @@ class PlayerSession(
     private var cutEnd: Double? = null
     /** The quality was put in place for an interlaced file (see interlacedStandIn): the next file starts from Original again. */
     private var interlacedStandInUsed = false
+    /** The conversion this file is shown as in place of itself, for its picture's sake; null for nearly every file. */
+    private var itemStandIn: QualityOption? = null
 
     /** mpv gave that second surface up: the page takes it away (until another file plays). */
     var subtitleSurfaceRefused by mutableStateOf(false); private set
@@ -321,8 +328,32 @@ class PlayerSession(
      * [SlowLink]), until the viewer picks a quality in the menu: what they pick is what plays.
      */
     private var autoQuality = true
+    /** A change of quality on its way: [url] is opened beside what plays, null until it was asked for (see [ChangeOver]). */
+    private class Coming(val quality: QualityOption, val words: String?, /** Only tried (Auto, on its way up): nothing is seen or said of it unless it comes in fast enough. */ val trial: Trial? = null, /** The line is too slow for what plays. */ val down: Boolean = false) {
+        var over: ChangeOver? = null
+        var url: String? = null
+        var askedMs = 0L
+        var came = false
+    }
+    private var coming: Coming? = null
+    /** The one on its way that was chosen, not one Auto only tries. */
+    private val chosenComing: Coming? get() = coming?.takeIf { it.trial == null }
+    private var comingLook: Job? = null
+    /** When the stream that is opening was asked for (0: none), and what the last one took from there to open: how long the next change is given. */
+    private var openAskedMs = 0L
+    private var openTookMs: Long? = null
+    /** Until then (elapsedRealtime) no spinner is shown for the stream that takes over (see [goOnWith]). */
+    private var quietUntil = 0L
+    /** The subtitle file (the server's number) that was shown when the stream changed under it: shown again before any other is looked at. */
+    private var besideShown: Int? = null
     private val slowLink = SlowLink()
     private val lineRate = LineRate()
+    /** Auto is what was chosen, in the settings or the menu: what plays is the line's to say (see [AutoQuality]). */
+    private var auto = false
+    private var up = AutoUp(guess = false)
+    private val lines by lazy { LineMemory(app.getSharedPreferences("roxy-lines", Context.MODE_PRIVATE)) }
+    /** The most that was noted of the line since it is measured, in kb/s. */
+    private var lineNoted = 0
     /** Until then (elapsedRealtime) the stream is filling up after a load or a seek (see SETTLE_MS). */
     private var settlingUntil = 0L
     /** What the item's file needs of the link, bytes per second (its size over its length); 0 when not known. */
@@ -610,6 +641,7 @@ class PlayerSession(
                 if (refused != null) refused = null
                 stallWatch.reset(); stallShown = false
                 settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
+                if (openAskedMs != 0L) { openTookMs = SystemClock.elapsedRealtime() - openAskedMs; openAskedMs = 0L }
                 applyTrackPicks()
                 addSidecars()
                 if (seekOnOpen) { seekOnOpen = false; place()?.let { Timber.i("sent to %.1f s while it opened", it); seekOpen(it) } }
@@ -711,6 +743,7 @@ class PlayerSession(
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.registerAudioDeviceCallback(soundDevices, main) }
         // Bench switch for timing a conversion on a device: `adb shell setprop debug.roxy.quality 480`.
         quality = QualityOption.byKey(benchSwitch("debug.roxy.quality") ?: if (onMeteredNetwork()) settings.qualityMobile else settings.qualityWifi)
+        auto = quality.isAuto
         if (params.startPaused) player.startPaused()
         app.fonts.room = roomForFonts // fonts nobody waits for leave the line to this video (FontRoom)
         prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
@@ -982,6 +1015,7 @@ class PlayerSession(
      * playback never waits on the network. Then resolve the episode after this one.
      */
     private fun prepareAndPlay(url: String, sourceId: String?, local: Boolean, start: Int, askedAt: Long? = null) {
+        takeComing() // (a quality picked in the last one's last moments is this one's)
         // Timed from the press (the first item) or from now (the next one: its request was
         // made while the last one played), and said to the server once it plays (StartTimeline).
         timeline = StartTimeline(askedAt)
@@ -999,10 +1033,13 @@ class PlayerSession(
         itemSoftware = false
         itemDisplayRate = null
         itemVariableRate = false
+        itemStandIn = null
         playableSec = null
         cutEnd = null
         // An interlaced file's conversion was for it: the next one plays as chosen.
         if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }
+        // (What Auto begins this one with is said once the server has told what the file takes.)
+        if (auto) quality = QualityOption.Original
         sourceDurationSec = null
         reloadTarget = null
         soughtTo = null
@@ -1026,7 +1063,7 @@ class PlayerSession(
         player.conversionTracks = null
         itemTracks = null
         itemPreload = TrackIds(null, null)
-        val wantTranscode = !local && sourceId != null && !quality.isOriginal && app.prefs.session.value.isLoggedIn
+        val wantTranscode = !local && sourceId != null && (auto || !quality.isOriginal) && app.prefs.session.value.isLoggedIn
         val snapshot = if (local) itemId?.let { app.downloads.entry(it)?.item } else null
         if (snapshot != null) {
             val src = snapshot.primarySource
@@ -1118,13 +1155,19 @@ class PlayerSession(
                 } else Timber.w("could not fetch subtitle languages for %s", sourceId)
                 // An interlaced file opens as a conversion, which deinterlaces it (the player
                 // cannot); played as chosen once the viewer picks a quality.
-                val asItIs = !wantTranscode || !worthTranscoding(quality, source.await())
+                val byLine = auto && wantTranscode && mine == decided
+                if (byLine) {
+                    val height = QualityOption.classHeight(streams)
+                    val stand = interlacedStandIn(streams?.firstOrNull { it.type == "video" }, QualityOption.Original, height)
+                    quality = autoBegins(height, src?.let { sourceKbps(it).toInt() } ?: 0, stand).quality.takeUnless { it == stand } ?: QualityOption.Original
+                }
+                val asItIs = if (byLine) quality.isOriginal else !wantTranscode || !worthTranscoding(quality, source.await())
                 val standIn = if (asItIs && !local && sourceId != null && app.prefs.session.value.isLoggedIn && autoQuality)
                     interlacedStandIn(streams?.firstOrNull { it.type == "video" }, QualityOption.Original, QualityOption.classHeight(streams)) else null
                 // A quality from the settings, or picked for the episode before, says "no more
                 // than this": a file that takes no more plays as it is.
                 val use = standIn != null || !asItIs
-                if (wantTranscode && !use) Timber.i("preferred quality %s skipped: the file is already smaller", quality.key)
+                if (wantTranscode && !use && !byLine) Timber.i("preferred quality %s skipped: the file is already smaller", quality.key)
                 val mt = if (use) runCatching { app.api.mediaToken(sourceId) }.getOrNull() else null
                 // A conversion too: asked for with them apart, it carries none (N1).
                 val had = fonts?.await()
@@ -1163,6 +1206,7 @@ class PlayerSession(
                 // (Where the viewer has gone meanwhile, exactly there.)
                 val resume = !seekOnOpen
                 val from = begins(start.toDouble())
+                openAskedMs = SystemClock.elapsedRealtime()
                 if (mt != null) askConversion(sourceId, from, mt)
                 else player.play(url, from.toInt(), sid = itemPreload.sid, aid = itemPreload.aid, sidByPolicy = itemPreload.byPolicy, fontsDir = itemFonts,
                     picture = itemPicture, resume = resume,
@@ -1198,6 +1242,7 @@ class PlayerSession(
         if (itemSoftware) Timber.i("video %s %s: decoded in software (no hardware decoder can be named for it)", video?.codec, video?.profile)
         itemDisplayRate = video?.displayRate
         itemVariableRate = video?.variableRate == true
+        itemStandIn = interlacedStandIn(video, QualityOption.Original, QualityOption.classHeight(src?.streams))
         playableSec = src?.takeIf { it.incomplete }?.playableMs?.let { it / 1000.0 }
         fileKbps = src?.let { sourceKbps(it) }?.toInt() ?: 0
     }
@@ -1283,8 +1328,10 @@ class PlayerSession(
             // A quality asked of a video that was playing, refused for want of a conversion
             // place: the file it played goes on where it was, and says so. It used to stop the
             // video that was playing for a minute of reconnects and a bare "error 503" (PV-23).
-            if (transcoding && life.finishedByMovingOn && conversionRefused(step)) {
-                autoQuality = false
+            // Auto's first choice is not the viewer's: the file itself plays, and nothing is said.
+            if (transcoding && (life.finishedByMovingOn || (auto && !interlacedStandInUsed)) && conversionRefused(step)) {
+                val said = !auto || life.finishedByMovingOn
+                if (auto) up.failed() else autoQuality = false
                 quality = QualityOption.Original
                 transcoding = false
                 applyLanguageOverrides()
@@ -1293,7 +1340,7 @@ class PlayerSession(
                 if (destroyed || mine != decided) return@launch
                 if (url != null) directUrl = url
                 reopenSameItem(begins(at))
-                flashOsd(PLAYING_THE_ORIGINAL, 6000)
+                if (said) flashOsd(PLAYING_THE_ORIGINAL, 6000)
                 refreshUi()
                 return@launch
             }
@@ -1370,8 +1417,7 @@ class PlayerSession(
             val url = if (sid != null && !local) runCatching { app.api.streamUrl(sid, app.api.mediaToken(sid)) }.getOrNull() ?: directUrl else directUrl
             if (destroyed || mine != decided) return@launch
             directUrl = url
-            val tracks = reloadTracks()
-            player.play(url, begins(at).toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+            playFile(url, begins(at).toInt())
         }
     }
 
@@ -1553,6 +1599,7 @@ class PlayerSession(
      */
     private fun reconnect(at: Double, failedHttp: Int? = null) {
         if (destroyed) return
+        takeComing() // (what is opened again is what was chosen last)
         // A download playing a lower quality from the server: its own file is right here.
         if (local && transcoding) { backToDownload(at); return }
         reconnectJob?.cancel()
@@ -1591,8 +1638,7 @@ class PlayerSession(
             if (!life.reopening()) return@launch
             // On the tracks it played on: opened on mpv's choice, the session's picks then
             // switched after the load, and each switch is one of mpv's refresh seeks.
-            val tracks = reloadTracks()
-            player.play(url, begins(at).toInt(), sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+            playFile(url, begins(at).toInt())
         }
     }
 
@@ -1711,27 +1757,87 @@ class PlayerSession(
      */
     private fun watchLink() {
         val now = SystemClock.elapsedRealtime()
-        val looking = autoQuality && !local && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
+        if (coming != null) { lineRate.rest(); slowLink.notLooking(); return } // (two streams on the line)
+        val looking = !fromDisk && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
             life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null &&
             !player.isPaused()
         // (What the line brings is seen best while a stream just opened fills up.)
         if (!looking || player.readerIdle()) lineRate.rest() else lineRate.look(now, receivedBytes())
-        if (!looking || now < settlingUntil) { slowLink.notLooking(); return }
-        // What this stream needs: a conversion's rate as asked (and its sound), the file's own.
-        val need = if (transcoding) asked.streamKbps * 1000L / 8 else fileBytesPerSec
-        val line = lineRate.kbps()
-        if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle(), line)) return
-        val to = SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)
-        if (to == null) { autoQuality = false; Timber.i("the link is slow, and there is no lower quality to go to"); return }
+        // What it carried is what Auto begins the next film with, whatever plays now.
+        lineRate.best?.let { if (it > lineNoted * 1.1) { lineNoted = it; lines.note(lineWay(), it, short = false) } }
+        if (!looking || !autoQuality || local || now < settlingUntil) { slowLink.notLooking(); return }
+        // What this stream needs: a conversion's rate as asked (and its sound), the file's own; at twice the speed twice that.
+        val speed = player.speed().coerceAtLeast(0.1)
+        val takes = if (transcoding) asked.streamKbps else (fileBytesPerSec * 8 / 1000).toInt()
+        val lately = lineRate.lately(now, LATELY_MS)
+        // (Of a stream only just opened there is no more than those last moments.)
+        val line = lineRate.lately(now, LINE_MS) ?: lineRate.kbps() ?: lately
+        if (!slowLink.look(now, player.starved(), player.cacheSpeed(), (takes * 1000L / 8 * speed).toLong(), player.readAhead(), player.readerIdle(), line, lately)) {
+            if (auto) lookUp(now, takes, speed)
+            return
+        }
+        if (line != null) lines.note(lineWay(), line, short = true)
+        measureAnew()
+        val to = SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line?.let { (it / speed).toInt() })
+        if (to == null) {
+            // (Auto's next look at it begins anew: the line may get better, and worse again.)
+            if (auto) slowLink.reset() else autoQuality = false
+            Timber.i("the link is slow, and there is no lower quality to go to")
+            return
+        }
+        up.slowed()
         val at = place() ?: return
         Timber.w("the link (%s kb/s) is too slow for %s: %s at %d kb/s from %.1f s", line ?: "?", if (transcoding) quality.key else "the file", to.key, to.streamKbps, at)
-        quality = to
         qualityFromSettings = false // (measured: the next episode is held to it as to a pick)
         slowLink.reset()
-        stallWatch.reset()
-        restartTranscode(at)
-        flashOsd("Slow connection: playing at ${to.label}", 6000)
+        val words = "Slow connection: playing at ${to.label}"
+        if (!goesOver(Coming(to, words, down = true))) {
+            quality = to
+            stallWatch.reset()
+            restartTranscode(at)
+            flashOsd(words, 6000)
+        }
         refreshUi()
+    }
+
+    // ---- Auto (see AutoQuality) ----
+
+    /** The way to the server, as what it carries is kept by: the kind of its address, and the network under it. (Asked of the app: the page's own context would be held by a closed session.) */
+    @androidx.annotation.VisibleForTesting internal var lineWay: () -> String = { "${StartTimeline.viaOf(app.api.baseUrl)} ${LineMemory.transport(app)}" }
+
+    private fun measureAnew() { lineRate.begin(); lineNoted = 0 }
+
+    /** What Auto can choose from for this file. */
+    private var autoAll: List<AutoQuality.Choice> = emptyList()
+
+    /** What Auto begins this file with, by what is known of the line ([standIn]: see [interlacedStandIn]). */
+    private fun autoBegins(height: Int, kbps: Int, standIn: QualityOption?): AutoQuality.First {
+        autoAll = AutoQuality.choices(height, kbps, standIn)
+        val way = lineWay()
+        val line = lines.known(way)
+        val first = AutoQuality.firstChoice(autoAll, line, home = way.startsWith("home"))
+        up = AutoUp(first.guess)
+        Timber.i("auto: %s at %d kb/s (%s: %s)", first.quality.key, if (first.quality.isOriginal) kbps else first.quality.streamKbps, way, line?.let { "${it.kbps} kb/s${if (it.sure) "" else " at least"}" } ?: "nothing known of the line")
+        return first
+    }
+
+    /** The film has played well for a while: something better is tried, if the line may carry it. */
+    private fun lookUp(now: Long, takes: Int, speed: Double) {
+        val starved = player.starved()
+        val easy = !starved && !player.isBuffering() && (player.readerIdle() || (player.readAhead() ?: 0.0) >= AutoQuality.EASY_AHEAD_SEC * speed)
+        val better = up.look(now, easy, starved, autoAll, takes, lineRate.best?.let { (it / speed).toInt() }) ?: return
+        up.began() // (given up for the viewer's sake, a seek or a pause: tried again after as long)
+        Timber.i("auto: %s at %d kb/s is tried (the line carried %s kb/s)", better.quality.key, better.kbps, lineRate.best ?: "?")
+        goesOver(Coming(better.quality, words = null, trial = Trial()))
+    }
+
+    /** What was tried is let go of; [short]: the line does not carry it. Nobody has seen anything. */
+    private fun triedInVain(c: Coming, why: String, short: Boolean) {
+        val trial = c.trial ?: return
+        Timber.i("auto: %s is let go of (%s): it came in at %.1f times its speed, the line at %s kb/s", c.quality.key, why, trial.pace ?: 0.0, trial.kbps ?: "?")
+        letComingGo()
+        up.failed()
+        trial.kbps?.takeIf { short }?.let { lines.note(lineWay(), it, short = true); measureAnew() }
     }
 
     // ---- the viewer's track picks, across episodes ----
@@ -1763,10 +1869,19 @@ class PlayerSession(
     private fun addSidecars() {
         val files = itemSidecars
         if (files.isEmpty() && itemCopies.isEmpty()) return
+        val shown = besideShown.also { besideShown = null }
         val plan = sidecarPlan(itemSubs, files, subPick, savedSubsOff, savedSubIndex)
+        // The one that was shown when the stream changed under it, before the others are here.
+        val first = files.firstOrNull { it.streamIndex == shown }?.takeIf { plan == SidecarPlan.Policy || plan == SidecarPlan.Select(it.streamIndex) }
+        val addFirst = first?.let { player.sidecarAdder(listOf(it)) }
         val add = player.sidecarAdder(files + itemCopies)
         val choices = trackChoices
         scope.launch {
+            if (first != null && addFirst != null) {
+                val here = withContext(Dispatchers.IO) { addFirst() }
+                if (destroyed || player.destroyed) return@launch
+                if (here && choices == trackChoices) player.sidecarTrackId(first.streamIndex)?.let { player.setSubtitleTrack(it); lastSid = it }
+            }
             val added = withContext(Dispatchers.IO) { add() }
             if (destroyed || player.destroyed || !added) return@launch
             player.copiesAdded()
@@ -1911,7 +2026,7 @@ class PlayerSession(
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
         val menu = qualityMenu(sourceHeight, hasSource = sourceId != null, signedIn = app.prefs.session.value.isLoggedIn, local = local, serverOnline = !serverAway,
-            fileKbps = fileKbps, playing = if (transcoding) asked else null)
+            fileKbps = fileKbps, playing = if (transcoding) asked else null, auto = auto)
         // A transcode stream has no length of its own; the source knows it.
         // (Nor what mpv says while it still has the episode before this one.)
         val durationSec = (if (transcoding) sourceDurationSec else null) ?: (if (changingItem) null else player.durationSeconds()) ?: sourceDurationSec ?: (if (changingItem) itemDurationSec() else null) ?: 0.0
@@ -1926,11 +2041,12 @@ class PlayerSession(
             subtitle = subtitleLine,
             durationSec = durationSec,
             qualityOptions = menu.options,
-            qualityKey = if (transcoding) quality.key else QualityOption.Original.key,
+            // (One on its way is what was chosen: marked as such, while the film plays on at the other.)
+            qualityKey = if (auto && menu.options.first().isAuto) QualityOption.AUTO else chosenComing?.quality?.key ?: if (transcoding) quality.key else QualityOption.Original.key,
             qualityNote = menu.note,
             castAvailable = !(local && serverAway),
             paused = player.isPaused(),
-            buffering = (player.isBuffering() || player.betweenVideos || reconnecting || (switching && reloadTarget != null)) && !player.isPaused(),
+            buffering = (player.isBuffering() || player.betweenVideos || reconnecting || (switching && reloadTarget != null)) && !player.isPaused() && SystemClock.elapsedRealtime() >= quietUntil,
             muted = player.isMuted(),
             speed = player.speed(),
             fillScreen = player.isFill(),
@@ -2025,8 +2141,11 @@ class PlayerSession(
         settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS
         var t = target.coerceAtLeast(0.0)
         sourceDurationSec?.let { d -> t = t.coerceAtMost((d - 1.0).coerceAtLeast(0.0)) }
+        if (coming?.trial != null) letComingGo() // (what plays goes there, and another is tried later)
         when {
             life.phase == PlaybackLifecycle.Phase.Failed -> return // (a download that would not open)
+            // The quality on its way begins near the old place: it is asked for at the new one.
+            chosenComing != null -> { takeComing(); openInPlace(t) }
             // No stream, or a file still on its way: that is where it opens, or goes at once when it has.
             // (Overdue, the player no longer counts on it, and it can still come.)
             life.standsAt != null || (!transcoding && (life.opening || player.fileComing)) -> moveOpening(t)
@@ -2090,8 +2209,12 @@ class PlayerSession(
      */
     private fun askConversion(sid: String, at: Double, mediaToken: String) {
         conversionBegins = at
-        val q = asked
-        player.play(app.api.transcodeUrl(sid, q.height, q.kbps, at, mediaToken, fontsApart = itemFonts != null, light = q.light), 0, transcoded = true, fontsDir = itemFonts)
+        player.play(conversionUrl(sid, quality, at, mediaToken), 0, transcoded = true, fontsDir = itemFonts)
+    }
+
+    private fun conversionUrl(sid: String, chosen: QualityOption, at: Double, mediaToken: String): String {
+        val q = chosen.forFile(fileKbps)
+        return app.api.transcodeUrl(sid, q.height, q.kbps, at, mediaToken, fontsApart = itemFonts != null, light = q.light)
     }
 
     /** [quality] as it is asked for of this file: a light stream is held under the file's own rate. */
@@ -2099,12 +2222,14 @@ class PlayerSession(
 
     /** Ask the server for a new stream beginning at [at] (the old one is dropped; the server stops its ffmpeg). */
     private fun restartTranscode(at: Double) {
+        if (takeComing() && !transcoding) { reopenSameItem(at); return }
         val sid = sourceId ?: return
         Timber.i("transcode %s from %.1f s", quality.key, at)
         transcoding = true
         applyLanguageOverrides()
         val mine = opensAt(at)
         life.reloadStarted(at) // the replaced stream's end is not the end of the episode
+        openAskedMs = SystemClock.elapsedRealtime()
         val cached = app.api.cachedMediaToken(sid)
         if (cached != null) {
             askConversion(sid, at, cached)
@@ -2182,6 +2307,7 @@ class PlayerSession(
      */
     private fun followAddress() {
         if (destroyed) return
+        measureAnew() // (another way to the server, another line)
         val now = app.api.baseUrl
         val settled = life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null
         if (!AddressFollow.reopens(player.openUrl, now, streaming = !fromDisk, settled = settled)) return
@@ -2216,12 +2342,19 @@ class PlayerSession(
 
     /** This item's stream reopened at [at] (a reload: its old stream's end is not the end). */
     private fun reopenSameItem(at: Double) {
+        takeComing()
         if (transcoding) { restartTranscode(at); return }
         opensAt(at)
         life.reloadStarted(at)
-        val tracks = reloadTracks()
-        player.play(directUrl, at.toInt(), transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec)
+        openAskedMs = SystemClock.elapsedRealtime()
+        playFile(directUrl, at.toInt())
         watchReload()
+    }
+
+    /** The item's own file at [url], on its tracks, from [start] ([goOnFrom]: opened beside what plays, see [goOnWith]). */
+    private fun playFile(url: String, start: Int, goOnFrom: Double? = null) {
+        val tracks = reloadTracks()
+        player.play(url, start, transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec, goOnFrom = goOnFrom)
     }
 
     /**
@@ -2236,6 +2369,7 @@ class PlayerSession(
         waitJob?.cancel()
         stallWatch.reset()
         stallShown = false
+        letComingGo()
         transcoding = false
         applyLanguageOverrides()
         reopenSameItem(at)
@@ -2245,25 +2379,184 @@ class PlayerSession(
 
     private fun changeQuality(q: QualityOption) {
         if (sourceId == null || !app.prefs.session.value.isLoggedIn) return
-        val current = if (transcoding) quality else QualityOption.Original
-        if (q.key == current.key) return
+        val shown = if (transcoding) quality else QualityOption.Original
+        if (if (q.isAuto) auto || local else !auto && q.key == (coming?.quality ?: shown).key) return
         // A download with the server away has nothing else to play (the menu no longer
         // lists the others; this is a tap that raced the server going away).
         if (local && serverAway && !q.isOriginal) { flashOsd("Not connected to Roxy: playing your download", 4000); return }
         val pos = place() ?: position.positionSec
-        quality = q
         qualityFromSettings = false
-        autoQuality = false // picked by the viewer: no step down from here on
+        auto = q.isAuto
+        autoQuality = auto // picked by the viewer: no step down from here on
         interlacedStandInUsed = false // and the interlaced stand-in is theirs now
         Timber.i("quality -> %s at %.1f s", q.key, pos)
-        if (q.isOriginal) {
-            transcoding = false
+        letComingGo()
+        // (Auto leaves what plays where nothing is known of the line: it looks from here on.)
+        val to = if (!auto) q else autoBegins(sourceHeight, fileKbps, itemStandIn).let { if (it.guess) shown else it.quality }
+        // (Back to what plays, before the other one was there: it plays on.)
+        if (to.key == shown.key) quality = shown
+        else if (!goesOver(Coming(to, "Changing to ${ui.qualityOptions.firstOrNull { it.key == to.key }?.label ?: to.label}…"))) {
+            quality = to
+            transcoding = !to.isOriginal
             applyLanguageOverrides()
-            reopenSameItem(pos)
-        } else {
-            restartTranscode(pos)
+            openInPlace(pos)
         }
         refreshUi()
+    }
+
+    /** What was chosen is opened in the place of what plays: nothing is seen or heard until it is there. */
+    private fun openInPlace(at: Double) { if (transcoding) restartTranscode(at) else reopenSameItem(at) }
+
+    // ---- another quality while the film plays on (see ChangeOver) ----
+
+    /**
+     * [c] is opened beside what plays, which goes on; false when the film cannot go on by
+     * itself (paused, waiting, just sent somewhere, nearly over): it is opened in its place then.
+     */
+    private fun goesOver(c: Coming): Boolean {
+        letComingGo()
+        if (!ChangeOver.allowed || benchSwitch("debug.roxy.changeover") == "no") return false
+        val sid = sourceId ?: return false
+        if (life.phase != PlaybackLifecycle.Phase.Playing || waitingAt != null || refused != null || reloadTarget != null || pendingStart != null || soughtTo != null) return false
+        if (!player.begunFor(0) || !player.hasSurface || player.isPaused() || player.isBuffering() || player.starved()) return false
+        if (c.quality.isOriginal) return openBeside(c, "")
+        app.api.cachedMediaToken(sid)?.let { return openBeside(c, it) }
+        // (A download that plays from here has not needed one.)
+        coming = c
+        c.words?.let { flashOsd(it, 0) }
+        comingLook = scope.launch {
+            val token = runCatching { app.api.mediaToken(sid) }.getOrNull()
+            if (!destroyed && coming === c && (token == null || life.phase != PlaybackLifecycle.Phase.Playing || !openBeside(c, token))) instead(c, "no token")
+        }
+        return true
+    }
+
+    private fun openBeside(c: Coming, mediaToken: String): Boolean {
+        val sid = sourceId ?: return false
+        val at = player.timePosSeconds() ?: return false
+        val here = if (fromDisk) null else player.readAhead() ?: 0.0
+        val left = endOfFile()?.let { it - at }
+        // (What the last one took says nothing of a line that got slow since: the lighter one gets as long as the film lasts.)
+        val lead = (if (c.trial == null) ChangeOver.lead(openTookMs.takeUnless { c.down }, here, left, player.speed()) else ChangeOver.tryLead(here, left, player.speed())) ?: return false
+        val begins = at + lead
+        val file = c.quality.isOriginal
+        val url = if (file) directUrl else conversionUrl(sid, c.quality, begins, mediaToken)
+        c.url = url
+        val over = ChangeOver(begins)
+        c.over = over
+        c.askedMs = SystemClock.elapsedRealtime()
+        coming = c
+        Timber.i("%s is opened beside what plays, from %.1f s (%.1f s ahead)", c.quality.key, begins, lead)
+        player.openAhead(url, begins.takeIf { file }, transcoded = !file, apart = file && itemApart, bytesPerSec = fileBytesPerSec)
+        c.words?.let { flashOsd(it, 0) }
+        keepShownSubtitles()
+        comingLook = scope.launch {
+            while (!destroyed && coming === c) { delay(ChangeOver.LOOK_MS); if (!destroyed && coming === c) lookAtComing(c, over) }
+        }
+        return true
+    }
+
+    private suspend fun lookAtComing(c: Coming, over: ChangeOver) {
+        // At the film's end, or with its stream lost, whatever opens next takes the choice along (see takeComing).
+        if (life.phase != PlaybackLifecycle.Phase.Playing) { if (c.trial != null) letComingGo() else { player.letGoAhead(); comingLook?.cancel() }; return }
+        val place = player.timePosSeconds() ?: return
+        val now = SystemClock.elapsedRealtime()
+        val held = player.aheadHeld()
+        if (!c.came && (held ?: 0.0) >= 1.0) { c.came = true; openTookMs = now - c.askedMs }
+        fun plays() = !player.isPaused() && player.hasSurface
+        val trial = c.trial
+        if (trial != null) {
+            if (held != null && held >= 0) trial.look(now, held, receivedBytes())
+            when {
+                // (Tried again when the film has played well for a while.)
+                !plays() -> { letComingGo(); return }
+                held != null && held < 0 -> { triedInVain(c, "it could not be opened", short = false); return }
+                player.starved() || (player.readAhead() ?: 0.0) < AutoQuality.LEAST_AHEAD_SEC -> { triedInVain(c, "the film ran short", short = true); return }
+                !trial.fastEnough(player.speed()) -> { if (place >= over.begins) triedInVain(c, "the film was there", short = true); return }
+            }
+        }
+        when (val act = over.look(ChangeOver.Look(now, place, player.speed(), plays(), player.starved(), held, player.aheadLastKeyframe(), player.aheadNextKeyframe()))) {
+            ChangeOver.Act.Wait -> {}
+            is ChangeOver.Act.Take -> {
+                if (act.inMs > 0) delay(act.inMs)
+                // (Paused in that very moment: it goes on when the film does.)
+                if (!destroyed && coming === c && life.phase == PlaybackLifecycle.Phase.Playing && plays()) goOnWith(c, over, act.at)
+            }
+            is ChangeOver.Act.GiveUp -> if (trial != null) triedInVain(c, act.why.name, short = false) else instead(c, act.why.name)
+        }
+    }
+
+    /** The film is there: it goes on with the other stream from [at], which is here. */
+    private fun goOnWith(c: Coming, over: ChangeOver, at: Double) {
+        val url = c.url ?: return
+        Timber.i("quality: %s goes on from %.2f s, %.1f s of it here", c.quality.key, at, over.begins + (player.aheadHeld() ?: 0.0) - at)
+        coming = null // (its look ends by itself, and the stream is mpv's to take)
+        comingLook = null
+        besideShown = player.sidecarIndex(player.currentTrackId("sub"))
+        quality = c.quality
+        transcoding = !c.quality.isOriginal
+        applyLanguageOverrides()
+        opensAt(at)
+        life.reloadStarted(at)
+        openAskedMs = 0L
+        quietUntil = SystemClock.elapsedRealtime() + QUIET_MS
+        if (transcoding) {
+            conversionBegins = over.begins
+            player.play(url, 0, transcoded = true, sid = if (besideShown != null) 0 else null, fontsDir = itemFonts, goOnFrom = at)
+        } else playFile(url, 0, goOnFrom = at)
+        watchReload()
+        slowLink.reset()
+        if (c.trial != null) {
+            up.had()
+            c.trial.kbps?.let { lines.note(lineWay(), it, short = false) }
+        }
+        if (c.words != null && osd == c.words) { if (c.down) flashOsd(c.words) else flashOsd(null) }
+        refreshUi()
+        scope.launch { delay(QUIET_MS); if (!destroyed) refreshUi() }
+    }
+
+    /** Nothing comes of it that way ([why]): it is opened in the place of what plays. */
+    private fun instead(c: Coming, why: String) {
+        if (c.trial != null) { letComingGo(); return }
+        val at = place() ?: position.positionSec
+        Timber.w("quality: %s was not there in time (%s); opened in the film's place at %.1f s", c.quality.key, why, at)
+        takeComing()
+        openInPlace(at)
+        refreshUi()
+    }
+
+    /** What was chosen last is what is opened next, whatever for: a change on its way is not waited for. True when there was one. */
+    private fun takeComing(): Boolean {
+        val c = coming ?: return false
+        letComingGo()
+        if (c.trial != null) return false // (nobody chose it)
+        quality = c.quality
+        transcoding = !c.quality.isOriginal
+        applyLanguageOverrides()
+        return true
+    }
+
+    private fun letComingGo() {
+        val c = coming ?: return
+        coming = null
+        comingLook?.cancel()
+        comingLook = null
+        player.letGoAhead()
+        if (c.words != null && osd == c.words) flashOsd(null)
+    }
+
+    /**
+     * The subtitle file that is shown is kept on this device for the stream that comes: mpv
+     * drops it with the old one, and asked for again it came a second or more after the
+     * picture on a slow line, with no subtitles until then.
+     */
+    private fun keepShownSubtitles() {
+        val n = player.sidecarIndex(player.currentTrackId("sub")) ?: return
+        val f = itemSidecars.firstOrNull { it.streamIndex == n && it.source.startsWith("http") } ?: return
+        scope.launch {
+            val here = withContext(Dispatchers.IO) { keepSubtitles(f, java.io.File(app.cacheDir, "subtitles-kept"), app.api.http) } ?: return@launch
+            if (!destroyed) itemSidecars = itemSidecars.map { if (it == f) here else it }
+        }
     }
 
     /** Mobile data, a metered hotspot: the "on mobile data" default applies. */
@@ -2418,7 +2711,7 @@ class PlayerSession(
             app.remote.reportState(null, "", 0, false)
             app.server.playerActive.value = false
         }
-        countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); reloadWatch?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
+        comingLook?.cancel(); countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); reloadWatch?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
         main.removeCallbacks(skipAtStart)
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }

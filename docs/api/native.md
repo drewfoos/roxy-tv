@@ -309,7 +309,25 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   earlier episode mean "no more than this": a file that takes no more plays as it is.
 - On a connection too slow for the stream the app goes, once, to the best quality that fits
   what it measured the connection to bring, not down the list one by one: after the second
-  stall, or 20 s of falling behind (5 s where the connection carries not even half).
+  stall, or 20 s of falling behind (5 s where the connection carries not even half), or when
+  what is left of the stream will be gone in three seconds.
+- **Auto** is what the app and the web start with (the web steps down in Auto only, the app
+  with any quality from its settings). Both go by the same rules, with the same tests
+  (`player/autoQuality.ts`, `player/AutoQuality.kt`: change both), and nothing is downloaded
+  to measure a connection: what it carries is seen on the video itself.
+  - A film begins with the file at home, and elsewhere with the best that fits three
+    quarters of what the connection was last seen to carry (kept on the device for a day, in
+    the app for each kind of address and network), or with 1080p light where nothing is known.
+  - After 15 s without trouble (60 s where the connection is known to be slow, 180 s where
+    nothing is seen of it) the next better one is opened **beside** the one that plays, 12 s
+    ahead of the picture. It is gone over to only if it comes in 1.3 times faster than it
+    plays; otherwise it is let go of and not tried again in that episode. Nothing is seen of it.
+  - A quality picked in the menu ends it for that playback; "Auto" in the menu starts it again.
+- **Another quality without a break:** clients open the new stream a few seconds ahead of the
+  picture (`start=` of a conversion, the place in the file) while the old one plays on, and go
+  over at one of its keyframes when enough of it is there. So one device has two streams for
+  some seconds; the old connection is closed at the change. A paused film, one just sent
+  elsewhere, or one with nothing left to play is opened again in place, as before.
 - `GET /v1/system/transcoding` -> `{encoder, ffmpeg, fenced}`: the encoder in use (`nvenc`,
   `qsv`, `vaapi`, `amf` or `software`), ffmpeg's version (signed in only: the public
   `/v1/system/info` does not give it), and whether ffmpeg runs inside the fence.
