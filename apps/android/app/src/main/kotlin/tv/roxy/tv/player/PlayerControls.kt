@@ -175,87 +175,6 @@ data class PlayerUiState(
     fun skippableSegment(positionSec: Double): MediaSegment? = activeSegment(positionSec)?.takeIf { skipWindowSec <= 0 || positionSec < it.startSec + skipWindowSec }
 }
 
-/**
- * One Quality menu entry, named by resolution the way YouTube does. The top entry is the
- * file itself (direct play), labelled with its own resolution ("1080p"); the lower ones ask
- * the server for an H.264 transcode at that height and video bitrate.
- */
-data class QualityOption(val key: String, val label: String, val height: Int, val kbps: Int) {
-    val isOriginal: Boolean get() = height == 0
-
-    companion object {
-        val Original = QualityOption("original", "Best", 0, 0)
-        val Presets = listOf(
-            Original,
-            QualityOption("2160", "4K", 2160, 40000),
-            QualityOption("1440", "1440p", 1440, 16000),
-            QualityOption("1080", "1080p", 1080, 8000),
-            QualityOption("720", "720p", 720, 4000),
-            QualityOption("480", "480p", 480, 1500),
-        )
-
-        /** "1080p" for a 1038- or 1080-line picture, "4K" for 2160 lines: what people call it. */
-        fun resolutionLabel(height: Int): String? = height.takeIf { it > 0 }?.let { h ->
-            when (val std = listOf(4320, 2160, 1440, 1080, 720, 576, 480, 360).firstOrNull { h >= it * 0.94 }) {
-                4320 -> "8K"
-                2160 -> "4K"
-                null -> "${h}p"
-                else -> "${std}p"
-            }
-        }
-
-        /**
-         * The height that names a picture's size: its own, or, for a picture wider than
-         * 16:9, the height a 16:9 picture of its width has. A 3840 x 1604 film is 4K (2160)
-         * and a 1920 x 802 one 1080p, which is how the server's conversions count them. By
-         * height alone the 4K film was "1440p" with a second "1440p" listed under it, and
-         * every wide 1080p film "720p" over a "720p".
-         */
-        fun classHeight(width: Int, height: Int): Int =
-            if (height <= 0) 0 else maxOf(height, if (width > 0) (width * 9 + 8) / 16 else 0)
-
-        /** [classHeight] of a file's picture, from its streams; 0 when it is not known. */
-        fun classHeight(streams: List<tv.roxy.tv.api.MediaStream>?): Int =
-            streams?.firstOrNull { it.type == "video" }?.let { classHeight(it.width, it.height) } ?: 0
-
-        /**
-         * The menu for a video of class height [sourceHeight] (see [classHeight]): the file
-         * itself under its resolution, then only the presets that are actually smaller.
-         * Unknown height: "Best" and all.
-         */
-        fun forSource(sourceHeight: Int): List<QualityOption> {
-            val res = resolutionLabel(sourceHeight)
-            val top = if (res != null) Original.copy(label = res) else Original
-            val smaller = Presets.filter { !it.isOriginal && (sourceHeight <= 0 || it.height < sourceHeight * 0.94) }
-            return listOf(top) + smaller
-        }
-
-        fun byKey(key: String): QualityOption = Presets.firstOrNull { it.key == key } ?: Original
-    }
-}
-
-/** The Quality menu's entries and the line under them. */
-data class QualityMenu(val options: List<QualityOption>, val note: String?)
-
-/**
- * What the Quality menu offers. Every entry but the top one is a transcode the server makes
- * while it plays, so they are listed only when the server can be asked: there is a source
- * to name ([hasSource]), someone is [signedIn], and, for a download ([local]), the server
- * answers ([serverOnline]). A download away from the server lists its own file alone and
- * says why. (Signed in is not "connected": the menu used to offer 720p on a plane.) A
- * stream that lost the server keeps its list: the player is reconnecting, and the choice is
- * for when it is back.
- */
-internal fun qualityMenu(sourceHeight: Int, hasSource: Boolean, signedIn: Boolean, local: Boolean, serverOnline: Boolean): QualityMenu {
-    val all = QualityOption.forSource(sourceHeight)
-    return when {
-        !hasSource || !signedIn -> QualityMenu(all.take(1), if (local) "Downloads play from this device at their original quality." else null)
-        local && !serverOnline -> QualityMenu(all.take(1), "Not connected to Roxy: this download plays from this device at its original quality.")
-        local -> QualityMenu(all, "Downloaded: the top quality plays from this phone; lower ones stream from the server.")
-        else -> QualityMenu(all, null)
-    }
-}
-
 /** What the controls ask the activity to do. */
 interface PlayerActions {
     fun setQuality(key: String) {}
@@ -621,7 +540,7 @@ fun PlayerControls(
                     )
                     Sheet.Quality -> MenuPopup(
                         title = "Quality",
-                        rows = state.qualityOptions.map { o -> MenuRow(o.key, o.label, checked = o.key == state.qualityKey) },
+                        rows = state.qualityOptions.map { o -> MenuRow(o.key, o.label, o.rate, checked = o.key == state.qualityKey) },
                         footer = state.qualityNote,
                         onPick = { actions.setQuality(it); onSheet(Sheet.None) }, onBack = { onSheet(Sheet.Settings) }, onInteraction = onInteraction,
                     )

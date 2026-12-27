@@ -24,7 +24,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** What a Roxy server answers about a show of three episodes (i1..i3), each a file of two sound and two subtitle tracks (s1..s3). */
-internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""", signsOnly: Boolean = false) : AutoCloseable {
+internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""", signsOnly: Boolean = false,
+    /** How large episode n's file is, in bytes: with its 24 minutes, its rate. */
+    private val fileBytes: (Int) -> Long = { 6_000_000_000 }) : AutoCloseable {
     /** The server does not answer: every connection to it is closed on the app. */
     @Volatile var away = false
     private val held = ConcurrentHashMap<String, CountDownLatch>()
@@ -42,9 +44,9 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
         """[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
         {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
-    private val sourceFields = """"container":"matroska,webm","size":6000000000,"durationMs":1440000,"streams":$streams"""
+    private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n)},"durationMs":1440000,"streams":$streams"""
     fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
-        "mediaSources":[{"id":"s$n","isPrimary":true,$sourceFields,"segments":$segments}]}"""
+        "mediaSources":[{"id":"s$n","isPrimary":true,${sourceFields(n)},"segments":$segments}]}"""
     val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(head.second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
         held.entries.firstOrNull { r.path.endsWith(it.key) }?.value?.let { waiting.incrementAndGet(); it.await(30, TimeUnit.SECONDS); waiting.decrementAndGet() }
         when {
@@ -52,7 +54,7 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
             r.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1","api":{"level":1,"minClient":0}}"""
             r.method == "HEAD" -> head.first to ""
             r.path.endsWith("/token") -> 200 to """{"token":"tok","expiresAt":"2099-01-01T00:00:00Z"}"""
-            r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${r.path.substringAfterLast('/')}",$sourceFields,"segments":$segments}"""
+            r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${r.path.substringAfterLast('/')}",${sourceFields(r.path.last().digitToInt())},"segments":$segments}"""
             r.path == "/v1/items" -> 200 to """{"items":[${(1..3).joinToString(",") { item(it) }}],"total":3}"""
             r.path.startsWith("/v1/items/i") && r.path.count { it == '/' } == 3 -> 200 to item(r.path.last().digitToInt())
             r.path == "/v1/me/progress" || r.path.startsWith("/v1/me/") -> 204 to ""
@@ -84,10 +86,12 @@ internal class PlayerWorld(
     signsOnly: Boolean = false,
     /** What the settings say of subtitles (PlayerSettings.subMode). */
     subMode: String = "full",
+    /** How large episode n's file is, in bytes. */
+    fileBytes: (Int) -> Long = { 6_000_000_000 },
 ) : AutoCloseable {
     val app: RoxyApp = ApplicationProvider.getApplicationContext()
 
-    private val show = ShowServer(segments, signsOnly)
+    private val show = ShowServer(segments, signsOnly, fileBytes)
     val server: RecordingServer get() = show.server
     var away by show::away
     var head by show::head

@@ -23,12 +23,12 @@ class QualityClassTest {
 
     @Test fun aWide4KFilmIs4KWith1440pUnderIt() {
         assertEquals(2160, QualityOption.classHeight(film(3840, 1604).streams))
-        assertEquals(listOf("4K", "1440p", "1080p", "720p", "480p"), labels(film(3840, 1604)))
+        assertEquals(listOf("4K", "1440p", "1080p", "1080p light", "720p", "480p"), labels(film(3840, 1604)))
     }
 
     @Test fun aWide1080pFilmIs1080p() {
         assertEquals(1080, QualityOption.classHeight(film(1920, 802).streams))
-        assertEquals(listOf("1080p", "720p", "480p"), labels(film(1920, 802)))
+        assertEquals(listOf("1080p", "1080p light", "720p", "480p"), labels(film(1920, 802)))
     }
 
     @Test fun noFileIsListedUnderItsOwnName() {
@@ -49,6 +49,6 @@ class QualityClassTest {
         assertEquals(0, QualityOption.classHeight(1920, 0))
         assertEquals(0, QualityOption.classHeight(null))
         assertEquals(0, QualityOption.classHeight(MediaSource(id = "s").streams))
-        assertEquals(listOf("Best", "4K", "1440p", "1080p", "720p", "480p"), labels(null))
+        assertEquals(listOf("Best", "4K", "1440p", "1080p", "1080p light", "720p", "480p"), labels(null))
     }
 }

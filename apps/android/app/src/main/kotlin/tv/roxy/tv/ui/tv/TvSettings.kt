@@ -82,13 +82,13 @@ fun TvSettings(onSwitchProfile: () -> Unit, onLoggedOut: () -> Unit) {
     val langs = remember { Languages.all.take(16) }
     val langOptions = remember(langs) { langs.map { it.iso3 to it.name } }
     val passthroughFound = remember { AudioPassthrough.look(context) }
-    val quality = remember { QualityOption.Presets.map { it.key to it.label } }
+    val quality = remember { QualityOption.Presets.map { it.key to it.settingLabel } }
 
     val preferences = listOf(
         Setting("audio", "Audio Language", langOptions, settings.audioLangs.firstOrNull() ?: "eng", hint = "Picked first when an episode has it; the other language is a press away in the player.") { save(settings.copy(audioLangs = listOf(it))) },
         Setting("sub", "Subtitle/CC Language", langOptions, settings.subLang) { save(settings.copy(subLang = it)) },
         Setting("submode", "Subtitles", PlayerSettings.subModeChoices.map { it to PlayerSettings.subModeLabel(it) }, settings.subMode, hint = PlayerSettings.subModeHint(settings.subMode)) { save(settings.copy(subMode = it)) },
-        Setting("quality", "Video Quality", quality, settings.qualityWifi, hint = "Original plays the file as it is; a smaller size asks the server to convert it.") { save(settings.copy(qualityWifi = it)) },
+        Setting("quality", "Video Quality", quality, settings.qualityWifi, hint = "Best plays the file as it is. The others ask the server to convert a file that takes more than they do.") { save(settings.copy(qualityWifi = it)) },
         Setting("autoskip", "Auto-skip Intro & Outro", listOf("on" to "On", "off" to "Off"), if (settings.autoSkip) "on" else "off", hint = "Jumps past openings and endings the server has marked, without asking.") { save(settings.copy(autoSkip = it == "on")) },
         Setting("skipwindow", "Skip Button Stays For", PlayerSettings.skipWindowChoices.map { it.toString() to PlayerSettings.skipWindowLabel(it) }, settings.skipWindowSec.toString(), hint = "How long the Skip intro button stays on screen.") { save(settings.copy(skipWindowSec = it.toInt())) },
         Setting("nextcard", "Next-episode Countdown", listOf("on" to "On", "off" to "Off"), if (settings.nextCard) "on" else "off", hint = "Counts down to the next episode over the credits.") { save(settings.copy(nextCard = it == "on")) },

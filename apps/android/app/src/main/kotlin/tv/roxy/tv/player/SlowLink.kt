@@ -64,16 +64,60 @@ internal class SlowLink(
 
     companion object {
         /**
-         * The quality one class below what plays: the file itself ([QualityOption.Original],
-         * of class height [sourceHeight]) steps to the largest conversion smaller than it, a
-         * conversion to the next smaller one. Null at the lowest (never below it), and for a
-         * file whose size is not known or that is no larger than the lowest.
+         * The quality to go down to on a line that carries [lineKbps] (null: not measured) from
+         * what plays: the file itself ([QualityOption.Original], [fileKbps], of class height
+         * [sourceHeight]) or a conversion. The best one the line has room for, a light one at a
+         * lower rate where it takes that ([QualityOption.within]); the lightest where none fits.
+         * Of a line not measured, the next one down. Null: nothing lighter than what plays, or a
+         * file whose size is not known.
+         *
+         * It went one picture size down at a time: a 6.5 Mb/s file on a line of 3 went to 720p,
+         * which took 4.3, and twenty stalling seconds later to 480p (2026-12-26 audit, KQ2).
          */
-        fun stepDown(playing: QualityOption, sourceHeight: Int): QualityOption? {
-            val presets = QualityOption.Presets.filter { !it.isOriginal }
-            return if (playing.isOriginal) {
-                if (sourceHeight <= 0) null else QualityOption.forSource(sourceHeight).drop(1).firstOrNull()
-            } else presets.firstOrNull { it.height < playing.height }
+        fun stepDown(playing: QualityOption, sourceHeight: Int, fileKbps: Int = 0, lineKbps: Int? = null): QualityOption? {
+            if (playing.isOriginal && sourceHeight <= 0) return null
+            val now = if (playing.isOriginal) fileKbps else playing.streamKbps
+            fun lighter(q: QualityOption) = now <= 0 || q.streamKbps < now * 0.95
+            val offered = QualityOption.forSource(sourceHeight, fileKbps).filter { !it.isOriginal }
+            if (lineKbps == null) return offered.firstOrNull { it.key != playing.key && lighter(it) }
+            val room = (lineKbps * LINE_SHARE).toInt().coerceAtLeast(1)
+            return offered.firstNotNullOfOrNull { q -> q.within(room)?.takeIf(::lighter) }
+                ?: offered.lastOrNull { it.key != playing.key && lighter(it) }
         }
+
+        /** How much of the line a stream may take: the rest is for what else goes over it, and for its bad moments. */
+        private const val LINE_SHARE = 0.9
+    }
+}
+
+/**
+ * What the line has carried lately, from the bytes the app was sent while the player's reader
+ * was at work. (mpv's cache-speed is one second's, and is not worked out while a read is under
+ * way.) An outage is not a rate: a stretch in which nothing came for [outageMs] is left out, so
+ * that a tunnel does not send the picture to the lowest quality for the rest of the evening.
+ */
+internal class LineRate(private val windowMs: Long = 30_000L, private val outageMs: Long = 3_000L) {
+    private class Stretch(val endMs: Long, val ms: Long, val bytes: Long)
+    private val stretches = ArrayDeque<Stretch>()
+    private var sinceMs = -1L
+    private var sinceBytes = 0L
+
+    /** A look while the reader is at work: [totalBytes] is a count that only grows. */
+    fun look(nowMs: Long, totalBytes: Long) {
+        while (stretches.isNotEmpty() && nowMs - stretches.first().endMs > windowMs) stretches.removeFirst()
+        // From one move of the count to the next: Android may keep a count for a second.
+        if (sinceMs >= 0 && totalBytes == sinceBytes) return
+        if (sinceMs >= 0 && totalBytes > sinceBytes && nowMs - sinceMs in 1 until outageMs) stretches.addLast(Stretch(nowMs, nowMs - sinceMs, totalBytes - sinceBytes))
+        sinceMs = nowMs
+        sinceBytes = totalBytes
+    }
+
+    /** The reader stands (paused, the cache full, no stream): what comes now says nothing of the line. */
+    fun rest() { sinceMs = -1L }
+
+    /** In kb/s; null until five seconds of it were seen. */
+    fun kbps(): Int? {
+        val ms = stretches.sumOf { it.ms }
+        return if (ms < 5_000L) null else (stretches.sumOf { it.bytes } * 8 / ms).toInt()
     }
 }

@@ -132,7 +132,7 @@ class PlayerRandomTest {
                 4, 5 -> fingerAt?.let { f -> step("the finger lets go") { s.finger(MotionEvent.ACTION_UP, f); fingerAt = null; s.pass(100) } }
                 6 -> if (s.shows("Settings") && fingerAt == null) step("Settings") { s.tap("Settings") }
                 7 -> if (s.session.sheet != Sheet.None && fingerAt == null) {
-                    val row = listOf("Audio", "Subtitles", "Quality", "Playback speed", "Off", "480p", "1080p", "Normal", "1.5×", "Back").filter { s.shows(it) }.randomOrNull(random)
+                    val row = listOf("Audio", "Subtitles", "Quality", "Playback speed", "Off", "480p", "1080p light", "1080p", "Normal", "1.5×", "Back").filter { s.shows(it) }.randomOrNull(random)
                     if (row != null) step("the row \"$row\"") { s.tap(row) }
                 }
                 8 -> if (s.shows("Next episode") && fingerAt == null && random.nextInt(3) == 0) step("Next episode") { s.tap("Next episode") }

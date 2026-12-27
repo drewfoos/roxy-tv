@@ -314,18 +314,21 @@ class PlayerSession(
     // their own file). A transcode is a live stream with no byte ranges: mpv can seek only
     // inside what it has buffered, so any other seek restarts the stream at the target.
     private var quality: QualityOption = QualityOption.Original
-    /** True while [quality] came from the settings: then a file already smaller than it plays as-is. */
+    /** True while [quality] came from the settings: a file a little past it plays as it is too (see [worthTranscoding]). */
     private var qualityFromSettings = true
     /**
-     * Too slow a link steps the quality down one class (see [watchLink], [SlowLink]), until the
-     * viewer picks a quality in the menu: what they pick is what plays.
+     * Too slow a link steps the quality down to one it has room for (see [watchLink],
+     * [SlowLink]), until the viewer picks a quality in the menu: what they pick is what plays.
      */
     private var autoQuality = true
     private val slowLink = SlowLink()
+    private val lineRate = LineRate()
     /** Until then (elapsedRealtime) the stream is filling up after a load or a seek (see SETTLE_MS). */
     private var settlingUntil = 0L
     /** What the item's file needs of the link, bytes per second (its size over its length); 0 when not known. */
     private var fileBytesPerSec = 0L
+    /** The same in kb/s, of a download too: what a conversion of it is weighed against. */
+    private var fileKbps = 0
     private var transcoding = false
     /** Where the conversion that was asked for last begins (see [askConversion]): it holds nothing from before that. */
     private var conversionBegins = 0.0
@@ -1008,6 +1011,7 @@ class PlayerSession(
         transcoding = false
         slowLink.reset()
         fileBytesPerSec = 0
+        fileKbps = 0
         // The previous file's sniffed languages name its own track ids; when this file's
         // lookup fails they must not relabel its tracks (and steer the language policy).
         itemSubs = emptyList()
@@ -1114,12 +1118,12 @@ class PlayerSession(
                 } else Timber.w("could not fetch subtitle languages for %s", sourceId)
                 // An interlaced file opens as a conversion, which deinterlaces it (the player
                 // cannot); played as chosen once the viewer picks a quality.
-                val asItIs = !wantTranscode || (qualityFromSettings && !worthTranscoding(quality, source.await()))
+                val asItIs = !wantTranscode || !worthTranscoding(quality, source.await())
                 val standIn = if (asItIs && !local && sourceId != null && app.prefs.session.value.isLoggedIn && autoQuality)
                     interlacedStandIn(streams?.firstOrNull { it.type == "video" }, QualityOption.Original, QualityOption.classHeight(streams)) else null
-                // A quality from the settings is for saving data: a file already smaller
-                // than it plays as-is. One picked in the menu is always honoured.
-                val use = (wantTranscode || standIn != null) && (standIn != null || !qualityFromSettings || worthTranscoding(quality, source.await()))
+                // A quality from the settings, or picked for the episode before, says "no more
+                // than this": a file that takes no more plays as it is.
+                val use = standIn != null || !asItIs
                 if (wantTranscode && !use) Timber.i("preferred quality %s skipped: the file is already smaller", quality.key)
                 val mt = if (use) runCatching { app.api.mediaToken(sourceId) }.getOrNull() else null
                 // A conversion too: asked for with them apart, it carries none (N1).
@@ -1195,6 +1199,7 @@ class PlayerSession(
         itemDisplayRate = video?.displayRate
         itemVariableRate = video?.variableRate == true
         playableSec = src?.takeIf { it.incomplete }?.playableMs?.let { it / 1000.0 }
+        fileKbps = src?.let { sourceKbps(it) }?.toInt() ?: 0
     }
 
     /**
@@ -1699,8 +1704,8 @@ class PlayerSession(
 
     /**
      * A stream from the server that the link cannot keep up with (the second stall within
-     * five minutes, or the link slower than the stream for 20 s: [SlowLink]) steps down one
-     * quality class, never below the lowest, and the player says so. It holds for the rest
+     * five minutes, or the link slower than the stream for 20 s: [SlowLink]) steps down to the
+     * best quality the link was measured to have room for, and the player says so. It holds for the rest
      * of this playback (the link is the same for the next episode); a quality the viewer
      * picks in the menu is played as picked, and nothing steps down after it.
      */
@@ -1709,15 +1714,18 @@ class PlayerSession(
         val looking = autoQuality && !local && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
             life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null &&
             !player.isPaused() && now >= settlingUntil
-        if (!looking) { slowLink.notLooking(); return }
+        if (!looking) { slowLink.notLooking(); lineRate.rest(); return }
+        if (player.readerIdle()) lineRate.rest() else lineRate.look(now, receivedBytes())
         // What this stream needs: a conversion's rate as asked (and its sound), the file's own.
-        val need = if (transcoding) (quality.kbps + 256) * 1000L / 8 else fileBytesPerSec
+        val need = if (transcoding) asked.streamKbps * 1000L / 8 else fileBytesPerSec
         if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())) return
-        val to = SlowLink.stepDown(if (transcoding) quality else QualityOption.Original, sourceHeight)
+        val line = lineRate.kbps()
+        val to = SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)
         if (to == null) { autoQuality = false; Timber.i("the link is slow, and there is no lower quality to go to"); return }
         val at = place() ?: return
-        Timber.w("the link is too slow for %s: %s from %.1f s", if (transcoding) quality.key else "the file", to.key, at)
+        Timber.w("the link (%s kb/s) is too slow for %s: %s at %d kb/s from %.1f s", line ?: "?", if (transcoding) quality.key else "the file", to.key, to.streamKbps, at)
         quality = to
+        qualityFromSettings = false // (measured: the next episode is held to it as to a pick)
         slowLink.reset()
         stallWatch.reset()
         restartTranscode(at)
@@ -1901,7 +1909,8 @@ class PlayerSession(
         val settling = pendingStart != null
         // A download plays from the phone; while the server is reachable the lower qualities
         // stream a transcode from it, and the top entry goes back to the file here.
-        val menu = qualityMenu(sourceHeight, hasSource = sourceId != null, signedIn = app.prefs.session.value.isLoggedIn, local = local, serverOnline = !serverAway)
+        val menu = qualityMenu(sourceHeight, hasSource = sourceId != null, signedIn = app.prefs.session.value.isLoggedIn, local = local, serverOnline = !serverAway,
+            fileKbps = fileKbps, playing = if (transcoding) asked else null)
         // A transcode stream has no length of its own; the source knows it.
         // (Nor what mpv says while it still has the episode before this one.)
         val durationSec = (if (transcoding) sourceDurationSec else null) ?: (if (changingItem) null else player.durationSeconds()) ?: sourceDurationSec ?: (if (changingItem) itemDurationSec() else null) ?: 0.0
@@ -2080,8 +2089,12 @@ class PlayerSession(
      */
     private fun askConversion(sid: String, at: Double, mediaToken: String) {
         conversionBegins = at
-        player.play(app.api.transcodeUrl(sid, quality.height, quality.kbps, at, mediaToken, fontsApart = itemFonts != null), 0, transcoded = true, fontsDir = itemFonts)
+        val q = asked
+        player.play(app.api.transcodeUrl(sid, q.height, q.kbps, at, mediaToken, fontsApart = itemFonts != null, light = q.light), 0, transcoded = true, fontsDir = itemFonts)
     }
+
+    /** [quality] as it is asked for of this file: a light stream is held under the file's own rate. */
+    private val asked: QualityOption get() = quality.forFile(fileKbps)
 
     /** Ask the server for a new stream beginning at [at] (the old one is dropped; the server stops its ffmpeg). */
     private fun restartTranscode(at: Double) {
@@ -2232,7 +2245,7 @@ class PlayerSession(
     private fun changeQuality(q: QualityOption) {
         if (sourceId == null || !app.prefs.session.value.isLoggedIn) return
         val current = if (transcoding) quality else QualityOption.Original
-        if (q == current) return
+        if (q.key == current.key) return
         // A download with the server away has nothing else to play (the menu no longer
         // lists the others; this is a tap that raced the server going away).
         if (local && serverAway && !q.isOriginal) { flashOsd("Not connected to Roxy: playing your download", 4000); return }
@@ -2259,16 +2272,12 @@ class PlayerSession(
     }.getOrDefault(false)
 
     /**
-     * Whether converting to [q] saves anything: the file's bitrate (size over length) is
-     * clearly above the preset's, or, when that is unknown, the picture is taller.
+     * Whether [q], from the settings or picked for the episode before, is worth a conversion
+     * of this file ([QualityOption.worthIt]): the settings' is a round figure and gives way to
+     * a file a fifth past it; a pick, and what the link was measured to carry, does not.
      */
-    private fun worthTranscoding(q: QualityOption, src: tv.roxy.tv.api.MediaSource?): Boolean {
-        if (src == null) return true
-        val kbps = sourceKbps(src)
-        if (kbps > 0) return kbps > (q.kbps + 200) * 1.2
-        val h = QualityOption.classHeight(src.streams)
-        return h <= 0 || h > q.height * 1.06
-    }
+    private fun worthTranscoding(q: QualityOption, src: tv.roxy.tv.api.MediaSource?): Boolean =
+        src == null || q.worthIt(sourceKbps(src).toInt(), QualityOption.classHeight(src.streams), slack = if (qualityFromSettings) 1.2 else 1.0)
 
     private fun sourceKbps(src: tv.roxy.tv.api.MediaSource): Double {
         val ms = src.durationMs ?: 0L

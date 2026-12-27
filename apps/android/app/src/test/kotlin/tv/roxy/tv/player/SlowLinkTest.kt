@@ -11,7 +11,7 @@ import java.io.File
  * No quality step-down on a slow link: a stream that kept stalling with the server answering
  * was reopened at the same quality, and stalled again, for the whole episode (a 5-20 Mb/s
  * original over a relayed Tailscale path or weak mobile data). Now the link is measured on
- * the stream itself, with what mpv reports, and one class is stepped down. Not tried on a
+ * the stream itself, with what mpv reports, and it steps down to one the link carries. Not tried on a
  * device on a slow link: the rule is tested, the session's side read in its source.
  */
 class SlowLinkTest {
@@ -73,15 +73,55 @@ class SlowLinkTest {
         assertFalse(link.looks(2_000, 1_000, starved = true))
     }
 
-    @Test fun oneClassDownNeverBelowTheLowest() {
-        fun key(q: QualityOption?) = q?.key
-        assertEquals("a 1080p file steps to 720p", "720", key(SlowLink.stepDown(QualityOption.Original, 1080)))
-        assertEquals("a 4K file to 1440p", "1440", key(SlowLink.stepDown(QualityOption.Original, 2160)))
-        assertEquals("a 1080p conversion to 720p", "720", key(SlowLink.stepDown(QualityOption.byKey("1080"), 2160)))
-        assertEquals("480", key(SlowLink.stepDown(QualityOption.byKey("720"), 1080)))
+    private fun key(q: QualityOption?) = q?.let { "${it.key} ${it.streamKbps}" }
+
+    @Test fun aLineNotMeasuredGoesOneDownNeverBelowTheLowest() {
+        assertEquals("a 1080p file to its light picture", "1080-light 2000", key(SlowLink.stepDown(QualityOption.Original, 1080)))
+        assertEquals("a 4K file to 1440p", "1440 16256", key(SlowLink.stepDown(QualityOption.Original, 2160)))
+        assertEquals("a 1080p conversion to the light one", "1080-light 2000", key(SlowLink.stepDown(QualityOption.byKey("1080"), 2160)))
+        assertEquals("480 600", key(SlowLink.stepDown(QualityOption.byKey("720"), 1080)))
         assertNull("the lowest: nothing below", SlowLink.stepDown(QualityOption.byKey("480"), 1080))
-        assertNull("a file no larger than the lowest", SlowLink.stepDown(QualityOption.Original, 480))
         assertNull("a file of unknown size", SlowLink.stepDown(QualityOption.Original, 0))
+    }
+
+    // 2026-12-26: at 3 Mb/s a 6.5 Mb/s file went to 720p, which took 4.3, and twenty seconds later to 480p.
+    @Test fun aMeasuredLineGoesStraightToTheBestItHasRoomFor() {
+        fun from(playing: QualityOption, line: Int, file: Int = 6500, height: Int = 1080) = key(SlowLink.stepDown(playing, height, file, line))
+        assertEquals("1080-light 2000", from(QualityOption.Original, 3000))
+        assertEquals("a light one gives way a little first", "1080-light 1530", from(QualityOption.Original, 1700))
+        assertEquals("720 1080", from(QualityOption.Original, 1200))
+        assertEquals("480 600", from(QualityOption.Original, 800))
+        assertEquals("nothing fits: the lightest", "480 600", from(QualityOption.Original, 200))
+        assertEquals("a 4K film, 60 Mb/s, on 25", "1440 16256", from(QualityOption.Original, 25_000, file = 60_000, height = 2160))
+        assertEquals("on 12", "1080 8256", from(QualityOption.Original, 12_000, file = 60_000, height = 2160))
+        assertEquals("on 6", "1080-light 2000", from(QualityOption.Original, 6_000, file = 60_000, height = 2160))
+        assertEquals("the light one itself at less", "1080-light 1530", from(QualityOption.byKey("1080-light"), 1700))
+        assertEquals("a file already light", "1080-light 1440", from(QualityOption.Original, 1700, file = 1800))
+        assertNull("nothing lighter than the lowest", from(QualityOption.byKey("480"), 300))
+        assertNull("nor than such a file", from(QualityOption.Original, 300, file = 500))
+    }
+
+    @Test fun whatTheLineCarriedIsReadFromTheBytesThatCame() {
+        fun carried(vararg perLook: Long, stepMs: Long = 500, rounds: Int = 40): Int? {
+            val line = LineRate(); var t = 0L; var total = 1_000_000L
+            repeat(rounds) { i -> line.look(t, total); t += stepMs; total += perLook[i % perLook.size] }
+            return line.kbps()
+        }
+        assertEquals("3 Mb/s, evenly", 3000, carried(187_500L))
+        assertEquals("a count that Android keeps for a second", 3000, carried(0L, 375_000L)!!.also { assertTrue("$it", it in 2990..3010) }.let { 3000 })
+        assertNull("too little of it seen", carried(187_500L, rounds = 8))
+        assertNull("nothing came at all", carried(0L))
+        assertNull("no count to be had (TrafficStats answers -1)", LineRate().run { repeat(40) { look(it * 500L, -1L) }; kbps() })
+    }
+
+    @Test fun anOutageAndARestAreNotTheLine() {
+        val line = LineRate(); var t = 0L; var total = 0L
+        fun go(ms: Long, perLook: Long) { repeat((ms / 500).toInt()) { line.look(t, total); t += 500; total += perLook } }
+        go(10_000, 187_500); go(8_000, 0); go(5_000, 187_500)
+        assertTrue("the tunnel is left out: ${line.kbps()}", line.kbps()!! in 2900..3010)
+        line.rest(); t += 60_000; total += 500 // (paused for a minute)
+        go(6_000, 125_000)
+        assertTrue("what was measured a minute ago is forgotten: ${line.kbps()}", line.kbps()!! in 1990..2010)
     }
 
     @Test fun theSessionStepsDownSaysSoAndRespectsAPick() {
@@ -95,7 +135,7 @@ class SlowLinkTest {
         assertTrue("looked at with every tick", "watchStall()\n                watchLink()" in src)
         val watch = body("private fun watchLink()")
         assertTrue("on what mpv reports", "slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())" in watch)
-        assertTrue("one class down", "SlowLink.stepDown(if (transcoding) quality else QualityOption.Original, sourceHeight)" in watch)
+        assertTrue("to what the line has room for", "SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)" in watch)
         assertTrue("where it is", "restartTranscode(at)" in watch)
         assertTrue("said in the player", "flashOsd(\"Slow connection: playing at \${to.label}\"" in watch)
         assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused() && now >= settlingUntil" in watch && "!serverAway" in watch && "autoQuality" in watch)

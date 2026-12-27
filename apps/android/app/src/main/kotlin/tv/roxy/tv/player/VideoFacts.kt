@@ -23,9 +23,8 @@ internal fun interlaced(video: MediaStream?): Boolean = video?.fieldOrder?.lower
  */
 internal fun interlacedStandIn(video: MediaStream?, quality: QualityOption, classHeight: Int): QualityOption? {
     if (!interlaced(video) || !quality.isOriginal) return null
-    val steps = QualityOption.Presets.filter { !it.isOriginal }
-    val step = if (classHeight <= 0) 1080 else steps.firstOrNull { it.height <= 1440 && it.height * 0.94 <= classHeight }?.height ?: 480
-    return QualityOption.Presets.first { it.height == step }
+    val steps = QualityOption.StandIns
+    return if (classHeight <= 0) steps.first { it.height == 1080 } else steps.firstOrNull { it.height * 0.94 <= classHeight } ?: steps.last()
 }
 
 /**

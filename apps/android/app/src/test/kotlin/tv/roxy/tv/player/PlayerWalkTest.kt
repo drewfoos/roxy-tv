@@ -114,7 +114,7 @@ class PlayerWalkTest(private val seed: Long) {
             when (r.nextInt(12)) {
                 0, 1, 2 -> { val t = r.nextInt(0, 1380).toDouble(); step("seek to $t", to = t) { s.actions.seekTo(t) } }
                 3, 4 -> { val by = listOf(10, -10, 10, -10, 30).random(r); step("$by s", to = (at + by).coerceIn(0.0, 1439.0)) { s.actions.seekBy(by) } }
-                5, 6 -> { val q = listOf("480", "720", "1080", "original").random(r); quality = q; step("quality $q") { s.actions.setQuality(q) } }
+                5, 6 -> { val q = listOf("480", "720", "1080-light", "1080", "original").random(r); quality = q; step("quality $q") { s.actions.setQuality(q) } }
                 7 -> { paused = !paused && ((s.refused == null && !waits()) || r.nextBoolean()); step(if (paused) "pause" else "play") { s.playPause(!paused) } }
                 8 -> {
                     if (item >= 3 || !s.ui.hasNext) return false
@@ -213,7 +213,8 @@ class PlayerWalkTest(private val seed: Long) {
             }
             must(!w.mpv.black) { "the picture is black" }
             must(wasAway || w.mpv.current!!.url.startsWith("/") || w.app.prefs.session.value.serverUrl in w.mpv.current!!.url) { "plays from an address that is not in use any more" }
-            must(if (w.mpv.current!!.conversion) "height=${s.ui.qualityKey}&" in w.mpv.current!!.url else s.ui.qualityKey == "original") { "the menu names ${s.ui.qualityKey}" }
+            val named = QualityOption.byKey(s.ui.qualityKey)
+            must(w.mpv.current!!.url.let { if (w.mpv.current!!.conversion) "height=${named.height}&" in it && ("light=1" in it) == named.light else named.isOriginal }) { "the menu names ${s.ui.qualityKey}" }
             // (A download is played as it is once the server went, and a quality is not to be had from a server that is away.)
             quality?.takeIf { !downloaded }?.let { q -> must(s.ui.qualityKey == q || s.ui.qualityKey == "original") { "plays at ${s.ui.qualityKey}, chosen was $q" } }
             sound?.let { a -> must(s.ui.currentAid == a) { "sound ${s.ui.currentAid}, chosen was $a" } }

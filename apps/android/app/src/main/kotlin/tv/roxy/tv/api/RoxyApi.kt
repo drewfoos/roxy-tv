@@ -857,10 +857,13 @@ class RoxyApi(private val prefs: Prefs) {
      * conversion carries none (`attachments=apart`): with them it began with every font of
      * the file, 44 MB before the first picture of an anime episode, again at every restart
      * (six-area audit N1). A server from before that ignores it and sends them as ever.
+     * [light]: for a slow or a metered line, made by the server's processor where that is
+     * quick enough; [kbps] is then small for the size, and the whole stream's. An older
+     * server ignores it and makes the same rate with its graphics card.
      */
-    fun transcodeUrl(sourceId: String, height: Int, kbps: Int, startSec: Double, mediaToken: String, fontsApart: Boolean = false): String =
+    fun transcodeUrl(sourceId: String, height: Int, kbps: Int, startSec: Double, mediaToken: String, fontsApart: Boolean = false, light: Boolean = false): String =
         "$baseUrl/v1/sources/$sourceId/transcode?height=$height&bitrate=$kbps&start=${"%.3f".format(java.util.Locale.ROOT, startSec)}" +
-            (if (fontsApart) "&attachments=apart" else "") + "&mt=$mediaToken"
+            (if (fontsApart) "&attachments=apart" else "") + (if (light) "&light=1" else "") + "&mt=$mediaToken"
 
     /** Absolute image URL for an item's image, or null when the server has none (no 404 spam). */
     fun imageUrl(item: Item, type: String, widthPx: Int? = null): String? {

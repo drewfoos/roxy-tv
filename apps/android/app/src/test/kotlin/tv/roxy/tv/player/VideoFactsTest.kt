@@ -22,15 +22,15 @@ class VideoFactsTest {
             assertTrue(f, interlaced(video(fieldOrder = f)))
             assertEquals(f, "1080", interlacedStandIn(video(fieldOrder = f), QualityOption.Original, 1080)?.key)
         }
-        assertEquals("a DVD's 480i", "480", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 480)?.key)
-        assertEquals("576i too", "480", interlacedStandIn(video(fieldOrder = "bb"), QualityOption.Original, 576)?.key)
+        assertEquals("a DVD's 480i, at the rate of a picture and not of a slow line", "480-full", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 480)?.key)
+        assertEquals("576i too", "480-full", interlacedStandIn(video(fieldOrder = "bb"), QualityOption.Original, 576)?.key)
         assertEquals("4K at most 1440p", "1440", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 2160)?.key)
         assertEquals("size not known", "1080", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.Original, 0)?.key)
         for (f in listOf("progressive", "", null)) assertNull("$f", interlacedStandIn(video(fieldOrder = f), QualityOption.Original, 1080))
         assertNull("a conversion asked for already", interlacedStandIn(video(fieldOrder = "tt"), QualityOption.byKey("720"), 1080))
         val session = File("src/main/kotlin/tv/roxy/tv/player/PlayerSession.kt").readText()
         assertTrue("the session asks", "interlacedStandIn(streams?.firstOrNull { it.type == \"video\" }, QualityOption.Original, QualityOption.classHeight(streams))" in session)
-        assertTrue("and converts", "val use = (wantTranscode || standIn != null) && (standIn != null ||" in session)
+        assertTrue("and converts", "val use = standIn != null || !asItIs" in session)
         assertTrue("the next file plays as chosen", "if (interlacedStandInUsed) { interlacedStandInUsed = false; quality = QualityOption.Original }" in session)
     }
 

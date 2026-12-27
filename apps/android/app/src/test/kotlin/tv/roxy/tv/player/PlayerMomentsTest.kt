@@ -930,6 +930,66 @@ class PlayerMomentsTest {
         assertEquals(700.0, w.askedAt, 0.5)
     }
 
+    // ---- a slow line ----
+
+    /** The line carries [kbps] and mpv never has enough, for [ms]: each half second a look. */
+    private fun PlayerWorld.starvedAt(kbps: Long, ms: Long) {
+        var brought = 0L
+        session.receivedBytes = { brought }
+        mpv.ahead = 1.0; lib.say("cache-speed", kbps * 1000 / 8)
+        repeat((ms / 500).toInt()) { brought += kbps * 1000 / 8 / 2; idle(500) }
+    }
+
+    // 2026-12-26: a 6.5 Mb/s episode at 3 Mb/s went to 720p, which took 4.3, and then to 480p: 40 s for 28 s of film.
+    @Test fun aSlowLineGoesOnceAndToTheBestItCarries() {
+        val w = PlayerWorld(start = 300, fileBytes = { 1_170_000_000 }).also { world = it }.shown().plays(16.0)
+        w.starvedAt(3000, 24_000)
+        assertEquals("one other stream: ${w.mpv.asked}", 2, w.mpv.asked.size)
+        assertTrue(w.lastAsked, "height=1080&bitrate=2000" in w.lastAsked && "light=1" in w.lastAsked)
+        assertEquals("Slow connection: playing at 1080p light", w.session.osd)
+        w.plays(1.0)
+        assertEquals("1080-light", w.session.ui.qualityKey)
+        assertEquals("up to 2 Mbit/s", w.session.ui.qualityOptions.first { it.key == "1080-light" }.rate)
+    }
+
+    // What the line was found to carry holds for the next episode, and a light one is asked for at that.
+    @Test fun aLineALittleShortOfItHasItAtLess() {
+        val w = PlayerWorld(start = 300, fileBytes = { 1_170_000_000 }).also { world = it }.shown().plays(16.0)
+        w.starvedAt(1700, 24_000)
+        assertTrue(w.lastAsked, Regex("height=1080&bitrate=15[0-9]0&").containsMatchIn(w.lastAsked))
+        w.plays(1.0)
+        assertEquals("up to 1.5 Mbit/s", w.session.ui.qualityOptions.first { it.key == "1080-light" }.rate)
+        w.knowsNext(); w.session.actions.next(); w.quiet()
+        assertTrue(w.lastAsked, "s2/transcode" in w.lastAsked && Regex("height=1080&bitrate=15[0-9]0&").containsMatchIn(w.lastAsked))
+    }
+
+    // A quality says "no more than this": the next episode's file takes less as it is, and is the better picture.
+    @Test fun anEpisodeLighterThanThePickPlaysAsItIs() {
+        val w = PlayerWorld(start = 300, fileBytes = { if (it == 2) 270_000_000 else 1_170_000_000 }).also { world = it }.shown().plays(1.0)
+        w.session.actions.setQuality("1080-light"); w.quiet(); w.plays(1.0)
+        w.knowsNext(); w.session.actions.next(); w.quiet()
+        assertTrue("1.5 Mb/s of its own: ${w.lastAsked}", "/v1/stream/s2" in w.lastAsked)
+        w.plays(1.0)
+        assertEquals("original", w.session.ui.qualityKey)
+        w.knowsNext(); w.session.actions.next(); w.quiet()
+        assertTrue("and the one after it is what was picked: ${w.lastAsked}", "s3/transcode?height=1080&bitrate=2000" in w.lastAsked)
+    }
+
+    // The settings' figure is a round one: a file of 2.3 Mb/s is not converted for "up to 2".
+    @Test fun aFileALittlePastTheSettingsPlaysAsItIs() {
+        fun ofRate(kbps: Long) = PlayerWorld(quality = "1080-light", start = 300, fileBytes = { kbps * 180_000 })
+        ofRate(2300).also { world = it }.shown().plays(1.0).let { w -> assertTrue(w.lastAsked, "/v1/stream/s1" in w.lastAsked); w.close() }
+        ofRate(2600).also { world = it }.shown().plays(1.0).let { w -> assertTrue(w.lastAsked, "height=1080&bitrate=2000" in w.lastAsked) }
+    }
+
+    // A light one of a light file: not at as much as the file itself takes.
+    @Test fun aLightOneIsAskedForAtLessThanTheFile() {
+        val w = PlayerWorld(start = 300, fileBytes = { 1900L * 180_000 }).also { world = it }.shown().plays(1.0)
+        assertEquals("up to 1.5 Mbit/s", w.session.ui.qualityOptions.first { it.key == "1080-light" }.rate)
+        w.session.actions.setQuality("1080-light"); w.quiet()
+        assertTrue(w.lastAsked, "height=1080&bitrate=15" in w.lastAsked && "light=1" in w.lastAsked)
+    }
+
     // ---- what is said over the picture ----
 
     // Another quality picked under "Lost connection": the words stood over the video from then on.
