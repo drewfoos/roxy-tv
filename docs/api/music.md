@@ -382,11 +382,36 @@ before it is a break, counted to the sample.
 - Songs that do not follow each other on an album, and all songs with "Gapless albums"
   off, are joined by starting the next element when the current one ends: 481 samples
   (11 ms) of silence a join in Chromium.
+- The next song is fetched for it once the line has room: the song playing has 8 s in
+  hand, and comes at least twice as fast as it plays (see "A slow line"). Where it has
+  not, the next song is an element as well, begun once all of this one has come.
 - Memory: decoded sound is 8 bytes for every moment of stereo at the output's rate (23 MB
   a minute at 48 kHz). At most two songs are held, the one playing and the next; a song
   is let go the moment it is neither; songs are fetched and decoded one at a time; a
   song too long for the device's share (192 MB on a computer that does not say how much
   memory it has, 64 MB on a phone) is played from an element instead.
+
+## A slow line
+
+What Roxy Web and the Android app do where songs come slower than they play, for whoever
+writes another player (`apps/web/src/music/slowLine.ts`, `SlowLine.kt`):
+
+- How fast the song playing comes is measured by how much more of it is there each second,
+  in its own time, over the last 10 s (the app: 20). Under four seconds of it say nothing,
+  and three seconds in which nothing came begin it anew.
+  (Chrome keeps some seconds of a song to itself and says them just before they play: where
+  next to nothing came in the last 2 s against the speed measured, Roxy Web goes by what
+  comes from when the song ran dry on.)
+- Whatever is fetched beside the song playing gives way first, when that song has under 3 s
+  in hand and comes slower than it plays.
+- A song that runs dry and comes at less than 95% of its speed is asked for again as a
+  conversion, from where it stands: the best of 320, 192, 128, 96 and 64 kbit/s that takes
+  at most 80% of what the line was seen to carry. The songs after it are asked for so from
+  their beginning, for 20 minutes; found too slow again after that, for twice as long,
+  three hours at most. Another network, or another quality picked by hand, ends it. The
+  listener is told once. It is the same play: a listen is counted once, over both parts.
+- A song without sound is only taken for dead when nothing of it came for 15 s. (In a
+  browser by the `progress` event: opened in its middle, `buffered` does not tell.)
 
 ## Playlists
 

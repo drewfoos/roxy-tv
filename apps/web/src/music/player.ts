@@ -6,6 +6,8 @@ import { session } from '../api/session'
 import { connection } from '../api/connection'
 import { Engine, type EngineEvent, type EngineTrack } from './engine'
 import { musicPrefs } from './prefs'
+import { LineLimit, NOTE_LIGHTER, PACE_ENOUGH, SongPace, lighterFor, lighterOf, lineWay } from './slowLine'
+import { toast } from './toast'
 import { append, asEntries, emptyQueue, entered, heardEnough, insertNext, moveItem, nextIndex, previousIndex, removeAt, setShuffle, startQueue, type Queue, type Repeat } from './queue'
 import { makePresence } from './presence'
 import { chooseStream, inAlbumRun, levelGain, runsOn, type Stream } from './stream'
@@ -77,6 +79,22 @@ export const STALL_MS = 15_000
 const STALL_REOPENS = 2
 /** How far a song opened again must play on for its reopenings to stop counting as "in a row" (seconds). */
 const STALL_RECOVERED_SECONDS = 30
+/**
+ * Times in a row a song that has no sound yet but still comes is waited on. (Opened again
+ * after STALL_MS all the same, what had come of it was thrown away, and on a slow line it
+ * began from nothing every fifteen seconds: Firefox was silent 46 s of 60 on a line that
+ * carried the song, and for good on one of 200 kbit/s, where a lighter copy took it 25 s
+ * to open in its middle.)
+ */
+const STALL_WAITS = 4
+/** How often it is looked at how fast the song playing comes. */
+const LOOK_MS = 1_000
+/** With this much of the song playing in hand (seconds), the line has room for the next one. (Chrome never keeps more than 10 to 16.) */
+export const ROOM_SECONDS = 8
+/** ... and when the song playing comes this many times as fast as it plays: one share for it, one for what is fetched beside it. */
+const ROOM_FOR_TWO = 2
+/** With less than this in hand, on a line that is slower than the song, whatever is fetched beside it gives way. */
+const GIVE_WAY_SECONDS = 3
 
 const fresh = (): PlayerState => ({ queue: emptyQueue, playing: false, waiting: false, shuffle: false, repeat: 'off', volume: 1, muted: false, error: null, stream: null, from: null, restoreFailed: null })
 let state: PlayerState = fresh()
@@ -87,6 +105,7 @@ const progressListeners = new Set<() => void>()
 function set(patch: Partial<PlayerState>) {
   state = { ...state, ...patch }
   watchStall()
+  watchLine()
   stateListeners.forEach((l) => l())
 }
 
@@ -98,6 +117,8 @@ let stallOn: string | null = null
 /** Openings again in a row of the song playing, and where the last was. */
 let stallReopens = 0
 let stallFrom = 0
+/** Times in a row it was waited on, because it still came. */
+let stallWaits = 0
 
 function watchStall() {
   const track = currentTrack()
@@ -113,6 +134,12 @@ function onStall() {
   const on = stallOn
   stallOn = null
   if (!track || !on || !state.playing || !state.waiting) return
+  // It comes, too slowly to be heard yet: opened again it would only begin anew.
+  if (stallWaits < STALL_WAITS && engine.cameWithin(STALL_MS)) {
+    stallWaits++
+    watchStall()
+    return
+  }
   const index = state.queue.index
   const position = progress.position
   // Where to come back to if it is the server that is gone (see serverAway).
@@ -127,14 +154,60 @@ function onStall() {
     if (stallReopens < STALL_REOPENS) {
       stallReopens++
       stallFrom = position
-      const was = counted
-      load(index, true, position, true)
-      counted = was // the same play goes on
+      reopen(position, true)
       return
     }
     stallReopens = 0
     onError(`"${track.title}" stopped coming from the server.`)
   })
+}
+
+// ---- a line too slow for the songs (see slowLine.ts) ----
+
+/** How fast the song playing comes, and what songs may take on this line since one was too much for it. */
+let pace = new SongPace()
+let line = new LineLimit(undefined, lineWay)
+let lineTimer: ReturnType<typeof setInterval> | undefined
+
+function watchLine() {
+  const on = state.playing && currentTrack() != null
+  if (on === (lineTimer != null)) return
+  clearInterval(lineTimer)
+  lineTimer = on ? setInterval(lookAtLine, LOOK_MS) : undefined
+}
+
+/**
+ * Looks at how the song playing comes. When it runs short on a line slower than itself,
+ * first whatever is fetched beside it gives way (the next song of an album, whole, took
+ * half the line from the one playing); still too slow without that, it is asked for lighter.
+ */
+function lookAtLine() {
+  const track = currentTrack()
+  const come = engine.come()
+  if (!track || !state.stream || !state.playing || come == null) return
+  if (state.waiting && engine.takeOver()) return
+  pace.look(state.queue.index + '|' + state.stream.url, come * 1000, state.waiting)
+  const part = state.waiting ? pace.partDry() : pace.part()
+  if (part == null) return
+  if (engine.fetchingAside()) {
+    if (part >= 1 || (engine.ahead() ?? Infinity) >= GIVE_WAY_SECONDS) return
+    if (line.kbps() == null) line.set(Infinity)
+    if (engine.stopAside()) prepared = null
+    pace.forget() // it has the whole line from here on
+    return
+  }
+  if (state.waiting && part < PACE_ENOUGH) songTooSlow(track, state.stream, part)
+}
+
+/** The song playing comes at `part` of the speed it plays at, and ran dry: it goes on lighter, and so do the songs after it for a while. */
+function songTooSlow(track: MusicTrack, sent: Stream, part: number) {
+  if (isPlainOnly(track.id)) return
+  const to = lighterFor(sent.converted?.kbps || Math.round((track.bitrate ?? 0) / 1000), part)
+  if (to == null || chooseStream(track, lighterOf(musicPrefs.get().quality, to)).url === sent.url) return
+  const said = Number.isFinite(line.kbps() ?? Infinity)
+  line.set(to)
+  reopen(Math.max(progress.position, engine.position()))
+  if (!said && state.stream?.lighter) toast.show(NOTE_LIGHTER, ERROR_SHOWN_MS)
 }
 
 function setProgress(next: Progress) {
@@ -191,7 +264,7 @@ let resumeWhenBack = false
  */
 let settledFor: string | null = null
 /** The queue place and song made ready to follow the one playing (null: nothing is). */
-let prepared: { index: number; id: string; url: string } | null = null
+let prepared: { index: number; id: string; url: string; exact: boolean } | null = null
 let savedAtPosition = 0
 let errorTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -206,7 +279,15 @@ function engineTrack(index: number): { track: EngineTrack; stream: Stream } | nu
   const t = state.queue.tracks[index]
   if (!t) return null
   const prefs = musicPrefs.get()
-  const stream = chooseStream(t, isPlainOnly(t.id) ? 'original' : prefs.quality)
+  const asSet = chooseStream(t, isPlainOnly(t.id) ? 'original' : prefs.quality)
+  let stream = asSet
+  const exact = prefs.gapless && runsOn(state.queue, index)
+  // As light as the line carries, once a song was too much for it: not one that plays from
+  // memory (only one with an exact join does), nor one whose conversion failed.
+  if (!isPlainOnly(t.id) && !(exact && engine.holds(asSet.url))) {
+    const lighter = chooseStream(t, lighterOf(prefs.quality, line.kbps()))
+    if (lighter.url !== asSet.url) stream = { ...lighter, lighter: true }
+  }
   return {
     stream,
     track: {
@@ -214,7 +295,7 @@ function engineTrack(index: number): { track: EngineTrack; stream: Stream } | nu
       url: stream.url,
       duration: t.durationMs / 1000,
       gainDb: levelGain(t, prefs.levelling, inAlbumRun(state.queue, index)),
-      exact: prefs.gapless && runsOn(state.queue, index),
+      exact,
       channels: t.channels,
       measured: typeof t.measuredMs === 'number' && t.measuredMs > 0 ? t.measuredMs / 1000 : undefined,
     },
@@ -229,13 +310,16 @@ function onEngine(e: EngineEvent) {
     case 'playing':
       failures = 0
       stalled = null
+      stallWaits = 0
       if (stoppedNote && state.error === stoppedNote) set({ error: null })
       stoppedNote = null
       if (state.waiting) set({ waiting: false })
       mediaState()
       break
     case 'waiting':
-      if (state.playing) set({ waiting: true })
+      if (!state.playing) break
+      set({ waiting: true })
+      lookAtLine()
       break
     case 'paused':
     case 'blocked':
@@ -294,7 +378,11 @@ function onTime() {
 /**
  * Tells the engine what follows the song playing, once it is time to: at once when the
  * join has to be exact (the song is decoded for it, which takes a moment), else a little
- * before the end. Asked again after anything that can change what follows.
+ * before the end. And once the line has room for it: the song playing has some seconds in
+ * hand, so what is fetched beside it does not take its line. Where the line carries one
+ * song and not two, only once all of this one has come, and then through an element (which
+ * sounds as soon as some of it is there: fetched whole, it would not be ready in time).
+ * Asked again after anything that can change what follows.
  */
 function prepareNext() {
   const at = nextIndex(state.queue, state.repeat, true)
@@ -307,16 +395,23 @@ function prepareNext() {
     return
   }
   const left = progress.duration - progress.position
-  const due = next.track.exact || (progress.duration > 0 && left <= PRELOAD_SECONDS)
-  if (!due) {
+  const held = next.track.exact && engine.holds(next.track.url)
+  const tight = !held && (line.kbps() != null || (pace.latest ?? Infinity) < ROOM_FOR_TWO)
+  const underWay = prepared != null && prepared.index === at && prepared.url === next.track.url
+  const due = next.track.exact || tight || (progress.duration > 0 && left <= PRELOAD_SECONDS)
+  const room = underWay || held || (engine.ahead() ?? Infinity) >= (tight ? Infinity : ROOM_SECONDS)
+  if (!due || !room) {
     // What was made ready is no longer what follows (the queue changed).
-    if (prepared && (prepared.index !== at || prepared.url !== next.track.url)) {
+    if (prepared && !underWay) {
       prepared = null
       engine.setNext(null)
     }
     return
   }
-  prepared = { index: at, id: next.track.id, url: next.track.url }
+  // (Under way, it goes on as it was begun: the limit may have ended meanwhile.)
+  if (underWay) next.track.exact = prepared!.exact
+  else if (tight) next.track.exact = false
+  prepared = { index: at, id: next.track.id, url: next.track.url, exact: next.track.exact }
   engine.setNext(next.track)
 }
 
@@ -351,19 +446,17 @@ function showError(message: string) {
 
 /** A song that would not play: `words` say why, when it is known better than "could not be played". */
 function onError(words?: string) {
+  const stopped = words != null // (only the stall watch has words of its own)
   const track = currentTrack()
   const failed = state.stream
   // A conversion that fails is the conversion's doing as a rule (the server says so of a
   // file it cannot convert, and a full queue answers the same way to a player): the file
-  // itself is tried once before the song is given up. It was skipped as unplayable.
-  if (track && failed?.converted && !isPlainOnly(track.id)) {
+  // itself is tried once before the song is given up. It was skipped as unplayable. (Not
+  // for one that stopped coming and was light because the line is slow: the file is heavier.)
+  if (track && failed?.converted && !(stopped && failed.lighter) && !isPlainOnly(track.id)) {
     plainOnly.set(track.id, Date.now())
     if (chooseStream(track, 'original').url !== failed.url) {
-      // The same play goes on, from where it was (loaded as a new one, a long song that
-      // had been counted was counted a second time four minutes on).
-      const was = counted
-      load(state.queue.index, state.playing, progress.position)
-      counted = was
+      reopen(progress.position)
       sayWhyNotConverted(track, failed.url)
       return
     }
@@ -494,22 +587,37 @@ connection.onBack(() => {
   load(at.index, true, at.position)
 })
 
-/** Makes the song at `index` the current one, playing it when `play` is set (`fresh`: its file asked for anew). */
-function load(index: number, play: boolean, startAt = 0, fresh = false) {
+/**
+ * The song playing goes on from `position` as another stream (another quality, or the
+ * same asked for anew: `fresh`). It is the same play: what was heard of it stays heard,
+ * and one that was counted is not counted again. (Loaded as a new one, a long song was
+ * counted a second time four minutes on, and one opened again before its half was counted
+ * only if another half was heard after it.)
+ */
+function reopen(position: number, fresh = false) {
+  load(state.queue.index, state.playing, position, fresh, true)
+}
+
+/** Makes the song at `index` the current one, playing it when `play` is set (`fresh`: its file asked for anew; `same`: see reopen). */
+function load(index: number, play: boolean, startAt = 0, fresh = false, same = false) {
   const made = engineTrack(index)
   const track = state.queue.tracks[index]
   if (!made || !track) return
   if (!fresh) stallReopens = 0 // another song, or the listener's own doing: a fresh count
   stallOn = null // a new load is watched from its own start
-  counted = false
-  prepared = null
+  stallWaits = 0
+  pace.forget()
+  if (!same) {
+    counted = false
+    prepared = null
+  }
   broken = false
   settledFor = storageKey()
   songProgress({ position: startAt, duration: track.durationMs / 1000 })
   set({ queue: { ...state.queue, index }, playing: play, waiting: play, error: failures > 0 ? state.error : null, stream: made.stream })
   tellProgress()
   engine.setVolume(state.volume, state.muted)
-  engine.load(made.track, play, startAt, fresh)
+  engine.load(made.track, play, startAt, fresh, same)
   mediaTrack(track)
   saveNow()
   prepareNext()
@@ -640,6 +748,7 @@ export const player = {
   seek(seconds: number) {
     if (!currentTrack()) return
     const to = Math.max(0, Math.min(seconds, progress.duration || seconds))
+    pace.forget() // what comes now is another part of it
     engine.seek(to)
     setProgress({ position: to, duration: progress.duration })
     mediaPosition()
@@ -729,6 +838,7 @@ applyEq()
 // it is (it is another stream).
 // (Begun with the settings as they are: begun with nothing, the first change of ANY
 // setting in a visit looked like a change of these, and threw the prepared song away.)
+let qualitySet = musicPrefs.get().quality
 const streamKey = () => [musicPrefs.get().quality, musicPrefs.get().levelling, musicPrefs.get().gapless].join('|')
 let streamPrefs = streamKey()
 musicPrefs.subscribe(() => {
@@ -741,14 +851,13 @@ musicPrefs.subscribe(() => {
   const changed = now !== streamPrefs
   streamPrefs = now
   if (!changed) return
+  // Another quality picked by hand is what is asked for, whatever the line was seen to carry before.
+  if (musicPrefs.get().quality !== qualitySet) line.forget()
+  qualitySet = musicPrefs.get().quality
   const made = engineTrack(state.queue.index)
   if (!made || engine.voice() == null) return
   if (made.stream.url !== state.stream?.url) {
-    // Another stream of the same song, from where it is: the same play goes on (loaded as
-    // a new one, a long song counted before the change was counted a second time).
-    const was = counted
-    load(state.queue.index, state.playing, progress.position)
-    counted = was
+    reopen(progress.position)
     return
   }
   engine.setGain(made.track.gainDb)
@@ -1280,6 +1389,12 @@ export function resetPlayerForTests() {
   clearTimeout(stallTimer)
   stallOn = null
   stallReopens = 0
+  stallWaits = 0
+  clearInterval(lineTimer)
+  lineTimer = undefined
+  pace = new SongPace()
+  line = new LineLimit(undefined, lineWay)
+  qualitySet = musicPrefs.get().quality
   engine = makeEngine()
   eqApplied = undefined
   applyEq()

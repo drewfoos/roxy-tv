@@ -35,6 +35,8 @@ export const browserCanPlay: CanPlay = (mime) => {
 
 export interface Stream {
   url: string
+  /** Lighter than the setting asks for: the line does not carry more (slowLine.ts). */
+  lighter?: boolean
   /** Not the file itself: what it is converted to ("opus", 128). */
   converted?: { codec: 'opus' | 'aac' | 'mp3' | 'flac'; kbps: number }
 }
@@ -52,7 +54,7 @@ function lossy(can: CanPlay): 'opus' | 'aac' | 'mp3' {
  * than it has, and a lossless one that the browser cannot play is converted to FLAC
  * (still lossless) where the browser plays that.
  */
-export function chooseStream(t: MusicTrack, quality: Quality, can: CanPlay = browserCanPlay): Stream {
+export function chooseStream(t: MusicTrack, quality: Quality | number, can: CanPlay = browserCanPlay): Stream {
   const mime = nativeMime(t)
   const plays = mime !== '' && can(mime)
   const original: Stream = { url: music.streamUrl(t.id) }

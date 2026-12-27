@@ -561,6 +561,7 @@ export class Engine {
 
   private listen(el: HTMLAudioElement) {
     el.addEventListener('timeupdate', () => this.isCurrent(el) && this.onElementTime(el))
+    el.addEventListener('progress', () => this.isCurrent(el) && (this.cameAt = performance.now()))
     el.addEventListener('durationchange', () => this.isCurrent(el) && this.emit({ type: 'time' }))
     el.addEventListener('playing', () => {
       if (!this.isCurrent(el)) return
@@ -888,6 +889,82 @@ export class Engine {
     return Number.isFinite(v.el.duration) && v.el.duration > 0 ? v.el.duration : v.track.duration
   }
 
+  private cameAt = -Infinity
+  /**
+   * Whether anything of the song playing came from the server in the last `ms`, as the
+   * browser says it. (By what is there it does not show: Firefox, opening a song in its
+   * middle, reads through to the place and says nothing of what it has until it is there.)
+   */
+  cameWithin(ms: number): boolean {
+    return performance.now() - this.cameAt < ms
+  }
+
+  /** Up to where the song playing is there from its place on, in seconds of it; null: not known, or nothing of it is still to come (it is held in memory). */
+  come(): number | null {
+    const r = this.ranges()
+    return r && (this.holding(r)?.[1] ?? this.position())
+  }
+
+  /** How far past the place the song playing is there, in seconds (Infinity: to its end); null: not known. */
+  ahead(): number | null {
+    const r = this.ranges()
+    if (!r) return this.current?.kind === 'buffer' ? Infinity : null
+    const end = this.holding(r)?.[1]
+    return end == null ? 0 : end >= this.duration() - 1 ? Infinity : Math.max(0, end - this.position())
+  }
+
+  /**
+   * The range the place is in. A browser reckons them from bytes, and in a song of varying
+   * bitrate the place can be seconds past the end of the very range it plays from (Firefox:
+   * its own moving on was taken for the song coming, at full speed): the range it was in
+   * last is still the one, until it is moved.
+   */
+  private holding(ranges: [number, number][]): [number, number] | undefined {
+    const at = this.position()
+    const range = ranges.find(([from, to]) => from <= at + 0.5 && to >= at - 0.5) ?? ranges.find(([from]) => from === this.heldFrom)
+    this.heldFrom = range?.[0] ?? null
+    return range
+  }
+  private heldFrom: number | null = null
+
+  private ranges(): [number, number][] | null {
+    const b = this.current?.kind === 'element' ? this.current.el.buffered : null
+    return b ? Array.from({ length: b.length }, (_, i) => [b.start(i), b.end(i)]) : null
+  }
+
+  /** Whether the song at `url` is held decoded: nothing of it has to come any more. */
+  holds(url: string): boolean {
+    return this.readyBuffers.has(url)
+  }
+
+  /** Whether a song is being fetched whole now, beside the one that plays. */
+  fetchingAside(): boolean {
+    return this.fetching.size > 0
+  }
+
+  /**
+   * The line has no room for it: what is being fetched whole is let go. True: what follows
+   * was among it, and is to be said again; one that is ready already stays.
+   */
+  stopAside(): boolean {
+    for (const [url, stop] of [...this.fetching]) {
+      this.buffers.delete(url)
+      this.fetching.delete(url)
+      stop.abort()
+    }
+    if (this.next) return false
+    this.setNext(null)
+    return true
+  }
+
+  /** The song playing goes on from memory, where it is held decoded by now (its element ran dry). False: it is not. */
+  takeOver(): boolean {
+    const v = this.current
+    if (v?.kind !== 'element' || !this.holds(v.track.url) || !this.canDecode(v.track)) return false
+    this.seek(this.positionOf(v))
+    return true
+  }
+
   /** Seconds of the song playing that were actually heard, each part once. */
   heard(): number {
     return this.heardNow.total(this.wanted && this.sounding() ? this.position() : undefined)
@@ -925,15 +1002,18 @@ export class Engine {
    * Plays `track` from `startAt` (or holds it there, paused). When it is the song that was
    * made ready as next, that voice is used. `fresh`: its file is asked for anew even when
    * the element has it already (a stream that stopped coming: the element would go on
-   * waiting on the same request).
+   * waiting on the same request). `same`: the same play goes on (another stream of the
+   * song): what was heard of it stays heard, and what follows it still does.
    */
-  load(track: EngineTrack, play: boolean, startAt = 0, fresh = false) {
+  load(track: EngineTrack, play: boolean, startAt = 0, fresh = false, same = false) {
     if (play) this.graph()
     this.wake()
     this.unjoin()
     const old = this.current
     if (old) this.heardNow.close(this.positionOf(old))
-    this.heardNow = new Heard()
+    if (!same) this.heardNow = new Heard()
+    this.cameAt = -Infinity
+    this.heldFrom = null
     this.wanted = play
     let voice: Voice | null = null
     if (this.next && this.nextTrack?.url === track.url && !fresh) {
@@ -949,7 +1029,7 @@ export class Engine {
     this.current = null
     this.release(old)
     if (!voice) {
-      if (!again) this.setNext(null)
+      if (!again && !same) this.setNext(null)
       const ready = this.readyBuffers.get(track.url)
       if (again && ready && this.ctx && this.canDecode(track)) voice = this.bufferVoice(track, ready)
     }
@@ -1087,6 +1167,7 @@ export class Engine {
     this.next = null
     this.nextTrack = null
     this.current = next
+    this.heldFrom = null
     this.heardNow = new Heard()
     if (done && done !== next) {
       if (done.kind === 'buffer') done.gain.disconnect()
@@ -1160,6 +1241,7 @@ export class Engine {
     if (!v) return
     const to = Math.max(0, Math.min(seconds, this.duration() || seconds))
     this.unjoin()
+    this.heldFrom = null
     this.heardNow.close(this.positionOf(v))
     const up = this.upgraded(v, to)
     if (up.kind === 'buffer') {

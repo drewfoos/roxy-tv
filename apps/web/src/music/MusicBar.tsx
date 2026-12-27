@@ -621,7 +621,7 @@ function PlaybackSettings({ at, track, state, onClose }: { at: MenuAt; track: Mu
           <dt>File</dt>
           <dd>{qualityLabel(track)}</dd>
           <dt>Sent as</dt>
-          <dd>{converted ? (converted.codec === 'flac' ? 'FLAC, 16-bit (converted)' : `${codecName({ codec: converted.codec, container: converted.codec })}, ${converted.kbps} kbit/s (converted)`) : 'The file itself'}</dd>
+          <dd>{converted ? (converted.codec === 'flac' ? 'FLAC, 16-bit (converted)' : `${codecName({ codec: converted.codec, container: converted.codec })}, ${converted.kbps} kbit/s (converted${state.stream?.lighter ? ': slow connection' : ''})`) : 'The file itself'}</dd>
           {out != null && (
             <>
               <dt>Output</dt>
