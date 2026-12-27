@@ -82,6 +82,29 @@ sealed interface Read<out T> {
 }
 
 /**
+ * What a page about something that can be kept on the phone shows: [state], and whether it is
+ * made of what is [onPhone] because the server does not answer (a line says so, and nothing
+ * that needs the server is offered). [unread]: it is what is on the phone while the server's
+ * answer is still on its way.
+ */
+internal data class Shown<out T>(val state: Read<T>, val onPhone: Boolean = false, val unread: Boolean = false)
+
+/**
+ * The page's [state] as the server gave it, or [kept], the thing as it is on the phone. With
+ * the server [away]: what there is of it here (OM-2). With the server there, only of a thing
+ * that is here [whole]: it is shown at once instead of an empty page until the answer comes
+ * (on a slow line the page of a playlist that was on the phone stood empty for as long as a
+ * download would have taken), and in place of an error when no answer comes. (What is on the
+ * phone is put together only where it is shown: the kept songs change with every piece of one
+ * that is being fetched.)
+ */
+internal fun <T> shown(state: Read<T>, away: Boolean, whole: () -> Boolean, kept: () -> T?): Shown<T> {
+    if (!away && (state is Read.Ready || !whole())) return Shown(state)
+    val here = kept() ?: return Shown(state)
+    return Shown(Read.Ready(here), onPhone = away || state is Read.Failed, unread = !away && state is Read.Loading)
+}
+
+/**
  * Reads one thing for a page ([what] names it in "Couldn't load …"). Read again, what is
  * shown stays, and stays when that read fails: an old page is better than none.
  */
@@ -167,9 +190,9 @@ internal fun PageHead(
     // page at its foot, and the name, the artist and the facts written over that fade.
     val high = (screen.screenWidthDp.dp * 0.6f).coerceIn(160.dp, maxOf(160.dp, screen.screenHeightDp.dp * 0.35f))
     val music = RoxyApp.get(LocalContext.current).api.music
-    val url = if (suggested) music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp)) else artAddress(art, widthPx(screen.screenWidthDp.dp))
+    val (url, under) = if (suggested) ArtFrom(music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp))) else rememberArt(art, widthPx(screen.screenWidthDp.dp))
     Box(modifier = Modifier.fillMaxWidth().height(high).testTag("page-banner")) {
-        if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+        if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0, under = under)
         else Box(modifier = Modifier.fillMaxSize().background(look.cardHigh), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(72.dp)) }
         Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.30f to Color.Transparent, 0.55f to look.page.copy(alpha = 0.8f), 1f to look.page)))
         Column(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 4.dp)) {
@@ -277,19 +300,22 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    // The server away: the album as far as it is on the phone (OM-2).
+    // On the phone whole, or the server away: the album as it is on the phone (OM-2; see shown).
     val away = rememberMusicAway()
     val kept = rememberKeptLibrary()
-    val here = remember(away, kept, albumId) { if (away) kept.album(albumId) else null }
+    val page = remember(state, away, kept, albumId) { shown(state, away, { kept.whole(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, albumId)) }) { kept.album(albumId) } }
     // Opened from a search, it is among the recent ones from now on, not from the press (SearchedMusic).
-    val shown = here != null || state is Read.Ready
-    LaunchedEffect(albumId, shown) { if (shown) app.searched.shown("album", albumId) }
-    MusicAlbumBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist, onPhone = here != null)
+    val isShown = page.state is Read.Ready
+    LaunchedEffect(albumId, isShown) { if (isShown) app.searched.shown("album", albumId) }
+    MusicAlbumBody(page.state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist, onPhone = page.onPhone, unread = page.unread)
 }
 
-/** [onPhone]: the album as far as it is kept on the phone, the server away (a line says so, and it is not kept from here). */
+/**
+ * [onPhone]: the album as far as it is kept on the phone, the server away (a line says so, and it is not kept from here).
+ * [unread]: the album as it is on the phone until the server has answered: whether it has a heart is not known yet.
+ */
 @Composable
-internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }, onPhone: Boolean = false) {
+internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }, onPhone: Boolean = false, unread: Boolean = false) {
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art, banner = true) { d ->
         val a = d.album
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
@@ -309,7 +335,8 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             item(key = "play") {
                 PlayButtons(d.tracks, from, keep = keep.takeIf { !onPhone }) {
-                    HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
+                    // Its place stays free until it is known: no empty heart that fills.
+                    if (unread) Spacer(Modifier.size(38.dp)) else HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
                     PageMore(a.title, a.artist, from, d.tracks)
                 }
             }

@@ -306,6 +306,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     LaunchedEffect(dock.request?.key, dock.mini) { if (dock.isOpen && !dock.mini) music.giveWay() }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
+    // The shapes of the song that plays and of the one after it are read now, so the player's line is there when it is opened and when the song changes.
+    LaunchedEffect(music) { tv.roxy.tv.ui.phone.music.readShapesAhead(music.now, music.queue) { app.api.music.waveform(it) } }
     // The music's bar lies on the bottom bar, and so does a remote's while one is chosen: the tab pages end above them.
     // What is known before anything is drawn, or what the bars measured when they are taller than that (the remote's bar).
     var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -894,7 +896,7 @@ internal fun BottomBar(
                     // As on the music's bar: the avatar inside the pill.
                     Box(modifier = Modifier.width(54.dp).height(26.dp)) {
                         Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(pill).then(if (selected) Modifier.semantics { testTag = "tab-pill" } else Modifier), contentAlignment = Alignment.Center) {
-                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
+                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = tv.roxy.tv.ui.phone.music.BAR_AVATAR)
                         }
                         if (updateDot) UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
                     }
@@ -921,7 +923,7 @@ internal fun BottomBar(
                         modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill).then(if (selected && look != null) Modifier.semantics { testTag = "tab-pill" } else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(26.dp))
+                        Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(tv.roxy.tv.ui.phone.music.BAR_ICON))
                     }
                 }
                 Text(tab.label, fontSize = 11.sp, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)

@@ -143,8 +143,11 @@ class MusicApi(private val api: RoxyApi) : MusicActions, MusicBrowse, DiscoverCa
      */
     suspend fun lyrics(id: String): Lyrics = keptIfAway({ keptLyrics?.invoke(id) }) { boundedLyrics(api.read("/v1/music/tracks/" + id.inPath() + "/lyrics", Lyrics.serializer())) }
 
-    /** The song's shape: levels from 0 to 255 from its start to its end (docs/api/music.md), for a seek bar drawn as the song. */
-    suspend fun waveform(id: String): List<Int> = keptIfAway({ keptWave?.invoke(id) }) { api.read("/v1/music/tracks/" + id.inPath() + "/waveform", WaveLevels.serializer()).levels }
+    /**
+     * The song's shape: levels from 0 to 255 from its start to its end (docs/api/music.md), for a seek bar drawn as the song.
+     * A kept song's is the one on the phone: it is of the copy that plays, and does not change.
+     */
+    suspend fun waveform(id: String): List<Int> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { keptWave?.invoke(id) } ?: api.read("/v1/music/tracks/" + id.inPath() + "/waveform", WaveLevels.serializer()).levels
 
     /** [read] from the server; when it cannot be reached (no answer: not a refusal), what was kept on the phone ([kept]) if there is any. */
     private suspend fun <T> keptIfAway(kept: () -> T?, read: suspend () -> T): T = try {

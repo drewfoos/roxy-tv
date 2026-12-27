@@ -72,6 +72,26 @@ class KeptExtrasTest {
         assertEquals("shape:t4", asked.last())
     }
 
+    // Kept away from home with "Wi-Fi only" on, a song's missing cover was asked about at the app's next start only.
+    @Test fun whatCouldNotBeFetchedIsFetchedWhenTheNetworkAllowsIt() {
+        var wifi = true
+        val songs = KeptSongs(File(folder.root, "later"), scope, fetch = { t, to, _ -> to.writeText("x".repeat(t.size.toInt())) }, io = Dispatchers.Unconfined, extras = extras, mayFetch = { wifi })
+        away = true
+        songs.keep(listOf(song("t1")))
+        assertEquals("the song is here, its cover did not come", listOf("cover:alb1"), asked.toList())
+        asked.clear(); away = false; wifi = false
+        songs.fillExtrasOwed()
+        assertEquals("not allowed yet", emptyList<String>(), asked.toList())
+        wifi = true
+        songs.fillExtrasOwed()
+        assertEquals("the Wi-Fi came: it is made up for", listOf("cover:alb1", "words:t1", "shape:t1"), asked.toList())
+        asked.clear()
+        // Nothing owed: a network that changes all day long asks for nothing and looks over nothing.
+        extras.gone("t1")
+        songs.fillExtrasOwed()
+        assertEquals(emptyList<String>(), asked.toList())
+    }
+
     @Test fun whatNoKeptSongNeedsGoesWithIt() {
         kept.keep(listOf(song("t1"), song("t2")))
         kept.dropSong("t1")

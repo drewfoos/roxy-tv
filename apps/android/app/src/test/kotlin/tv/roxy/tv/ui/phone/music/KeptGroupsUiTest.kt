@@ -212,6 +212,70 @@ class KeptGroupsUiTest {
         compose.onAllNodes(hasTestTag("list-kept"), useUnmergedTree = true).assertCountEquals(2)
     }
 
+    private val lists = listOf(MusicPlaylist(id = "pl1", name = "Late drives", trackCount = 3), MusicPlaylist(id = "pl2", name = "Sunday", trackCount = 40), MusicPlaylist(id = "pl3", name = "Nothing yet", trackCount = 0))
+    private fun row(says: String) = compose.onNode(hasTestTag("list-keep") and says(says))
+
+    // "So you can easily download a playlist and not have to open it, and remove it by clicking the check" (the owner, 2026-12-27).
+    @Test fun aPlaylistIsKeptAndLetGoFromItsRow() {
+        val read = CompletableDeferred<List<MusicTrack>>()
+        var asked = 0
+        var opened = 0
+        holdOn = "b"
+        page { MusicPlaylistsBody(Read.Ready(PlaylistsData(liked = 0, playlists = lists)), bottomInset = 0.dp, onOpenPlaylist = { opened++ }, readList = { asked++; read.await() }) }
+        compose.onAllNodes(hasTestTag("list-not-kept"), useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodes(hasTestTag("list-keep")).assertCountEquals(2) // An empty list has nothing to keep.
+        row("Keep Late drives on the phone").performClick()
+        drawn()
+        // Its songs are being read: the row says so, and a second press is not a second batch.
+        compose.onAllNodes(hasTestTag("list-reading"), useUnmergedTree = true).assertCountEquals(1)
+        row("Reading Late drives").performClick()
+        assertEquals(1, asked)
+        read.complete(three)
+        drawn()
+        compose.onAllNodes(hasTestTag("list-reading"), useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodes(hasTestTag("list-keeping"), useUnmergedTree = true).assertCountEquals(1)
+        row("Keeping Late drives on the phone: 1 of 3").assertExists()
+        held.complete(Unit)
+        drawn()
+        compose.onAllNodes(hasTestTag("list-kept"), useUnmergedTree = true).assertCountEquals(1)
+        assertEquals(setOf("a", "b", "c"), here())
+        assertEquals("written down with its name", "Late drives", groups.records.value["playlist:pl1"]?.title)
+        // The check mark: asked first, and only the answer lets it go.
+        row("Late drives is on this phone").performClick()
+        assertEquals("Remove Late drives from the phone?", sheet.ask?.title)
+        assertEquals(setOf("a", "b", "c"), here())
+        choose("Remove from the phone")
+        drawn()
+        assertEquals(emptySet<String>(), here())
+        row("Keep Late drives on the phone").assertExists()
+        assertEquals("none of it opened the list", 0, opened)
+    }
+
+    @Test fun aLongPlaylistIsAskedAboutFirstAndOneThatCannotBeReadIsSaidAndCanBeTriedAgain() {
+        var fails = true
+        page { MusicPlaylistsBody(Read.Ready(PlaylistsData(liked = 0, playlists = lists)), bottomInset = 0.dp, readList = { if (fails) throw java.io.IOException("timeout") else (1..40).map { song("s$it") } }) }
+        row("Keep Sunday on the phone").performClick()
+        drawn()
+        assertEquals("That could not be read from the server", toast.said?.second)
+        fails = false
+        row("Keep Sunday on the phone").performClick()
+        drawn()
+        assertEquals("Keep Sunday on the phone?", sheet.ask?.title)
+        assertEquals("nothing before it is answered", emptySet<String>(), here())
+        choose("Keep them")
+        drawn()
+        assertEquals(40, here().size)
+    }
+
+    @Test fun withTheServerAwayOnlyWhatIsKeptHasAButtonAndItCanBeLetGo() {
+        groups.keep("playlist:pl1", "Late drives", emptyList(), three)
+        page { MusicPlaylistsBody(Read.Ready(PlaylistsData(liked = 0, playlists = lists)), bottomInset = 0.dp, readList = { throw java.io.IOException("away") }, onPhone = true) }
+        compose.onAllNodes(hasTestTag("list-keep")).assertCountEquals(1)
+        row("Late drives is on this phone").performClick()
+        choose("Remove from the phone")
+        assertEquals(emptySet<String>(), here())
+    }
+
     @Test fun theKeptPagesHeadSaysHowManySongsHowLongAndHowMuchRoom() {
         val big = listOf(song("a", size = 10L * 1024 * 1024), song("b", size = 10L * 1024 * 1024))
         kept.keep(big)

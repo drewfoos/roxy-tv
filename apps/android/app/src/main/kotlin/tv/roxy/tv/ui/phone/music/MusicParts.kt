@@ -25,18 +25,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -52,7 +43,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -148,10 +138,10 @@ fun Modifier.tile(onClick: (() -> Unit)?, onHold: (() -> Unit)?): Modifier = if 
 fun Cover(art: String?, name: String, size: Dp, modifier: Modifier = Modifier, shape: Shape = MusicShape.cover, suggested: Boolean = false) {
     val look = LocalMusicLook.current
     val music = RoxyApp.get(LocalContext.current).api.music
-    val url = if (suggested) music.discoverArtUrl(art, widthPx(size)) else artAddress(art, widthPx(size))
+    val (url, under) = if (suggested) ArtFrom(music.discoverArtUrl(art, widthPx(size))) else rememberArt(art, widthPx(size))
     Box(modifier = modifier.size(size).clip(shape).background(look.cardHigh), contentAlignment = Alignment.Center) {
         if (url == null) Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(size * 0.42f))
-        else RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+        else RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0, under = under)
     }
 }
 
@@ -242,7 +232,7 @@ val SongRowGap = 4.dp
 fun MusicTopBar(title: String, search: Boolean = true, middle: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)? = null) {
     val look = LocalMusicLook.current
     Box(modifier = Modifier.fillMaxWidth().background(look.bar).statusBarsPadding().testTag("music-top")) {
-        tv.roxy.tv.ui.phone.TabHeader(title, onSearch = if (search) LocalMusicSearch.current else null, cast = false, middle = middle)
+        tv.roxy.tv.ui.phone.TabHeader(title, onSearch = if (search) LocalMusicSearch.current else null, cast = false, middle = middle, glass = MusicIcons.Search)
     }
 }
 
@@ -376,10 +366,10 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
                 // there), so nothing jumps when the side changes; the tab the app is on has a soft pill behind its picture.
                 Box(modifier = Modifier.width(54.dp).height(26.dp)) {
                     Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(if (on) look.pill else androidx.compose.ui.graphics.Color.Transparent), contentAlignment = Alignment.Center) {
-                        if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = 24.dp)
-                        else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.mid, modifier = Modifier.size(23.dp))
+                        if (tab == Tab.Account) AvatarCircle(name = profileName, imageUrl = avatarUrl, size = BAR_AVATAR)
+                        else Icon(musicTabIcon(tab), contentDescription = null, tint = if (on) look.accent else look.mid, modifier = Modifier.size(BAR_ICON))
                     }
-                    // At the avatar's upper right: the avatar is 24 wide in the middle of the 54.
+                    // At the avatar's upper right, which stands in the middle of the 54.
                     if (tab == Tab.Account && updateDot) tv.roxy.tv.ui.phone.UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
                 }
                 Text(tab.label, fontSize = 11.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) look.accent else look.mid, maxLines = 1)
@@ -387,6 +377,12 @@ internal fun MusicBottomBar(tabs: List<Tab>, current: Tab?, profileName: String,
         }
     }
 }
+
+/** The box of a tab's icon on the bars at the foot, the shows' and the music's: its drawing fills about three quarters of it, some 20 dp. */
+internal val BAR_ICON = 26.dp
+
+/** The account's picture on a bar in the music's colours: a full disc, so as large as the icons' drawings beside it (at 24 it stood out among icons of 17). */
+internal val BAR_AVATAR = 21.dp
 
 private fun musicTabIcon(tab: Tab): ImageVector = when (tab) {
     Tab.MusicLibrary -> MusicIcons.Library
@@ -435,7 +431,7 @@ fun OrderRow(
     // shuffle and play before it where the list is songs); at the right what the list is
     // sorted by and which way, as one pill of two halves.
     Row(modifier = modifier.fillMaxWidth().height(48.dp).padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onShuffle != null) BarButton(Icons.Filled.Shuffle, "Shuffle", "page-shuffle", onShuffle)
+        if (onShuffle != null) BarButton(MusicIcons.Shuffle, "Shuffle", "page-shuffle", onShuffle)
         if (onPlay != null) BarButton(MusicIcons.Play, "Play", "page-play", onPlay)
         if (count != null) Row(
             modifier = Modifier.padding(start = if (onPlay != null || onShuffle != null) 4.dp else 0.dp).clip(RoundedCornerShape(10.dp)).background(look.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("list-count"),

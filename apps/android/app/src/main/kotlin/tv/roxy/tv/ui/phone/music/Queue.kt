@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -160,7 +159,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
             Box(
                 modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClose).semantics { contentDescription = "Back to the player" }.testTag("queue-close"),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = look.text, modifier = Modifier.size(26.dp)) }
+            ) { Icon(MusicIcons.Down, contentDescription = null, tint = look.text, modifier = Modifier.size(26.dp)) }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text("Queue", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = look.text)
                 Text(queueSays(queue), fontSize = MusicType.small, color = look.soft, modifier = Modifier.testTag("queue-says"))

@@ -361,6 +361,9 @@ class KeptSongs(
     /** How the batch being fetched stands, as a whole (the notification's "37 of 140 songs"). */
     val batch: StateFlow<BatchProgress> = _batch
 
+    /** A look over the kept songs' covers, words and shapes is still to be done: it was not allowed (Wi-Fi only), or the server did not answer in the middle of it. */
+    @Volatile private var extrasOwed = false
+
     init {
         scope.launch(io) {
             for (next in toWrite) {
@@ -371,6 +374,7 @@ class KeptSongs(
                 if (ok) { written.set(next.asked); toldUnwritten.set(false) } else notWritten("the kept songs' index")
             }
         }
+        if (extras != null) scope.launch(io) { runCatching { extras.readCovers() } }
         // What the list held is in the index now (read did it again): written down whole, so the list can begin anew.
         if (listed > 0) toWrite.trySend(_index.value)
         // What was waiting when the app last went (a long album kept, then the app closed or ended by the phone) goes on
@@ -770,8 +774,10 @@ class KeptSongs(
                     if (!part.renameTo(fileOf(id))) throw NotACopy("the copy could not be put in place")
                     dropPart(id)
                     update(id) { it.copy(state = KeptState.Kept, size = next.track.size, of = copyOf(next.track), bytes = fileOf(id).length()) }
-                    // Its cover, words and shape come with it (OM-4): a nicety, whose failure leaves the song kept.
-                    extras?.keep(next.track)
+                    // Its cover, words and shape come with it (OM-4): a nicety, whose failure leaves the song kept (and is made up for later).
+                    // (A song fetched anew because its file is another one: its old words and shape were that file's.)
+                    extras?.gone(id)
+                    if (extras?.keep(next.track) == false) extrasOwed = true
                 } catch (e: CancellationException) {
                     // Given up for the song (dropped, or its file replaced in the library): what was fetched of it is nobody's.
                     val wanted = _index.value.songs[id]
@@ -813,8 +819,18 @@ class KeptSongs(
      */
     fun fillExtras() {
         val e = extras ?: return
-        if (filling?.isActive == true || !mayFetch()) return
-        filling = scope.launch { e.fill(_index.value.kept.map { it.track }) }
+        if (filling?.isActive == true) return
+        if (!mayFetch()) { extrasOwed = true; return }
+        filling = scope.launch { extrasOwed = !e.fill(_index.value.kept.map { it.track }) }
+    }
+
+    /**
+     * The network changed: what [fillExtras] could not do before is done now. (An app opened
+     * away from home, with "Wi-Fi only" on, never fetched the covers it lacked: the songs that
+     * waited went on when the Wi-Fi came, and their pictures were asked about at a start only.)
+     */
+    fun fillExtrasOwed() {
+        if (extrasOwed) fillExtras()
     }
 
     /**

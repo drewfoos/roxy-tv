@@ -382,6 +382,24 @@ class MusicShots {
         shot("music-levelling")
     }
 
+    /** A list longer than its window: a bar at its right and its last row fading say that there is more (ScrollHint.kt). */
+    @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun aLongList() {
+        val host = tv.roxy.tv.ui.phone.music.SheetHost()
+        host.show(tv.roxy.tv.ui.phone.music.themeChoices("auto", over = false) {})
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm) {
+                    tv.roxy.tv.ui.phone.music.MusicPage { MusicHomeBody(MusicHomeState.Ready(data), bottomInset = 0.dp) }
+                    MusicColors { tv.roxy.tv.ui.phone.music.SheetLayer(host) }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(600)
+        shot("music-long-list")
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun theQueue() {
         val songs = listOf(track(1, "Blue Hour", "Mara Voss"), track(2, "Glasshouse", "Mara Voss, Kite"), track(3, "Lanterns", "Mara Voss"), track(4, "Northern Line", "Low Tide"), track(5, "1985", "Low Tide"), track(6, "Quiet Hours", "Kite")).map { it.copy(album = "Tidelands", year = 2021) }

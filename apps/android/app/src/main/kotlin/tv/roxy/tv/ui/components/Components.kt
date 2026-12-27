@@ -52,6 +52,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.compose.LocalPlatformContext
 import tv.roxy.tv.ui.theme.RoxyColors
 
@@ -86,7 +87,11 @@ object ImageMemo {
  * stands in until [url] lands.
  */
 @Composable
-fun RoxyImage(url: String?, title: String, modifier: Modifier = Modifier, placeholderTextSize: Int = 14, placeholderKey: String? = null) {
+fun RoxyImage(
+    url: String?, title: String, modifier: Modifier = Modifier, placeholderTextSize: Int = 14, placeholderKey: String? = null,
+    /** The same picture as it is on the phone, smaller: drawn under [url]'s until that has come, and in its place when it does not. */
+    under: String? = null,
+) {
     if (url != null) ImageMemo.saw(url)
     // The title only stands in when there is no picture or it failed; while one loads the
     // card is a plain tile (Netflix / Crunchyroll), so text never flashes behind art.
@@ -99,17 +104,29 @@ fun RoxyImage(url: String?, title: String, modifier: Modifier = Modifier, placeh
     // The grey tile is drawn only until the picture covers it: one fill per card, not two.
     Box(modifier = if (loaded) modifier else modifier.background(RoxyColors.surfaceHigh), contentAlignment = Alignment.Center) {
         // The skeleton shimmer while the picture is on its way (the same as the page skeletons).
-        if (!onTv && url != null && !failed && !loaded) Box(modifier = Modifier.matchParentSize().background(shimmerBrush()))
-        if (url == null || failed) ArtFallback(title, placeholderTextSize)
+        // (Not over a picture that is on the phone: it is read in a moment, and a shimmer says that something is being waited for.)
+        if (!onTv && url != null && !failed && !loaded && under == null && !onThePhone(url)) Box(modifier = Modifier.matchParentSize().background(shimmerBrush()))
+        if ((url == null || failed) && under == null) ArtFallback(title, placeholderTextSize)
+        if (under != null) {
+            val context = LocalPlatformContext.current
+            AsyncImage(model = remember(under) { ImageRequest.Builder(context).data(under).crossfade(false).build() }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
         if (url != null) {
             val context = LocalPlatformContext.current
             val request = remember(url, placeholderKey) {
-                ImageRequest.Builder(context).data(url).apply { if (placeholderKey != null && placeholderKey != url) placeholderMemoryCacheKey(placeholderKey) }.build()
+                ImageRequest.Builder(context).data(url).apply {
+                    if (placeholderKey != null && placeholderKey != url) placeholderMemoryCacheKey(placeholderKey)
+                    // Nothing to fade in from: it is there with its row.
+                    if (onThePhone(url)) crossfade(false)
+                }.build()
             }
             AsyncImage(model = request, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true }, onSuccess = { loaded = true })
         }
     }
 }
+
+/** Whether the picture at [url] is a file on the phone (a download's, a kept song's): it is drawn as it is, with nothing that says "loading". */
+internal fun onThePhone(url: String): Boolean = url.startsWith("file:")
 
 /**
  * Stand-in art for a title with no picture: a deep gradient tinted per title (blue to

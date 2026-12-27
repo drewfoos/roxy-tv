@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.History
@@ -73,7 +72,6 @@ import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicHome
 import tv.roxy.tv.api.MusicPlaylist
 import tv.roxy.tv.api.MusicTrack
-import androidx.compose.material.icons.filled.Shuffle
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
@@ -353,7 +351,7 @@ private fun MusicHomeRows(
             }
         }
         if ("playlists" !in hidden && d.playlists.isNotEmpty()) item(key = "playlists") {
-            CardRow("Your playlists", Icons.AutoMirrored.Outlined.QueueMusic, onSeeAll = all(MusicPlace.Playlists), keys = d.playlists.map { it.id }) {
+            CardRow("Your playlists", MusicIcons.Playlists, onSeeAll = all(MusicPlace.Playlists), keys = d.playlists.map { it.id }) {
                 items(d.playlists, key = { it.id }) { p ->
                     SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }, onHold = holdPlaylist(p)) { Collage(p.art, p.name, it) }
                 }
@@ -384,7 +382,7 @@ private fun HeadButton(icon: androidx.compose.ui.graphics.vector.ImageVector, sa
     Box(
         modifier = Modifier.size(44.dp).clip(CircleShape).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).semantics { contentDescription = says }.testTag(tag),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = null, tint = LocalMusicLook.current.mid, modifier = Modifier.size(24.dp)) }
+    ) { Icon(icon, contentDescription = null, tint = LocalMusicLook.current.mid, modifier = Modifier.size(BAR_ICON)) }
 }
 
 /** How many mixes Home offers. */
@@ -404,7 +402,7 @@ internal fun MixCard(name: String, line: String, art: String?, onHold: (() -> Un
             // The picture is a cover, and a cover is square: so is its place, and the whole of it shows. (The reference's
             // card is a wide one, for pictures that are wide; in that form a cover lost its top and its foot.)
             Box(modifier = Modifier.align(Alignment.BottomCenter).size(MixCardWidth).clip(MusicShape.smallCover).background(look.card).testTag("mix-cover"), contentAlignment = Alignment.Center) {
-                val url = RoxyApp.get(LocalContext.current).api.music.artUrl(art, tv.roxy.tv.ui.components.widthPx(MixCardWidth)) // drawn 172 dp square: 720 fetched twice its pixels
+                val url = artAddress(art, tv.roxy.tv.ui.components.widthPx(MixCardWidth)) // drawn 172 dp square: 720 fetched twice its pixels
                 if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
                 else Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = look.soft, modifier = Modifier.size(44.dp))
                 // What a press does, said in the picture's corner.
@@ -549,11 +547,11 @@ private fun AwayHome(
                     modifier = Modifier.size(52.dp).clip(MusicShape.card).background(LocalMusicLook.current.fill).tile { hands.shuffle(kept.tracks, null) }
                         .semantics { contentDescription = "Shuffle what's on this phone" }.testTag("away-shuffle"),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.Shuffle, contentDescription = null, tint = LocalMusicLook.current.onFill, modifier = Modifier.size(24.dp)) }
+                ) { Icon(MusicIcons.Shuffle, contentDescription = null, tint = LocalMusicLook.current.onFill, modifier = Modifier.size(24.dp)) }
             }
         }
         if (playlists.isNotEmpty()) item(key = "playlists") {
-            CardRow("Playlists on this phone", Icons.AutoMirrored.Outlined.QueueMusic, tag = "away-playlists", keys = playlists.map { it.id }) {
+            CardRow("Playlists on this phone", MusicIcons.Playlists, tag = "away-playlists", keys = playlists.map { it.id }) {
                 items(playlists, key = { it.id }) { p -> SquareTile(p.name, plural(p.trackCount, "song"), AlbumCardWidth, onClick = { onOpenPlaylist(p) }) { Collage(p.art, p.name, it) } }
             }
         }

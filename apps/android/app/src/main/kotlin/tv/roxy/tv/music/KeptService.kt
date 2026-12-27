@@ -173,9 +173,9 @@ class KeptService : Service() {
             val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
             runCatching {
                 cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { main.post { kept.work() } }
+                    override fun onAvailable(network: Network) { main.post { kept.work(); kept.fillExtrasOwed() } }
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) main.post { kept.work() }
+                        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) main.post { kept.work(); kept.fillExtrasOwed() }
                     }
                 })
             }.onFailure { Timber.w(it, "music: the kept songs' network callback") }

@@ -91,7 +91,8 @@ internal fun pixelsOf(data: ByteArray, side: Int = 32): IntArray? {
 /**
  * The colour of the cover named [art] (CoverColour.mix), or null while it is not known
  * (no cover, not read yet, the server away): the side then keeps the colour it has. The
- * picture is asked for small, with the app's own client (the sign-in goes with it), once.
+ * picture is asked for small, with the app's own client (the sign-in goes with it), once; a
+ * kept song's is the copy on the phone, with nothing asked for.
  */
 @Composable
 fun rememberCoverSeed(art: String?): Color? {
@@ -101,14 +102,12 @@ fun rememberCoverSeed(art: String?): Color? {
         // (A test run on a computer has no server to ask.)
         if (art == null || (value != null && CoverLights.of(art) != null) || RoxyApp.underUnitTest()) return@produceState
         val url = app.api.music.artUrl(art, 96) ?: return@produceState
+        fun coloursOf(picture: ByteArray) = pixelsOf(picture)?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } }
         val read = withContext(Dispatchers.IO) {
-            runCatching {
-                app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                    if (resp.isSuccessful) pixelsOf(resp.body.bytes())?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } } else null
-                }
-            }.getOrNull()
-                // The server away: a kept song's cover, kept with it (OM-4), gives the page its colour all the same.
-                ?: app.keptSongs.extras?.cover(art)?.let { kept -> runCatching { pixelsOf(kept.readBytes())?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } } }.getOrNull() }
+            app.keptSongs.extras?.cover(art)?.let { kept -> runCatching { coloursOf(kept.readBytes()) }.getOrNull() }
+                ?: runCatching {
+                    app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp -> if (resp.isSuccessful) coloursOf(resp.body.bytes()) else null }
+                }.getOrNull()
         } ?: return@produceState
         CoverSeeds.keep(art, read.first)
         CoverLights.keep(art, read.second)

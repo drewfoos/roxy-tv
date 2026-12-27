@@ -22,20 +22,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.outlined.Lyrics
 import tv.roxy.tv.api.Lyrics
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.runtime.saveable.rememberSaveable
 import tv.roxy.tv.music.PlayQueue
 import tv.roxy.tv.music.Repeat
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -48,7 +38,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.produceState
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -247,7 +236,7 @@ private fun PlayPause(now: NowPlaying, size: Dp, tag: String, filled: Boolean, o
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, filled: Boolean = false, tint: androidx.compose.ui.graphics.Color? = null, /** It is on: a small dot under it, for a song whose colour is hardly one (a grey cover's). */ on: Boolean = false, onClick: () -> Unit) {
     val look = LocalMusicLook.current
     Box(
         // Filled: a disc of the colour, paler towards its top left, a thin light rim, and a soft glow of the colour about it.
@@ -259,6 +248,7 @@ private fun RoundButton(icon: ImageVector, says: String, size: Dp, tag: String, 
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = tint ?: if (filled) look.onFill else look.text, modifier = Modifier.size(size * (if (filled) 0.44f else 0.55f)))
+        if (on) Box(modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).size(4.dp).background(tint ?: look.text, CircleShape).testTag("$tag-on"))
     }
 }
 
@@ -342,17 +332,9 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     // While the line is dragged it shows the finger's place, and the song goes there when it is let go.
     var dragged by remember(track.id) { mutableStateOf<Float?>(null) }
     val shownAt = { dragged ?: played(positionState.longValue, duration) }
-    // The song's shape, asked for once a song: flat until it is there, and for a song that has none.
-    val levels by produceState(emptyList<Int>(), track.id, wave != null) {
-        value = emptyList()
-        value = try {
-            wave?.invoke(track.id).orEmpty()
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    // The song's shape: there already as a rule (ShapesRead), and flat until it is, or for a song that has none.
+    var levels by remember(track.id, track.size) { mutableStateOf(ShapesRead.of(track).orEmpty()) }
+    LaunchedEffect(track.id, track.size, wave != null) { if (levels.isEmpty() && wave != null) levels = ShapesRead.ahead(track, wave) }
     val shape = remember(levels) { waveBars(levels) }
     // The reference's open player: the page's own colour, and over its lower part a panel
     // with rounded shoulders that carries the song's colour, strong at its top and gone by
@@ -382,7 +364,7 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.KeyboardArrowDown, "Put the player away", 44.dp, tag = "now-playing-close", tint = look.mid, onClick = onClose)
+            RoundButton(MusicIcons.Down, "Put the player away", 44.dp, tag = "now-playing-close", tint = look.mid, onClick = onClose)
             val menus = LocalMenus.current
             // Which song of how many, over the album it is of.
             Column(modifier = Modifier.weight(1f).padding(end = if (menus == null) 44.dp else 0.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -440,13 +422,16 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             Spacer(Modifier.weight(1f))
             Text(clock(duration), fontSize = MusicType.small, color = look.soft, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
         }
-        // What the queue does next (in a random order or not; again or not), and the queue itself.
+        // What the queue does next (in a random order or not; again or not), and the queue itself. All of one tone, and in the
+        // song's colour what is on (the owner, 2026-12-27: they were "different colors when not selected": four tones for
+        // four buttons that were off).
+        val off = look.mid
         Row(modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Filled.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 42.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else look.soft.copy(alpha = 0.5f), onClick = { hands.setShuffle(!now.shuffled) })
-            // A song with no words has the button too, stepped back: the page behind it says how a song gets some.
-            if (onLyrics != null) RoundButton(Icons.Outlined.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 42.dp, tag = "now-playing-lyrics", tint = if (words != null) look.accent else if (track.lyrics != null) look.text else look.soft, onClick = onLyrics)
-            RoundButton(Icons.AutoMirrored.Filled.QueueMusic, "The queue", 42.dp, tint = look.mid, tag = "now-playing-queue", onClick = onQueue)
-            RoundButton(if (now.repeat == Repeat.One) Icons.Filled.RepeatOne else Icons.Filled.Repeat, repeatSays(now.repeat), 42.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) look.soft.copy(alpha = 0.5f) else look.accent, onClick = hands.cycleRepeat)
+            RoundButton(MusicIcons.Shuffle, if (now.shuffled) "Shuffle is on" else "Shuffle is off", 42.dp, tag = "now-playing-shuffle", tint = if (now.shuffled) look.accent else off, on = now.shuffled, onClick = { hands.setShuffle(!now.shuffled) })
+            // A song with no words has the button too: the page behind it says how a song gets some.
+            if (onLyrics != null) RoundButton(MusicIcons.Lyrics, if (track.lyrics != null) "Lyrics" else "Lyrics: this song has none", 42.dp, tag = "now-playing-lyrics", tint = if (words != null) look.accent else off, on = words != null, onClick = onLyrics)
+            RoundButton(MusicIcons.Queue, "The queue", 42.dp, tint = off, tag = "now-playing-queue", onClick = onQueue)
+            RoundButton(if (now.repeat == Repeat.One) MusicIcons.RepeatOne else MusicIcons.Repeat, repeatSays(now.repeat), 42.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) off else look.accent, on = now.repeat != Repeat.Off, onClick = hands.cycleRepeat)
         }
     }
 }

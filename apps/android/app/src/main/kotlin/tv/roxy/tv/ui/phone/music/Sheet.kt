@@ -23,8 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.PhonelinkErase
@@ -39,8 +37,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.roxy.tv.ui.components.NameBeside
+import tv.roxy.tv.ui.components.showsItScrolls
 
 /**
  * One thing a sheet offers. [danger]: it takes something away (drawn apart from the rest).
@@ -97,9 +94,9 @@ fun sheetParts(entries: List<SheetEntry>): Pair<List<SheetEntry>, List<SheetEntr
  */
 fun entryIcon(e: SheetEntry): ImageVector = e.icon ?: when {
     e.label == "Play" -> MusicIcons.Play
-    e.label == "Shuffle" -> Icons.Filled.Shuffle
+    e.label == "Shuffle" -> MusicIcons.Shuffle
     e.label == "Play next" -> MusicIcons.Next
-    e.label == "Add to queue" -> Icons.AutoMirrored.Outlined.QueueMusic
+    e.label == "Add to queue" -> MusicIcons.Queue
     e.label.startsWith("Add to playlist") || e.label.startsWith("New playlist") || e.label.startsWith("Save") -> Icons.AutoMirrored.Outlined.PlaylistAdd
     e.label == "Keep on the phone" || e.label == "Keep on its own too" -> Icons.Outlined.DownloadForOffline
     e.label == "Remove from the phone" -> Icons.Outlined.PhonelinkErase
@@ -113,11 +110,11 @@ fun entryIcon(e: SheetEntry): ImageVector = e.icon ?: when {
     e.label.startsWith("Delete") -> Icons.Outlined.Delete
     e.label == "Move to next" -> Icons.Filled.KeyboardArrowUp
     e.label == "Move to the end" -> Icons.Filled.KeyboardDoubleArrowDown
-    e.label == "Like" -> Icons.Outlined.FavoriteBorder
-    e.label == "Unlike" -> Icons.Filled.Favorite
+    e.label == "Like" -> MusicIcons.Heart
+    e.label == "Unlike" -> MusicIcons.HeartFull
     e.label.startsWith("Keep it") -> Icons.Filled.Check
     e.label.startsWith("Remove") || e.label.startsWith("Clear") -> Icons.Outlined.RemoveCircleOutline
-    else -> Icons.AutoMirrored.Outlined.QueueMusic
+    else -> MusicIcons.Queue
 }
 
 /**
@@ -139,6 +136,9 @@ class SheetHost {
         ask = null
     }
 }
+
+/** How tall a sheet's list is at most: eight rows and most of a ninth, which fades: the list goes on. */
+private val SHEET_LIST = 424.dp
 
 /** How long after a sheet came up the second press of something asked twice is not taken. */
 const val SHEET_ARMS_AFTER_MS = 600L
@@ -190,7 +190,14 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
             }
             if (!ask.note.isNullOrEmpty()) Text(ask.note, fontSize = 12.sp, lineHeight = 16.sp, color = look.soft, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("sheet-note"))
             Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(look.text.copy(alpha = 0.14f)))
-            Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+            // A list of its own begins at its top (one opened from a menu that was scrolled began in its middle); shown again
+            // with a choice changed it stays where it was. What is over and under it is measured first, so that sideways, with
+            // little room, it is the list that gives way and scrolls, not the foot that goes away.
+            val scroll = androidx.compose.runtime.key(ask.title, ask.subtitle) { rememberScrollState() }
+            Column(
+                modifier = Modifier.weight(1f, fill = false).heightIn(max = SHEET_LIST).showsItScrolls(scroll, look.sheet, look.soft.copy(alpha = 0.6f)).testTag("sheet-list")
+                    .verticalScroll(scroll).padding(vertical = 4.dp),
+            ) {
                 body.forEach { e ->
                     Row(
                         modifier = Modifier.fillMaxWidth().tile { pick(e) }.padding(start = 16.dp, end = 14.dp).heightIn(min = 48.dp).testTag("sheet-entry"),

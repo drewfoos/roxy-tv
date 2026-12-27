@@ -51,8 +51,25 @@ class KeptExtras(
     private fun wordsFile(id: String) = File(words, name(id) + ".json")
     private fun shapeFile(id: String) = File(shapes, name(id) + ".json")
 
+    /**
+     * The names of the covers in the folder, once it was read ([readCovers]). Every cover the
+     * music side draws asks whether it is here, with the server there too, and most are not:
+     * those are answered without a look at the disk.
+     */
+    private val here = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var read = false
+
+    /** Reads which covers are here. Off the main thread, once, at the start; until then each is looked for on the disk. */
+    fun readCovers() {
+        covers.list()?.forEach { if (it.endsWith(".img")) here += it.removeSuffix(".img") }
+        read = true
+    }
+
     /** The kept cover named [art], when it is on the phone. */
-    fun cover(art: String?): File? = art?.takeIf(CoverProvider::artName)?.let(::coverFile)?.takeIf { it.isFile && it.length() > 0 }
+    fun cover(art: String?): File? {
+        if (art == null || !CoverProvider.artName(art) || read && art !in here) return null
+        return coverFile(art).takeIf { it.isFile && it.length() > 0 }
+    }
 
     /** The kept words of the song [id], when they are on the phone. */
     fun lyrics(id: String): Lyrics? = wordsFile(id).takeIf { it.isFile }?.let { f -> runCatching { json.decodeFromString(Lyrics.serializer(), f.readText()) }.getOrNull() }
@@ -68,7 +85,7 @@ class KeptExtras(
      */
     suspend fun keep(track: MusicTrack): Boolean = one.withLock {
         val art = track.art?.takeIf(CoverProvider::artName)
-        if (art != null && cover(art) == null && !step("a cover") { into(coverFile(art)) { fetchCover(art, it) } }) return@withLock false
+        if (art != null && cover(art) == null && !step("a cover") { into(coverFile(art)) { fetchCover(art, it) }; here += art }) return@withLock false
         if (track.lyrics != null && !wordsFile(track.id).isFile && !step("words") { write(wordsFile(track.id), json.encodeToString(Lyrics.serializer(), fetchLyrics(track.id))) }) return@withLock false
         if (!shapeFile(track.id).isFile && !step("a shape") { write(shapeFile(track.id), json.encodeToString(ListSerializer(Int.serializer()), fetchWave(track.id))) }) return@withLock false
         true
@@ -115,16 +132,20 @@ class KeptExtras(
 
     /** The covers no kept song shows ([shown]: the names of those the kept songs show) go. */
     fun sweep(shown: Set<String>) {
-        covers.listFiles()?.forEach { f -> if (f.name.endsWith(".img") && f.name.removeSuffix(".img") !in shown) f.delete() }
+        covers.listFiles()?.forEach { f ->
+            val art = f.name.removeSuffix(".img")
+            if (f.name.endsWith(".img") && art !in shown) { f.delete(); here -= art }
+        }
     }
 
     /**
      * Looks over [kept] (the songs whose copies are on the phone) and fetches what is missing
      * of each, one at a time, until the server cannot be reached. Songs kept before this
-     * was done (or whose things failed) get theirs here.
+     * was done (or whose things failed) get theirs here. False when it stopped before the last.
      */
-    suspend fun fill(kept: List<MusicTrack>) {
-        for (t in kept) if (!keep(t)) return
+    suspend fun fill(kept: List<MusicTrack>): Boolean {
+        for (t in kept) if (!keep(t)) return false
+        return true
     }
 }
 

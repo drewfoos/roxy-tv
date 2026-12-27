@@ -47,7 +47,7 @@ fun creditsOf(t: MusicTrack): List<ArtistRef> =
  * KeptGroups.list gives them; [profile]: the profile in use (a playlist and the liked songs
  * are a profile's own).
  */
-class KeptLibrary(index: KeptIndex, private val groups: List<KeptGroup> = emptyList(), private val profile: String? = null) {
+class KeptLibrary(private val index: KeptIndex, private val groups: List<KeptGroup> = emptyList(), private val profile: String? = null) {
     /** The kept songs (their copies whole on the phone), the one kept last first. */
     private val kept: List<KeptSong> = index.kept
 
@@ -207,6 +207,16 @@ class KeptLibrary(index: KeptIndex, private val groups: List<KeptGroup> = emptyL
         val whole = groups.firstOrNull { it.key == groupKey(GROUP_LIKED, profile.orEmpty()) }?.let(::songsOf).orEmpty()
         val ids = whole.mapTo(HashSet()) { it.id }
         return whole + tracks.filter { it.favorite && it.id !in ids }
+    }
+
+    /**
+     * Whether the group [key] (an album, a playlist, the liked songs) is kept and every song of
+     * it is here, as many as it had and in its own order: its page is then drawn from the phone
+     * at once, whatever the line is like.
+     */
+    fun whole(key: String): Boolean {
+        val order = groups.firstOrNull { it.key == key }?.order.orEmpty()
+        return order.isNotEmpty() && index.progressOf(key).let { it.whole && it.songs >= order.size }
     }
 
     /** Whether the song [id] is here. */

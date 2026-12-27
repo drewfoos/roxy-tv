@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DownloadForOffline
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,8 +136,15 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
         )
     }
 
-    /** Keeps [ref], its songs read first ([tracks]: a tile's menu has not got them). A read that fails is said, and nothing is kept. */
-    fun keep(ref: GroupRef, tracks: suspend () -> List<MusicTrack>) {
+    /** The groups whose songs are being read to keep them: a row says so, and pressing it again does not ask twice. */
+    private val reading = mutableStateMapOf<String, Unit>()
+
+    fun isReading(key: String): Boolean = key in reading
+
+    /** Keeps [ref], its songs read first ([tracks]: a tile's menu, a row of the Playlists tab have not got them). A read that fails is said, and nothing is kept. */
+    fun keep(ref: GroupRef, tracks: suspend () -> List<MusicTrack>, after: () -> Unit = {}) {
+        if (isReading(ref.key)) return
+        reading[ref.key] = Unit
         scope.launch {
             val t = try {
                 tracks()
@@ -145,8 +153,10 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
             } catch (e: Exception) {
                 toast.show("That could not be read from the server")
                 return@launch
+            } finally {
+                reading.remove(ref.key)
             }
-            keep(ref, t)
+            keep(ref, t, after)
         }
     }
 
@@ -200,11 +210,7 @@ class KeepHands(val groups: KeptGroups, private val sheet: SheetHost, private va
                         detail = if (on && p.moving) "${p.here} of ${p.songs}" else plural(list.trackCount, "song"),
                     ) {
                         val ref = GroupRef(key, list.name, list.art)
-                        if (on) askToLetGo(ref, after = again)
-                        else scope.launch {
-                            val t = try { read(list) } catch (e: CancellationException) { throw e } catch (e: Exception) { toast.show("That could not be read from the server"); return@launch }
-                            keep(ref, t, after = again)
-                        }
+                        if (on) askToLetGo(ref, after = again) else keep(ref, tracks = { read(list) }, after = again)
                     }
                 },
             ),
@@ -267,8 +273,9 @@ fun KeepRing(done: Float, size: Dp, color: Color, modifier: Modifier = Modifier,
 
 /**
  * A page's keep button, in its row of small buttons: not kept (an arrow in a ring's
- * outline), keeping (a ring that fills: here of all), or kept (the arrow filled). A press
- * keeps, or asks before letting go. Nothing where nothing can be kept.
+ * outline), keeping (a ring that fills: here of all), or kept (the check mark every
+ * download wears, a song's row and a film's card alike). A press keeps, or asks before
+ * letting go. Nothing where nothing can be kept.
  */
 @Composable
 fun KeepButton(ref: GroupRef, tracks: List<MusicTrack>) {
@@ -293,21 +300,47 @@ fun KeepButton(ref: GroupRef, tracks: List<MusicTrack>) {
                     KeepRing(if (p.songs == 0) 0f else p.here / p.songs.toFloat(), 24.dp, look.accent)
                     Icon(Icons.Filled.ArrowDownward, contentDescription = null, tint = look.accent, modifier = Modifier.size(12.dp))
                 }
-                kept -> Icon(Icons.Filled.DownloadForOffline, contentDescription = null, tint = look.accent, modifier = Modifier.size(22.dp).testTag("keep-done"))
+                kept -> Icon(Icons.Filled.DownloadDone, contentDescription = null, tint = look.accent, modifier = Modifier.size(22.dp).testTag("keep-done"))
                 else -> Icon(Icons.Outlined.DownloadForOffline, contentDescription = null, tint = look.accent, modifier = Modifier.size(22.dp))
             }
         }
     }
 }
 
-/** How a kept playlist stands, small, at the end of its row on the Playlists tab: a ring while it comes, the mark when it is here. */
+/**
+ * A playlist's keep button at the end of its row on the Playlists tab, so that a list is
+ * kept and let go without opening it (the owner, 2026-12-27): the download's arrow while
+ * it is not on the phone, a circle that turns while its songs are read, a ring while they
+ * come, the check mark every download wears when they are here. A press keeps it (a big
+ * batch is asked about first), or asks before letting it go: what the button on its page
+ * does. [read]: its songs; null with the server away, when only what is kept has a button.
+ */
 @Composable
-fun KeptMark(key: String, modifier: Modifier = Modifier) {
-    val (kept, p) = rememberKept(key) ?: return
-    if (!kept) return
+fun ListKeepButton(ref: GroupRef, songs: Int, read: (suspend () -> List<MusicTrack>)?, modifier: Modifier = Modifier) {
+    val hands = LocalMenus.current?.keep ?: return
+    val (kept, p) = rememberKept(ref.key) ?: return
+    // Nothing to keep in an empty list; and none to be had with the server away.
+    if (!kept && (read == null || songs == 0)) return
     val look = LocalMusicLook.current
-    if (!p.whole) KeepRing(if (p.songs == 0) 0f else p.here / p.songs.toFloat(), 16.dp, look.accent, modifier.semantics { contentDescription = "On this phone: ${p.here} of ${p.songs}" }.testTag("list-keeping"), stroke = 2.dp)
-    else Icon(Icons.Filled.DownloadForOffline, contentDescription = "On this phone", tint = look.soft, modifier = modifier.size(16.dp).testTag("list-kept"))
+    val reading = !kept && hands.isReading(ref.key)
+    val says = when {
+        reading -> "Reading ${ref.title}"
+        !kept -> "Keep ${ref.title} on the phone"
+        p.whole -> "${ref.title} is on this phone"
+        p.moving -> "Keeping ${ref.title} on the phone: ${p.here} of ${p.songs}"
+        else -> "${ref.title} is on this phone: ${p.here} of ${p.songs}"
+    }
+    Box(
+        modifier = modifier.size(48.dp).tile { if (kept) hands.askToLetGo(ref) else if (read != null) hands.keep(ref, read) }.semantics { contentDescription = says }.testTag("list-keep"),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            reading -> tv.roxy.tv.ui.components.LoadingCircle(20.dp, color = look.accent, tag = "list-reading")
+            !kept -> Icon(Icons.Outlined.DownloadForOffline, contentDescription = null, tint = look.mid, modifier = Modifier.size(22.dp).testTag("list-not-kept"))
+            p.whole -> Icon(Icons.Filled.DownloadDone, contentDescription = null, tint = look.accent, modifier = Modifier.size(22.dp).testTag("list-kept"))
+            else -> KeepRing(if (p.songs == 0) 0f else p.here / p.songs.toFloat(), 20.dp, look.accent, Modifier.testTag("list-keeping"), stroke = 2.dp)
+        }
+    }
 }
 
 /**

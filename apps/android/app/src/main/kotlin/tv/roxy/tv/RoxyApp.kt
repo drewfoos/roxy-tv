@@ -322,7 +322,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // catch up with what they are now. (When the server is back: settleKeptSongs.)
         scope.launch { prefs.session.map { it.isLoggedIn to it.profileId }.distinctUntilChanged().collect { (signedIn, _) -> if (signedIn) keptGroups.catchUp() } }
         // "Wi-Fi only" turned off: the songs that waited for Wi-Fi are fetched now, as the downloads are.
-        scope.launch { prefs.downloadsWifiOnly.drop(1).collect { if (!it) keptSongs.work() } }
+        scope.launch { prefs.downloadsWifiOnly.drop(1).collect { if (!it) { keptSongs.work(); keptSongs.fillExtrasOwed() } } }
         api.music.tick = hearts::tick
         api.music.rowsSeen = hearts::seen
         discover = tv.roxy.tv.music.Discover(scope, api.music, hearts::tick)

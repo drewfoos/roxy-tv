@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -174,7 +175,9 @@ internal fun MusicPlaylistsBody(
                         }
                     }
                     items(state.value.playlists, key = { it.id }) { p ->
-                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }, mark = { KeptMark(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, p.id)) }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
+                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }, keep = {
+                            ListKeepButton(GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, p.id), p.name, p.art), p.trackCount, read = readList?.takeIf { !onPhone }?.let { r -> { r(p) } }, modifier = Modifier.offset(x = 11.dp))
+                        }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }
                     if (state.value.playlists.isEmpty()) item(key = "none") {
                         Text(
@@ -212,16 +215,16 @@ internal fun BlockCard(
 
 /** A list (a playlist) as a row: its cover, its name, what it holds. */
 @Composable
-private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier: Modifier = Modifier, /** At its end: how it stands on the phone (KeptMark). */ mark: @Composable () -> Unit = {}, cover: @Composable (Dp) -> Unit) {
+private fun ListCard(name: String, holds: String, onClick: () -> Unit, modifier: Modifier = Modifier, /** At its end: how it stands on the phone, and the way to keep it (ListKeepButton). */ keep: @Composable () -> Unit = {}, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
     // The reference's playlist row: no card behind it; the collage of its covers in a rounded frame with a soft shadow, the name and what it holds beside it.
     Row(modifier = modifier.fillMaxWidth().tile(onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.shadow(5.dp, RoundedCornerShape(18.dp), clip = false).clip(RoundedCornerShape(18.dp)).background(look.cardHigh).padding(3.dp)) { cover(68.dp) }
-        Column(modifier = Modifier.weight(1f).padding(horizontal = 14.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(start = 14.dp, end = 4.dp)) {
             Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(modifier = Modifier.padding(end = 6.dp)) { mark() }
+        keep()
     }
 }
 
@@ -284,11 +287,11 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    // The server away: the playlist's songs that are on the phone, in its order (OM-2).
+    // On the phone whole, or the server away: the playlist's songs that are on the phone, in its order (OM-2; see shown).
     val away = rememberMusicAway()
     val kept = rememberKeptLibrary()
-    val here = remember(away, kept, playlistId) { if (away) kept.playlist(playlistId) else null }
-    MusicPlaylistBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = here != null)
+    val page = remember(state, away, kept, playlistId) { shown(state, away, { kept.whole(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, playlistId)) }) { kept.playlist(playlistId) } }
+    MusicPlaylistBody(page.state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = page.onPhone)
 }
 
 /** [onPhone]: the playlist as far as it is kept on the phone, the server away (a line says so; it is not changed from here). */
@@ -346,11 +349,11 @@ fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
-    // The server away: the liked songs that are on the phone (OM-2).
+    // On the phone whole, or the server away: the liked songs that are on the phone (OM-2; see shown).
     val away = rememberMusicAway()
     val kept = rememberKeptLibrary()
-    val here = remember(away, kept) { if (away) kept.liked().takeIf { it.isNotEmpty() } else null }
-    MusicLikedBody(here?.let { Read.Ready(it) } ?: state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = here != null)
+    val page = remember(state, away, kept) { shown(state, away, { kept.whole(app.keptGroups.likedKey()) }) { kept.liked().takeIf { it.isNotEmpty() } } }
+    MusicLikedBody(page.state, bottomInset, onBack, onRetry = { vm.load() }, onPhone = page.onPhone)
 }
 
 @Composable

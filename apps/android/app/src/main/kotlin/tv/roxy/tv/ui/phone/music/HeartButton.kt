@@ -4,9 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -43,5 +40,5 @@ fun HeartButton(kind: String, id: String, loaded: Boolean, name: String, modifie
         modifier = modifier.size(size).clip(CircleShape).clickable(role = Role.Button) { hearts.toggle(kind, id, loaded) }
             .semantics { contentDescription = if (on) "Take the heart from $name" else "Give $name a heart"; selected = on }.testTag("heart"),
         contentAlignment = Alignment.Center,
-    ) { Icon(if (on) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(glyph)) }
+    ) { Icon(if (on) MusicIcons.HeartFull else MusicIcons.Heart, contentDescription = null, tint = if (on) look.accent else look.soft, modifier = Modifier.size(glyph)) }
 }

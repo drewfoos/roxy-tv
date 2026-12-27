@@ -195,30 +195,41 @@ fun MusicColors(seed: Color = LocalMusicSeed.current, content: @Composable () ->
     // Every word of the side is written in the side's own typeface, where the build has it (MusicFont.kt).
     val font = musicFont(LocalContext.current)
     val words = LocalTextStyle.current
-    CompositionLocalProvider(LocalMusicLook provides look, LocalTextStyle provides if (font == null) words else words.copy(fontFamily = font), LocalKeptCover provides rememberKeptCovers(), content = content)
+    CompositionLocalProvider(LocalMusicLook provides look, LocalTextStyle provides if (font == null) words else words.copy(fontFamily = font), content = content)
 }
 
 /**
- * Where a cover is read from with the server away: its copy kept with a kept song (KeptExtras;
- * offline audit OM-4), as a file's address, or null where there is none. Null itself while the
- * server is there: covers come from it then.
+ * Where a picture of a cover is read from: [address], and under it, until that is there,
+ * [under] (null: nothing).
  */
-val LocalKeptCover = androidx.compose.runtime.compositionLocalOf<((String?) -> String?)?> { null }
+data class ArtFrom(val address: String?, val under: String? = null)
 
+/**
+ * The cover named [art] as it is drawn [widthPx] wide. What is on the phone is never waited
+ * for: a kept song's cover came with it (KeptExtras), and is what is drawn, with the server
+ * there too. (Until 2026-12-27 it was drawn with the server away only, so on a slow line the
+ * covers of songs that were on the phone came in one by one.) The name is the picture's own
+ * hash, so the copy is never an older one. A picture larger than the copy (the player's, an
+ * album's banner) is still the server's while it is there, with the copy under it until it
+ * has come.
+ */
+internal fun artFrom(art: String?, widthPx: Int, online: Boolean, kept: (String?) -> java.io.File?, server: (String?, Int) -> String?): ArtFrom {
+    val here = kept(art)?.let { android.net.Uri.fromFile(it).toString() } ?: return ArtFrom(server(art, widthPx))
+    return if (online && widthPx > tv.roxy.tv.music.KEPT_COVER_PX) ArtFrom(server(art, widthPx), under = here) else ArtFrom(here)
+}
+
+/** See [artFrom]. */
 @Composable
-private fun rememberKeptCovers(): ((String?) -> String?)? {
+fun rememberArt(art: String?, widthPx: Int): ArtFrom {
     val app = tv.roxy.tv.RoxyApp.get(LocalContext.current)
-    val online by app.server.online.collectAsStateWithLifecycle()
-    return remember(online) { if (online) null else { art: String? -> app.keptSongs.extras?.cover(art)?.let { android.net.Uri.fromFile(it).toString() } } }
+    // Whether the server is there is asked only where it changes something: every row that is drawn would follow it otherwise.
+    val online = if (widthPx > tv.roxy.tv.music.KEPT_COVER_PX) app.server.online.collectAsStateWithLifecycle().value else true
+    return remember(art, widthPx, online) { artFrom(art, widthPx, online, kept = { app.keptSongs.extras?.cover(it) }, server = app.api.music::artUrl) }
 }
 
-/** The address of the cover named [art] at [widthPx]: the server's, or with the server away its copy kept on the phone where there is one. */
+/** The one address of the cover named [art] at [widthPx], where it is drawn small or blurred. */
 @Composable
-fun artAddress(art: String?, widthPx: Int): String? {
-    val kept = LocalKeptCover.current
-    val music = tv.roxy.tv.RoxyApp.get(LocalContext.current).api.music
-    return remember(art, widthPx, kept) { kept?.invoke(art) ?: music.artUrl(art, widthPx) }
-}
+fun artAddress(art: String?, widthPx: Int): String? = rememberArt(art, widthPx).address
 
 /** A page of the music side: its colours, and the tinted page itself under [content]. */
 @Composable

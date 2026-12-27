@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Favorite
@@ -257,7 +256,7 @@ private fun statIcon(name: String): ImageVector = when (name) {
     "Albums" -> Icons.Outlined.Album
     "Artists" -> Icons.Outlined.Person
     "Genres" -> Icons.Outlined.Category
-    "Playlists" -> Icons.AutoMirrored.Outlined.QueueMusic
+    "Playlists" -> MusicIcons.Playlists
     "Liked songs" -> Icons.Filled.Favorite
     "Songs played" -> Icons.Outlined.History
     "On this phone" -> Icons.Filled.DownloadDone
@@ -319,7 +318,7 @@ val HOME_SECTIONS: List<HomeSection> by lazy {
         HomeSection("d-history", "Discover: from your history", discoverRowIcon("history")), HomeSection("d-because", "Discover: because you listened", discoverRowIcon("because:")),
         HomeSection("d-more", "Discover: more from your artists", discoverRowIcon("more")), HomeSection("d-like", "Discover: artists like yours", discoverRowIcon("like:")),
         HomeSection("explore", "Explore your albums", Icons.Outlined.Album), HomeSection("artists", "Top artists", Icons.Outlined.Person),
-        HomeSection("playlists", "Your playlists", Icons.AutoMirrored.Outlined.QueueMusic),
+        HomeSection("playlists", "Your playlists", MusicIcons.Playlists),
     )
 }
 

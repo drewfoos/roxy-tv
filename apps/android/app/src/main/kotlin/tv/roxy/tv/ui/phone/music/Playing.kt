@@ -8,17 +8,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -135,7 +130,7 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
         PillButton(if (pauses) "Pause" else "Play", if (pauses) MusicIcons.Pause else MusicIcons.Play, filled = true, tag = "page-play") {
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
-        PillButton("Shuffle", Icons.Filled.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
+        PillButton("Shuffle", MusicIcons.Shuffle, filled = false, tag = "page-shuffle") { hands.shuffle(tracks, from) }
         // Before the two lesser ones, which give way to it on a narrower phone (they are in the page's menu; keeping a whole list is the button's alone).
         if (keeps && keep != null) KeepButton(keep, tracks)
         // The reference's row has these two as well: the whole of it after the song that plays, or at the queue's end.
@@ -143,7 +138,7 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
         val toast = LocalToast.current
         val extra = extraButtons(LocalConfiguration.current.screenWidthDp, keep = keeps)
         if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(songsSaid(tracks, "Playing next", " playing next")) }
-        if (extra >= 2) PillButton("Add to queue", Icons.AutoMirrored.Outlined.QueueMusic, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(songsSaid(tracks, "Added to the queue", " added to the queue")) }
+        if (extra >= 2) PillButton("Add to queue", MusicIcons.Queue, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(songsSaid(tracks, "Added to the queue", " added to the queue")) }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.
         more?.invoke()
     }

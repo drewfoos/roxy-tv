@@ -251,11 +251,11 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicMobileQuality: StateFlow<String> get() = _musicMobileQuality
     private val _musicMobileQuality: MutableStateFlow<String>
 
-    /** The open player's background (ui/phone/music/Backdrop.kt): "cover", "mesh" or "off". */
+    /** The open player's background (ui/phone/music/Backdrop.kt, BACKDROPS), [BACKDROP_AT_FIRST] until one is chosen. */
     val musicBackdrop: StateFlow<String> get() = _musicBackdrop
     private val _musicBackdrop: MutableStateFlow<String>
 
-    /** Whether that background moves with the music. */
+    /** Whether that background moves with the music: it does until it is told not to. */
     val musicBackdropMoves: StateFlow<Boolean> get() = _musicBackdropMoves
     private val _musicBackdropMoves: MutableStateFlow<Boolean>
 
@@ -401,7 +401,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _musicLevelling = MutableStateFlow(tv.roxy.tv.music.levellingMode(seed[KEY_MUSIC_LEVELLING_MODE], seed[KEY_MUSIC_LEVELLING]))
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
         _musicMobileQuality = MutableStateFlow(tv.roxy.tv.music.songQuality(seed[KEY_MUSIC_MOBILE_QUALITY]))
-        _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: "cover")
+        _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: BACKDROP_AT_FIRST)
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _musicVisualisers = MutableStateFlow(seed[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST)
@@ -422,7 +422,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
                 _musicLevelling.value = tv.roxy.tv.music.levellingMode(p[KEY_MUSIC_LEVELLING_MODE], p[KEY_MUSIC_LEVELLING])
                 _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
                 _musicMobileQuality.value = tv.roxy.tv.music.songQuality(p[KEY_MUSIC_MOBILE_QUALITY])
-                _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: "cover"
+                _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: BACKDROP_AT_FIRST
                 _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
                 _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
                 _musicVisualisers.value = p[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST
@@ -763,6 +763,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_MUSIC_VISUALISERS = androidx.datastore.preferences.core.stringSetPreferencesKey("music_visualisers")
         val VISUALISERS_AT_FIRST = setOf("rings", "burst", "particles")
+        /** The open player's background until one is chosen: rising discs of light in the cover's colours (the owner, 2026-12-27; the blurred cover before). */
+        val BACKDROP_AT_FIRST = "bokeh"
         val KEY_MUSIC_THEME_BEHIND = stringPreferencesKey("music_theme_behind")
         val KEY_MUSIC_THEME_OVER = stringPreferencesKey("music_theme_over")
         val KEY_MUSIC_THEMES_ANNOUNCED = androidx.datastore.preferences.core.stringSetPreferencesKey("music_themes_announced")
