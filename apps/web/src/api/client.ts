@@ -501,11 +501,12 @@ export const api = {
   streamUrl: (sourceId: string, mediaToken: string, playerView = false) => `/v1/stream/${sourceId}?mt=${mediaToken}${playerView ? '&attachments=apart' : ''}`,
   /**
    * The source re-encoded to H.264 at a height and bitrate with one browser-safe audio
-   * track, timestamps from zero at startSec (web=1). [mp4]: as fragmented MP4 rather than
+   * track, timestamps from zero at startSec (web=1). [to]: see player/quality.ts; light: for
+   * a slow line, made by the server's processor. [mp4]: as fragmented MP4 rather than
    * Matroska (see prefersMp4 in player/stream.ts).
    */
-  transcodeUrl: (sourceId: string, height: number, kbps: number, audioIndex: number | null, startSec: number, mediaToken: string, mp4 = false) =>
-    `/v1/sources/${sourceId}/transcode?height=${height}&bitrate=${kbps}&start=${startSec.toFixed(3)}&web=1${audioIndex != null ? `&audio=${audioIndex}` : ''}${mp4 ? '&container=mp4' : ''}&mt=${mediaToken}`,
+  transcodeUrl: (sourceId: string, to: { height: number; kbps: number; light: boolean }, audioIndex: number | null, startSec: number, mediaToken: string, mp4 = false) =>
+    `/v1/sources/${sourceId}/transcode?height=${to.height}&bitrate=${to.kbps}&start=${startSec.toFixed(3)}&web=1${to.light ? '&light=1' : ''}${audioIndex != null ? `&audio=${audioIndex}` : ''}${mp4 ? '&container=mp4' : ''}&mt=${mediaToken}`,
   /**
    * The video copied with one audio track (by stream index), from startSec. Its zero is
    * the keyframe the seek lands on, up to a GOP before startSec: remuxStart says where.

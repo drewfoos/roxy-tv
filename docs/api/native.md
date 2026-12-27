@@ -178,7 +178,7 @@ It is absent for bitmap subtitles and for tracks too short to classify.
 | GET | `/v1/subtitles/fallback-font?script=` | a font for the letters a renderer with only its own fonts lacks (the web's libass), by script: `cjk` (Chinese, Japanese, Korean; the default when no `script` is given), `arab` (Arabic), `thai` (Thai). Its family name is in `X-Roxy-Font-Family`. 404 when the server has none for the script, 400 for a script it does not know. The image has Droid Sans Fallback, Noto Sans Arabic UI and Noto Sans Thai UI |
 | GET | `/v1/subtitles/stand-ins` | the fonts the server stands in for families a styled subtitle names and its file does not carry (the app's fontconfig aliases are the same table): `{"generic": "Liberation Sans", "standIns": [{"family": "Liberation Serif", "for": ["times new roman", "times", "serif", "georgia", "cambria"], "faces": ["regular", "bold", "italic", "boldItalic"]}, …]}`, only what this server has (a family without its regular face is left out); `generic` stands in for every family not named (absent when the server lacks it). The image has Liberation Sans, Serif and Mono, Carlito, DejaVu Sans and Wine's Tahoma, and as themselves the families the app has fonts of its own for: Roboto (its Thin, Light, Medium and Black each a family of its own, as Android finds them by full name) and the app's own Lato, Cabin, Open Sans and Open Sans SemiBold |
 | GET | `/v1/subtitles/stand-in-font?family=&face=` | one face of a stand-in (`face`: `regular`, the default, `bold`, `italic`, `boldItalic`), its family in `X-Roxy-Font-Family`. 404 when the server does not have that face, 400 for a family or face not in its table |
-| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `attachments=apart`: no attachments in it (the player has the fonts from `/fonts` below, as for the file itself). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and counts time from `start` (see "A browser stream's clock"); with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
+| GET | `/v1/sources/{id}/transcode?height=&bitrate=&start=` | the source re-encoded, as a Matroska stream (see Transcoding). `light=1`: for a slow or a metered connection (see "Light streams" there). `attachments=apart`: no attachments in it (the player has the fonts from `/fonts` below, as for the file itself). `web=1` (Roxy Web) carries one audio track (`audio=<stream index>`, else the first) in a browser codec, no subtitles, and counts time from `start` (see "A browser stream's clock"); with `web=1`, `container=mp4` sends fragmented MP4 instead of Matroska (see "Streams for browsers"). |
 | GET | `/v1/sources/{id}/remux?audio=&start=` | the video copied untouched with one audio track (`audio` = the track's stream index; AC3, E-AC3, DTS, TrueHD and PCM become AAC, the rest are copied), as Matroska with a clock of its own (see "A browser stream's clock"). For browsers, which cannot switch MKV audio tracks or decode those codecs. `container=mp4` sends fragmented MP4 instead (see "Streams for browsers"). Eight at a time, then 503. |
 
 ### The player's view of a Matroska file: `attachments=apart`
@@ -251,6 +251,15 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   software one once at start, and a picture the hardware cannot encode at least 1.5 times
   faster than it plays goes to the CPU when that is the quicker of the two (1440p of a 4K
   film on a small GPU). Now Playing shows the encoder each stream got.
+- **Light streams** (`light=1`): a small rate for the picture's size (1080p at 2 Mb/s), for a
+  slow or a metered connection. The CPU makes them wherever it is quick enough (at least
+  three times faster than the film plays, by the speed measured at start), whatever the
+  graphics card can do: x264 spends what a picture needs and looks better at these rates,
+  where a card's encoder fills the rate it is given. Measured
+  on eight films and shows (SSIM against the file), 1080p from the CPU at 2 Mb/s for the
+  whole stream came within 0.008 of the card's 720p at 4.3, and 720p at 1.2 Mb/s within
+  0.002 of the card's 480p at 1.65 or above it. On a server whose CPU is too slow for it
+  the card makes the same rate, and a server from before the query ignores it and does so.
 - Timestamps keep the file's clock (`-copyts`): the first frame of a stream started at
   300 s is at 300 s. Players set mpv `rebase-start-time=no` and take the duration from the
   source (`durationMs`), since the stream has none.
@@ -259,8 +268,9 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
 - Audio: every track stays (dub/sub switching is instant). At 720p and above, compact
   tracks (AAC, AC3, E-AC3, Opus, MP3 up to 640 kb/s) are copied, so 5.1 and soundbar
   passthrough survive; FLAC, TrueHD, DTS and PCM become AAC (5.1 at 384 kb/s, or stereo
-  at 160 kb/s). At 480p-class settings (height 480 or less, or under 2.5 Mb/s) every
-  track is stereo AAC at 128 kb/s. A track folded to fewer channels (5.1 or more made
+  at 160 kb/s). At 480p-class settings (height 480 or less, or under 2.5 Mb/s: every
+  light stream) every track is stereo AAC at 128 kb/s, and `bitrate` is the whole stream's:
+  the sound comes out of it. A track folded to fewer channels (5.1 or more made
   stereo, 7.1 made 5.1) ends in a limiter at -1 dBFS: the fold sums channels, and its
   peaks went past full scale.
 - HDR sources are tone-mapped to SDR (`tonemapx`) when the build has the filter.
@@ -288,10 +298,17 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
   test (at start, or later) is tried again every 10 minutes while its device is there.
 - Starts are counted per device: 30 at once, then one a second. Past that the answer is
   `429` with `Retry-After`; a player that seeks about stays far under it.
-- The apps offer 4K (40 Mb/s), 1440p (16), 1080p (8), 720p (4) and 480p (1.5), listing
-  only the ones below the file's own resolution; the file itself is shown as its
-  resolution ("1080p", "4K"). A default per network (Wi-Fi, mobile data) lives in the
-  app's settings and is skipped for a file whose bitrate is already below it.
+- The apps and the web offer 4K (`bitrate` 40000), 1440p (16000) and 1080p (8000), and as
+  light streams 1080p light (2000), 720p (1200) and 480p (600), each named with the most it
+  takes. The file itself is shown as its resolution and what it takes ("1080p, 6.5 Mbit/s":
+  `size` over `durationMs`). Listed is only what is at least a fifth lighter than the file:
+  the full ones for a picture smaller than the file's, the light ones up to its own size,
+  held to a lower rate for a light file (down to 0.7 of their own). (720p took 4.3 Mb/s
+  before: more than the file itself for four of five 1080p files of a real library.)
+- A default (in the app one for Wi-Fi and one for mobile data) and a pick made on an
+  earlier episode mean "no more than this": a file that takes no more plays as it is.
+- On a connection too slow for the stream the app goes, once, to the best quality that fits
+  what it measured the connection to bring, not down the list one by one.
 - `GET /v1/system/transcoding` -> `{encoder, ffmpeg, fenced}`: the encoder in use (`nvenc`,
   `qsv`, `vaapi`, `amf` or `software`), ffmpeg's version (signed in only: the public
   `/v1/system/info` does not give it), and whether ffmpeg runs inside the fence.

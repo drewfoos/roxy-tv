@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseStream, classHeight, CUT_SLACK_SEC, decodeErrorIsCut, fallbackStep, isMatroska, MAX_REOPENS, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, QUALITY_STEPS, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resolutionLabel, resumeFrom, smallerSteps, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { chooseStream, CUT_SLACK_SEC, decodeErrorIsCut, isMatroska, MAX_REOPENS, opensAsIs, prefersMp4, RECOVERED_AFTER_SEC, ReopenBudget, reopenAt, resumeFrom, StreamClock, streamEnded, type Mode } from './stream'
 
 const aac = { index: 1, codec: 'aac' }
 const ac3 = { index: 1, codec: 'AC3' }
@@ -93,108 +93,6 @@ describe('prefersMp4', () => {
   })
   it('knows a Matroska file by the container the server names', () => {
     expect([isMatroska('mkv'), isMatroska('MKV'), isMatroska('webm'), isMatroska('mp4'), isMatroska(undefined)]).toEqual([true, true, false, false, false])
-  })
-})
-
-// The quality saved in Preferences is for saving data: it must not re-encode a file that
-// is already that small. It used to: "1080p" turned every 1080p file into a transcode.
-describe('startQuality', () => {
-  it('plays a file no taller than the preference as it is', () => {
-    expect(startQuality(1080, 1080)).toBe('original')
-    expect(startQuality(1080, 720)).toBe('original')
-    expect(startQuality(720, 480)).toBe('original')
-    expect(startQuality(480, 480)).toBe('original')
-  })
-  it('counts a file a few lines taller as that size (the gear menu does not offer it either)', () => {
-    expect(startQuality(1080, 1088)).toBe('original')
-    expect(startQuality(720, 760)).toBe('original') // 720 >= 760 * 0.94
-    expect(startQuality(720, 800)).toBe(720)
-  })
-  it('lowers a taller file', () => {
-    expect(startQuality(1080, 2160)).toBe(1080)
-    expect(startQuality(720, 1080)).toBe(720)
-    expect(startQuality(480, 1080)).toBe(480)
-  })
-  it('keeps the preference when the height is unknown', () => {
-    expect(startQuality(720, 0)).toBe(720)
-  })
-  // The web knew nothing above 1080p: a saved 1440p played a 4K file as it is.
-  it('lowers a 4K file to 1440p, and a larger one to 4K', () => {
-    expect(startQuality(1440, 2160)).toBe(1440)
-    expect(startQuality(2160, 4320)).toBe(2160)
-  })
-  it('plays a file no larger than 4K or 1440p as it is', () => {
-    expect(startQuality('original', 2160)).toBe('original')
-    expect(startQuality(2160, 2160)).toBe('original')
-    expect(startQuality(2160, 1080)).toBe('original')
-    expect(startQuality(1440, 1440)).toBe('original')
-    expect(startQuality(1440, 1080)).toBe('original')
-  })
-  it('takes a size that is not offered as the file itself', () => {
-    expect(startQuality(900, 2160)).toBe('original')
-    expect(startQuality(4320, 4320)).toBe('original')
-  })
-})
-
-// A film wider than 16:9 has fewer lines than its size's name says: 3840 x 1604 is 4K. By
-// height alone it read as "1604p" and was offered nothing between itself and 1080p.
-describe('classHeight', () => {
-  it('is the height of a 16:9 picture of that width for wide films', () => {
-    expect(classHeight(3840, 1604)).toBe(2160)
-    expect(classHeight(1920, 802)).toBe(1080)
-    expect(classHeight(1920, 1038)).toBe(1080)
-    expect(classHeight(2560, 1072)).toBe(1440)
-  })
-  it('is the height itself for 16:9 and narrower pictures', () => {
-    expect(classHeight(1920, 1080)).toBe(1080)
-    expect(classHeight(1440, 1080)).toBe(1080)
-    expect(classHeight(960, 720)).toBe(720)
-  })
-  it('is the height when the width is not known, and 0 when nothing is', () => {
-    expect(classHeight(undefined, 1080)).toBe(1080)
-    expect(classHeight(0, 720)).toBe(720)
-    expect(classHeight(1920, undefined)).toBe(0)
-    expect(classHeight(undefined, undefined)).toBe(0)
-  })
-})
-
-describe('resolutionLabel', () => {
-  it('names a size as people do', () => {
-    expect(resolutionLabel(2160)).toBe('4K')
-    expect(resolutionLabel(4320)).toBe('8K')
-    expect(resolutionLabel(1440)).toBe('1440p')
-    expect(resolutionLabel(1080)).toBe('1080p')
-    expect(resolutionLabel(480)).toBe('480p')
-  })
-  it('counts a few lines short as that size', () => {
-    expect(resolutionLabel(1038)).toBe('1080p')
-    expect(resolutionLabel(2076)).toBe('4K')
-  })
-  it('says the lines for a size with no name, and nothing for none', () => {
-    expect(resolutionLabel(240)).toBe('240p')
-    expect(resolutionLabel(0)).toBe('')
-  })
-})
-
-describe('smallerSteps', () => {
-  it('offers a 4K file 1440p and everything under it, not 4K again', () => {
-    expect(smallerSteps(2160)).toEqual([1440, 1080, 720, 480])
-    expect(smallerSteps(classHeight(3840, 1604))).toEqual([1440, 1080, 720, 480])
-  })
-  it('offers a 1080p file 720p and 480p', () => {
-    expect(smallerSteps(1080)).toEqual([720, 480])
-    expect(smallerSteps(classHeight(1920, 802))).toEqual([720, 480])
-  })
-  it('does not offer a size a few lines under the file as a conversion', () => {
-    expect(smallerSteps(1088)).toEqual([720, 480])
-    expect(smallerSteps(760)).toEqual([480])
-  })
-  it('offers everything when the size is not known, and 4K only above 4K', () => {
-    expect(smallerSteps(0)).toEqual([...QUALITY_STEPS])
-    expect(smallerSteps(4320)).toEqual([2160, 1440, 1080, 720, 480])
-  })
-  it('asks for the bitrates the apps ask for', () => {
-    expect(QUALITY_KBPS).toEqual({ 2160: 40000, 1440: 16000, 1080: 8000, 720: 4000, 480: 1500 })
   })
 })
 
@@ -370,37 +268,6 @@ describe('ReopenBudget', () => {
     expect(tryReopen(b, 200)).toBeNull()
     b.reset()
     expect(tryReopen(b, 10)).toBe(10)
-  })
-})
-
-// A file the browser has no decoder for (HEVC in a browser without one, 10-bit H.264) is
-// played as a conversion of its own size.
-describe('a file this browser cannot play', () => {
-  it('is converted at its own size, 1440p at most', () => {
-    expect(fallbackStep(2160)).toBe(1440)
-    expect(fallbackStep(classHeight(3840, 1604))).toBe(1440)
-    expect(fallbackStep(1440)).toBe(1440)
-    expect(fallbackStep(1080)).toBe(1080)
-    expect(fallbackStep(1038)).toBe(1080)
-    expect(fallbackStep(classHeight(1920, 802))).toBe(1080)
-    expect(fallbackStep(720)).toBe(720)
-    expect(fallbackStep(576)).toBe(480)
-    expect(fallbackStep(360)).toBe(480)
-    expect(fallbackStep(0)).toBe(1080)
-  })
-  it('opens that conversion in place of "the file itself", and a picked size as picked', () => {
-    expect(playedQuality('original', false, 2160)).toBe(1440)
-    expect(playedQuality('original', false, 1080)).toBe(1080)
-    expect(playedQuality(720, false, 1080)).toBe(720)
-    expect(playedQuality('original', true, 2160)).toBe('original')
-    expect(playedQuality(1080, true, 2160)).toBe(1080)
-  })
-  it('is not offered as itself: the stand-in comes first, then the smaller sizes', () => {
-    expect(offeredQualities(false, 2160)).toEqual([1440, 1080, 720, 480])
-    expect(offeredQualities(false, 1080)).toEqual([1080, 720, 480])
-    expect(offeredQualities(false, 480)).toEqual([480])
-    expect(offeredQualities(true, 2160)).toEqual(['original', 1440, 1080, 720, 480])
-    expect(offeredQualities(true, 1080)).toEqual(['original', 720, 480])
   })
 })
 

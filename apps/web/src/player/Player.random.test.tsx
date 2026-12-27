@@ -71,9 +71,9 @@ async function run(seed: number) {
   const wanted = () => {
     const f = film()
     // (A file the browser could not open though the server sends it goes on as a conversion.)
-    const asIs = has.quality === 'original' && !(unopened && f.src.includes('/transcode?height=1080&'))
+    const asIs = has.quality === 'original' && !(unopened && f.src.includes('/transcode?height=1080&light=false&'))
     const remux = asIs && (has.audio === 2 || has.codec !== 'aac')
-    const kind = !asIs ? `/transcode?height=${has.quality === 'original' ? 1080 : has.quality.replace('p', '')}&` : remux ? '/remux?' : '/v1/stream/'
+    const kind = !asIs ? `/transcode?height=${has.quality === 'original' ? '1080&light=false' : parseInt(has.quality) + '&light=true'}&` : remux ? '/remux?' : '/v1/stream/'
     expect(f.src, 'the stream that is asked for').toContain(kind)
     expect(f.src, 'whose stream').toContain('src-' + has.id)
     if (kind !== '/v1/stream/') expect(f.src, 'its sound').toContain(`audio=${has.audio}`)
@@ -140,7 +140,7 @@ async function run(seed: number) {
       })
     }],
     [2, () => {
-      const q = d.of(['Original', '720p', '480p'])
+      const q = d.of(['Original', '1080p light', '720p', '480p'])
       return go(`quality ${q}`, async () => {
         // (A file that turned out not to open is offered as a conversion at full size instead.)
         const whole = unopened && q === 'Original' ? '1080p' : q

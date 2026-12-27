@@ -7,10 +7,11 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconChevronRight, IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { chooseStream, classHeight, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, offeredQualities, opensAsIs, playedQuality, prefersMp4, QUALITY_KBPS, ReopenBudget, resumeFrom, seeksWithin, startQuality, StreamClock, streamEnded, type Mode } from './stream'
+import { classHeight, fileKbps, played, qualityRows, type Quality } from './quality'
+import { chooseStream, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, opensAsIs, prefersMp4, ReopenBudget, resumeFrom, seeksWithin, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { chapterAt, chaptersOf, chapterStep, type ChapterMark } from './chapters'
-import { ChaptersPanel, SettingsPanel, SpeedPanel, TracksPanel, type Quality } from './PlayerPanels'
+import { ChaptersPanel, SettingsPanel, SpeedPanel, TracksPanel } from './PlayerPanels'
 import { SeekBar } from './SeekBar'
 import { createSubtitleRenderer, type SubtitleRenderer } from './subtitles'
 import { clampDelay, delayLabel, savedSubDelay, saveSubDelay, SUB_DELAY_STEP } from './subOffset'
@@ -290,20 +291,22 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const rateRef = useRef(1) // read by a load when its stream is asked for
   const [visible, setVisible] = useState(true)
   const [menu, setMenu] = useState<'none' | 'chapters' | 'tracks' | 'quality' | 'speed'>('none')
-  // Account > Preferences sets the defaults; the gear menu overrides them. The saved
-  // quality is weighed against each file (startQuality; again in the start effect, since
-  // the next episode may be another size); one picked in the menu is kept as picked.
+  // Account > Preferences sets the defaults; the gear menu overrides them. What was chosen
+  // is weighed against each file (`played`: a file that takes no more than that plays as it
+  // is), but for a pick on the very episode it was made on, which is played as picked.
   // The file's size is named by its class (a 3840 x 1604 film is 4K, not "1604p").
   const srcVideo = source?.streams?.find((s) => s.type === 'video')
   const srcHeight = classHeight(srcVideo?.width, srcVideo?.height)
-  const [quality, setQuality] = useState<Quality>(() => startQuality(prefs.get().quality, srcHeight))
-  const qualityFromPrefs = useRef(true)
+  const srcKbps = fileKbps(source)
+  /** What was chosen, and on which item it was picked (null: it is Preferences'). */
+  const [wish, setWish] = useState<{ quality: Quality; on: string | null }>(() => ({ quality: prefs.get().quality, on: null }))
+  const conversionOf = (w: typeof wish, ok: boolean) => played(w.quality, w.on === null ? 'prefs' : w.on === item.id ? 'now' : 'before', ok, srcHeight, srcKbps)
   const [autoplay, setAutoplay] = useState(() => prefs.get().autoplay)
   useEffect(() => {
     autoplayRef.current = autoplay
     if (prefs.get().autoplay !== autoplay) prefs.set({ autoplay })
   }, [autoplay])
-  const qualityRef = useRef<Quality>(quality)
+  const wishRef = useRef(wish)
   // Whether this browser plays the file's video as it is (asked before each file starts,
   // see canPlay). When it cannot, "the file itself" is played as a conversion.
   const [playable, setPlayable] = useState(true)
@@ -503,12 +506,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       }
       const first = audioTracks[0]
       const chosen = audioTracks.find((t) => t.index === audio) ?? first
-      const q = playedQuality(qualityRef.current, playableRef.current, srcHeight)
+      const conversion = conversionOf(wishRef.current, playableRef.current)
       // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
       // file is remuxed for them rather than played as it is (see prefersMp4); a container
       // no browser opens (a TS recording, AVI, FLV) is remuxed for every one (opensAsIs).
       const mp4 = prefersMp4(navigator.userAgent)
-      const kind = chooseStream(q, audioTracks, audio, opensAsIs(source.container, mp4))
+      const kind = chooseStream(conversion?.height ?? 'original', audioTracks, audio, opensAsIs(source.container, mp4))
       const direct = kind === 'direct'
       const give = (src: string, at = 0) => {
         v.src = src
@@ -523,9 +526,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         clock.current.reset(v)
       }
       if (!direct) opening.current = null // (what the server makes begins where it was asked to: see absTime)
-      if (q !== 'original') {
+      if (conversion) {
         modeRef.current = { kind: 'server', audio: chosen?.index ?? null, offset: startSec }
-        give(api.transcodeUrl(source.id, q, QUALITY_KBPS[q], chosen?.index ?? null, startSec, tokenRef.current, mp4))
+        give(api.transcodeUrl(source.id, conversion, chosen?.index ?? null, startSec, tokenRef.current, mp4))
         subsRef.current?.setOffset(startSec)
       } else if (direct) {
         modeRef.current = { kind: 'direct' }
@@ -782,9 +785,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     setTracksOf(item.id)
     ownTracks.current = { audio: tracks.ownAudio, sub: tracks.ownSub }
     skipped.current.clear()
-    if (qualityFromPrefs.current) {
-      qualityRef.current = startQuality(prefs.get().quality, srcHeight)
-      setQuality(qualityRef.current)
+    if (wishRef.current.on === null) {
+      wishRef.current = { quality: prefs.get().quality, on: null }
+      setWish(wishRef.current)
     }
     setSkip(null)
     // Asked first: a file this browser has no decoder for starts as a conversion, not as
@@ -1031,7 +1034,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // up on it), played as it is or remuxed (its sound rewritten, the picture as it is):
     // once per file, go on as a conversion from where it was. A remux used to stop with
     // "The video could not be decoded", where the server's conversion carries on.
-    const ownPicture = () => modeRef.current.kind === 'direct' || playedQuality(qualityRef.current, playableRef.current, srcHeight) === 'original'
+    const ownPicture = () => modeRef.current.kind === 'direct' || !conversionOf(wishRef.current, playableRef.current)
     const convertInstead = (): boolean => {
       if (!ownPicture() || !playableRef.current) return false
       playableRef.current = false
@@ -1324,14 +1327,13 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     lastReport.current = 0
   }
   const changeQuality = (q: Quality) => {
-    qualityFromPrefs.current = false
-    qualityRef.current = q
-    setQuality(q)
+    wishRef.current = { quality: q, on: item.id }
+    setWish(wishRef.current)
     setMenu('none')
     reopens.current.reset() // a new stream the viewer asked for: a fresh start
     if (!resumeWhenBack.current) reload(absTime(), audioIndex)
   }
-  const qualities: Quality[] = offeredQualities(playable, srcHeight)
+  const converted = conversionOf(wish, playable)
   const changeSub = (idx: number | null) => {
     ownTracks.current.sub = true
     setSubIndex(idx)
@@ -1460,7 +1462,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
               <IconSettings size={26} />
             </button>
             {menu === 'quality' && (
-              <SettingsPanel autoplay={autoplay} onAutoplay={() => setAutoplay((a) => !a)} qualities={qualities} quality={playedQuality(quality, playable, srcHeight)} srcHeight={srcHeight} onQuality={changeQuality} playable={playable} />
+              <SettingsPanel autoplay={autoplay} onAutoplay={() => setAutoplay((a) => !a)} rows={qualityRows(playable, srcHeight, srcKbps, converted)} quality={converted?.id ?? 'original'} onQuality={changeQuality} />
             )}
           </div>
           <button className="controls__btn" onClick={toggleFullscreen} aria-label="Fullscreen">

@@ -122,8 +122,8 @@ describe('prefs: the saved video quality', () => {
   it('reads a height saved as text as that height', async () => {
     localStorage.setItem('roxy.prefs', JSON.stringify({ quality: '720' }))
     expect((await load()).quality).toBe(720)
-    const { startQuality } = await import('../player/stream')
-    expect(startQuality((await load()).quality, 1080)).toBe(720)
+    const { played } = await import('../player/quality')
+    expect(played((await load()).quality, 'prefs', true, 1080, 6500)?.id).toBe(720)
   })
   it('reads nothing, or something that is not a choice, as Best', async () => {
     for (const saved of [null, 'NaN', 999, '72p', {}, '']) {
@@ -150,18 +150,17 @@ describe('prefs: the qualities offered', () => {
   it("are the ones the player's own menu has", async () => {
     vi.resetModules()
     const { QUALITY_PREFS } = await import('./prefs')
-    const { QUALITY_STEPS, QUALITY_KBPS } = await import('../player/stream')
-    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', 2160, 1440, 1080, 720, 480])
-    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', ...QUALITY_STEPS])
-    for (const step of QUALITY_STEPS) expect(QUALITY_KBPS[step], String(step)).toBeGreaterThan(0)
+    const { CONVERSIONS } = await import('../player/quality')
+    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', 2160, 1440, 1080, '1080-light', 720, 480])
+    expect(QUALITY_PREFS.map((q) => q.id)).toEqual(['original', ...CONVERSIONS.map((c) => c.id)])
   })
-  it('names them as the apps do', async () => {
+  it('names them as the apps do, with what each takes at most', async () => {
     vi.resetModules()
     const { QUALITY_PREFS } = await import('./prefs')
-    expect(QUALITY_PREFS.map((q) => q.label)).toEqual(['Best (the file as it is)', '4K', '1440p', '1080p', '720p', '480p'])
+    expect(QUALITY_PREFS.map((q) => q.label)).toEqual(['Best (the file as it is)', '4K, up to 40 Mbit/s', '1440p, up to 16 Mbit/s', '1080p, up to 8.3 Mbit/s', '1080p light, up to 2 Mbit/s', '720p, up to 1.2 Mbit/s', '480p, up to 0.6 Mbit/s'])
   })
-  it('keeps a saved 4K or 1440p', async () => {
-    for (const [saved, want] of [[2160, 2160], [1440, 1440], ['2160', 2160], ['1440', 1440]] as const) {
+  it('keeps a saved 4K, 1440p or 1080p light', async () => {
+    for (const [saved, want] of [[2160, 2160], [1440, 1440], ['2160', 2160], ['1440', 1440], ['1080-light', '1080-light']] as const) {
       localStorage.setItem('roxy.prefs', JSON.stringify({ quality: saved }))
       expect((await load()).quality, String(saved)).toBe(want)
     }

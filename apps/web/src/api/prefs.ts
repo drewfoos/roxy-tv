@@ -2,11 +2,12 @@
 // set in its DataStore; neither syncs to the server). One listener set so pages and the
 // player re-render on change, and a one-time migration of the old `roxy.autoplay` key.
 import { useSyncExternalStore } from 'react'
+import { CONVERSIONS, rateLabel, streamKbps, type Quality } from '../player/quality'
 import { session } from './session'
 
 export type SubMode = 'signs' | 'foreign' | 'full' | 'none'
-/** The qualities the web player can be given (its own menu and the apps offer the same): the file as it is, or a conversion down to that size. */
-export type QualityPref = 'original' | 2160 | 1440 | 1080 | 720 | 480
+/** The qualities the web player can be given (its own menu and the apps offer the same): the file as it is, or a conversion lighter than it. */
+export type QualityPref = Quality
 
 export interface Prefs {
   /** ISO 639-2 of the audio to pick when a title has more than one. */
@@ -32,13 +33,9 @@ export const SUB_MODES: { id: SubMode; label: string; hint: string }[] = [
 
 export const QUALITY_PREFS: { id: QualityPref; label: string }[] = [
   { id: 'original', label: 'Best (the file as it is)' },
-  // A size is a ceiling: a file no larger than it plays as it is (the player's
-  // startQuality), so 4K and 1440p change something for files larger than that only.
-  { id: 2160, label: '4K' },
-  { id: 1440, label: '1440p' },
-  { id: 1080, label: '1080p' },
-  { id: 720, label: '720p' },
-  { id: 480, label: '480p' },
+  // A ceiling: a file that takes no more of the line plays as it is (the player's `played`),
+  // so 4K and 1440p change something for very heavy files only.
+  ...CONVERSIONS.map((c) => ({ id: c.id, label: `${c.label}, up to ${rateLabel(streamKbps(c))}` })),
 ]
 
 export const SKIP_WINDOWS: { id: number; label: string }[] = [
@@ -56,8 +53,8 @@ export const SKIP_WINDOWS: { id: number; label: string }[] = [
  * height as nothing (null): both are read as what was meant.
  */
 export function qualityPref(saved: unknown): QualityPref {
-  const n = typeof saved === 'number' ? saved : typeof saved === 'string' && /^\d+$/.test(saved) ? Number(saved) : NaN
-  return QUALITY_PREFS.find((q) => q.id === n)?.id ?? 'original'
+  if (typeof saved !== 'number' && typeof saved !== 'string') return 'original'
+  return QUALITY_PREFS.find((q) => String(q.id) === String(saved))?.id ?? 'original'
 }
 
 // KEY alone is the set this browser had before each profile got its own

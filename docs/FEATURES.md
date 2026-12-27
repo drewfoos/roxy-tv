@@ -243,8 +243,10 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   cannot take encoded to Dolby Digital once; at another speed the sound is decoded instead;
   a refused stream is opened again at once, a soundbar switched off and on gets its sound
   back by itself, and a pause keeps what was queued.
-- Connections: a Quality menu (Original, 1080p, 720p, 480p) switches to a server conversion,
-  and the player steps down one quality on a link too slow for the stream; it follows the
+- Connections: a Quality menu (the file itself, or a conversion lighter than it: 1080p light
+  at 2 Mbit/s, 720p at 1.2, 480p at 0.6, larger ones for 4K films), each with what it takes
+  of the line; on a link too slow for the stream the player goes to the best one that fits
+  what the link brings; it follows the
   server between its addresses (home network, Tailscale) mid-episode; it pauses at the
   position while the server is away and carries on when it is back.
 - Files it cannot play as they are: native HDR that will not open plays on the normal

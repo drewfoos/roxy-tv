@@ -319,7 +319,8 @@ drives it for both layouts.
 - Audio passthrough (AC3, E-AC3, DTS, TrueHD) when the TV or soundbar takes it; display
   refresh-rate switching to the video's frame rate; optional frame blending
   ("Smooth motion").
-- Quality menu: Original (direct play) or a server transcode at 1080p, 720p or 480p.
+- Quality menu: Original (direct play) or a server transcode lighter than the file, each with
+  its rate (`player/Quality.kt` and the web's `player/quality.ts`: the same rules).
 - Phone extras: the player as a layer over the pages (open over the app, or docked as a
   small floating picture while the app is used), picture-in-picture, downloads for
   offline viewing (progress is queued and replayed when the server is reachable again).

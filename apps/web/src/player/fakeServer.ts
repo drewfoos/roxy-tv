@@ -40,7 +40,7 @@ export const api = {
   mediaToken: (id: string) => ask('token ' + id, () => ({ token: 'tok' + ++server.tokens })),
   streamUrl: (id: string, mt: string) => `/v1/stream/${id}?mt=${mt}`,
   remuxUrl: (id: string, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}&mt=${mt}`,
-  transcodeUrl: (id: string, height: number, _kbps: number, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/transcode?height=${height}&start=${start}&audio=${audio}&mt=${mt}`,
+  transcodeUrl: (id: string, to: { height: number; light: boolean }, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/transcode?height=${to.height}&light=${to.light}&start=${start}&audio=${audio}&mt=${mt}`,
   remuxStart: (_id: string, start: number) => ask('zero ' + start, () => keyframe(start)),
   progress: (item: string, ms: number, audio?: number, _sub?: number, _age?: number, _source?: string, _length?: number, state?: string) => {
     const it = `${item} ${ms}`

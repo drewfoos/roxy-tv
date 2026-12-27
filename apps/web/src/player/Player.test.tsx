@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
   mediaToken: vi.fn(async () => ({ token: 'tok' })),
   streamUrl: (id: string, _mt?: string, playerView?: boolean) => `/v1/stream/${id}${playerView ? '?attachments=apart' : ''}`,
   remuxUrl: (id: string, audio: number | null, start: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}${mp4 ? '&container=mp4' : ''}`,
-  transcodeUrl: (id: string, height: number, _kbps?: number, _audio?: number | null, _start?: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/transcode?h=${height}${mp4 ? '&container=mp4' : ''}`,
+  transcodeUrl: (id: string, to: { height: number; light: boolean }, _audio?: number | null, _start?: number, _mt?: string, mp4?: boolean) => `/v1/sources/${id}/transcode?h=${to.height}${to.light ? '&light=1' : ''}${mp4 ? '&container=mp4' : ''}`,
   remuxStart: vi.fn(async (_id: string, start: number) => start),
   progress: vi.fn(async (..._args: unknown[]) => undefined),
   playState: vi.fn(async (..._args: unknown[]) => undefined),
@@ -613,9 +613,11 @@ describe('Player', () => {
   // 1080p file (and upscaled nothing but still transcoded a 720p one), and the gear menu,
   // which lists only sizes below the file's, then had no row ticked.
   describe('the quality from Preferences', () => {
-    const tall = (id: string, height: number): Item => {
+    /** [kbps]: what the file takes; not known when left out. */
+    const tall = (id: string, height: number, kbps = 0): Item => {
       const it = item(id, 'aac')
       it.mediaSources![0].streams![0].height = height
+      if (kbps) it.mediaSources![0].size = (kbps * DURATION * 1000) / 8
       return it
     }
     const click = (el: Element | null | undefined) => act(() => { (el as HTMLElement).click() })
@@ -641,20 +643,41 @@ describe('Player', () => {
     it('lowers a larger file', async () => {
       prefs.set({ quality: 720 })
       await mount(tall('a', 1080))
-      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720')
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1')
       expect(ticked()).toEqual(['720p'])
     })
     it('is decided again for each episode (the Player stays mounted)', async () => {
       prefs.set({ quality: 720 })
-      await mount(tall('a', 1080))
+      await mount(tall('a', 1080, 6500))
       expect(video().src).toContain('/transcode?h=720')
-      await act(async () => setShown(tall('b', 720)))
+      await act(async () => setShown(tall('b', 1080, 1000)))
       await flush()
       expect(video().src).toBe('/v1/stream/src-b')
-      expect(ticked()).toEqual(['720p (Original)'])
-      await act(async () => setShown(tall('c', 1080)))
+      expect(ticked()).toEqual(['1080p (Original)'])
+      await act(async () => setShown(tall('c', 1080, 6500)))
       await flush()
-      expect(video().src).toBe('/v1/sources/src-c/transcode?h=720')
+      expect(video().src).toBe('/v1/sources/src-c/transcode?h=720&light=1')
+    })
+    // 720p by its size alone took 4.3 Mb/s: more than the file itself for four in five of a
+    // library's 1080p files, and nothing said so.
+    it('offers only what is lighter than the file, and says what each takes', async () => {
+      await mount(tall('a', 1080, 1500))
+      click(host.querySelector('[aria-label="Settings"]'))
+      expect([...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.textContent)).toEqual([
+        '1080p (Original)1.5 Mbit/s. The file as it is, nothing re-encoded.',
+        '720pUp to 1.2 Mbit/s. Good for slower connections.',
+        '480pUp to 0.6 Mbit/s. Uses the least data.',
+      ])
+    })
+    it('asks for a light conversion as one, held under the file', async () => {
+      const asked = vi.spyOn(api, 'transcodeUrl')
+      await mount(tall('a', 1080, 1900))
+      click(host.querySelector('[aria-label="Settings"]'))
+      click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('1080p light')))
+      await flush()
+      expect(asked.mock.calls.at(-1)?.[1]).toMatchObject({ height: 1080, kbps: 1520, light: true })
+      expect(ticked()).toEqual(['1080p light'])
+      asked.mockRestore()
     })
     // The only choice between a 4K film and 1080p. A film wider than 16:9 (3840 x 1604)
     // counts by its width: it is 4K, though it has fewer lines than 1440p's name says.
@@ -672,7 +695,7 @@ describe('Player', () => {
     it('offers a 4K film 1440p, and names the film 4K', async () => {
       await mount(wide('a', 3840, 1604))
       expect(video().src).toBe('/v1/stream/src-a')
-      expect(listed()).toEqual(['4K (Original)', '1440p', '1080p', '720p', '480p'])
+      expect(listed()).toEqual(['4K (Original)', '1440p', '1080p', '1080p light', '720p', '480p'])
       click(host.querySelector('[aria-label="Settings"]'))
       click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('1440p')))
       await flush()
@@ -699,7 +722,7 @@ describe('Player', () => {
       prefs.set({ quality: 1080 })
       await mount(wide('a', 1920, 802))
       expect(video().src).toBe('/v1/stream/src-a')
-      expect(listed()).toEqual(['1080p (Original)', '720p', '480p'])
+      expect(listed()).toEqual(['1080p (Original)', '1080p light', '720p', '480p'])
     })
     // A browser with no decoder for the file (HEVC without a hardware decoder, 10-bit
     // H.264) was given the file anyway: "This file cannot be played in this browser".
@@ -714,7 +737,7 @@ describe('Player', () => {
         canPlay.ok = false
         await mount(wide('a', 3840, 1604))
         expect(video().src).toBe('/v1/sources/src-a/transcode?h=1440')
-        expect(listed()).toEqual(['1440p', '1080p', '720p', '480p'])
+        expect(listed()).toEqual(['1440p', '1080p', '1080p light', '720p', '480p'])
         expect(ticked()).toEqual(['1440p'])
         expect(hints()[0]).toBe('Converted by the server: this browser cannot play the file itself.')
         expect(host.textContent).not.toContain('cannot be played')
@@ -723,14 +746,14 @@ describe('Player', () => {
         canPlay.ok = false
         await mount(tall('a', 1080))
         expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
-        expect(listed()).toEqual(['1080p', '720p', '480p'])
+        expect(listed()).toEqual(['1080p', '1080p light', '720p', '480p'])
         expect(ticked()).toEqual(['1080p'])
       })
       it('keeps a smaller saved quality, and a pick in the menu', async () => {
         canPlay.ok = false
         prefs.set({ quality: 720 })
         await mount(tall('a', 1080))
-        expect(video().src).toBe('/v1/sources/src-a/transcode?h=720')
+        expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1')
         click(host.querySelector('[aria-label="Settings"]'))
         click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('1080p')))
         await flush()
@@ -744,7 +767,7 @@ describe('Player', () => {
         await act(async () => setShown(tall('b', 1080)))
         await flush()
         expect(video().src).toBe('/v1/stream/src-b')
-        expect(listed()).toEqual(['1080p (Original)', '720p', '480p'])
+        expect(listed()).toEqual(['1080p (Original)', '1080p light', '720p', '480p'])
       })
       // The browser said it could, and then could not (or said nothing useful): the
       // failure itself switches to the conversion, once, instead of ending in a message.
@@ -759,7 +782,7 @@ describe('Player', () => {
           await flush()
           expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
           expect(host.textContent).not.toContain('cannot be played')
-          expect(listed()).toEqual(['1080p', '720p', '480p'])
+          expect(listed()).toEqual(['1080p', '1080p light', '720p', '480p'])
           // The conversion failing too is said, not retried for ever.
           fire('error')
           await flush()
@@ -820,17 +843,25 @@ describe('Player', () => {
       expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
       expect(host.textContent).not.toContain('could not prepare')
     })
-    it('a quality picked in the gear menu is kept as picked', async () => {
+    it('a quality picked in the gear menu is kept for the next episode, but for one that takes less', async () => {
       prefs.set({ quality: 1080 })
-      await mount(tall('a', 1080))
+      await mount(tall('a', 1080, 1600))
       click(host.querySelector('[aria-label="Settings"]'))
       click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('720p')))
       await flush()
-      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720')
-      // The next episode is smaller than the pick: still the viewer's pick, not the preference.
-      await act(async () => setShown(tall('b', 720)))
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1')
+      // Still the viewer's pick, not the preference.
+      await act(async () => setShown(tall('b', 1080, 6500)))
       await flush()
-      expect(video().src).toBe('/v1/sources/src-b/transcode?h=720')
+      expect(video().src).toBe('/v1/sources/src-b/transcode?h=720&light=1')
+      // (It was converted to that whatever it took.)
+      await act(async () => setShown(tall('c', 1080, 1000)))
+      await flush()
+      expect(video().src).toBe('/v1/stream/src-c')
+      expect(ticked()).toEqual(['1080p (Original)'])
+      await act(async () => setShown(tall('d', 1080, 6500)))
+      await flush()
+      expect(video().src).toBe('/v1/sources/src-d/transcode?h=720&light=1')
     })
 
     // The file itself begins at 0:00 and is moved to the place once its header is in: seconds
@@ -878,7 +909,7 @@ describe('Player', () => {
       it('another quality picked then goes on from there', async () => {
         const asked = vi.spyOn(api, 'transcodeUrl')
         await pick('480p')
-        expect(asked.mock.calls.at(-1)?.[4]).toBe(200)
+        expect(asked.mock.calls.at(-1)?.[3]).toBe(200)
         expect(time()).toBe('3:20')
         asked.mockRestore()
       })
@@ -917,7 +948,7 @@ describe('Player', () => {
     it('asks for MP4 conversions', async () => {
       prefs.set({ quality: 720 })
       await mount(mkv('a', 'aac'))
-      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&container=mp4')
+      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1&container=mp4')
     })
     // A fragmented-MP4 stream cut part-way (its ffmpeg killed, the link dropped) ends in the
     // middle of a fragment, and the browser does not take that for the end: a decode error
@@ -970,7 +1001,7 @@ describe('Player', () => {
       it('a conversion cut so is reopened too, not "could not be decoded"', async () => {
         prefs.set({ quality: 720 })
         await mount(mkv('a', 'ac3'))
-        expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&container=mp4')
+        expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1&container=mp4')
         await cutMidFragment(20)
         expect(play.mock.calls.length).toBe(2) // a new stream, playing
         expect(host.textContent).not.toContain('could not be decoded')

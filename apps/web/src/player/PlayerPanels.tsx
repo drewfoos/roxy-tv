@@ -4,10 +4,7 @@ import { IconCheckCircle } from '../components/Icons'
 import type { ChapterMark } from './chapters'
 import { fmt, trackLabel } from './format'
 import { delayLabel } from './subOffset'
-import { resolutionLabel, type QualityStep } from './stream'
-
-/** Quality choices (Crunchyroll's gear): the file itself, or a server H.264 encode at a height. */
-export type Quality = 'original' | QualityStep
+import type { Quality, QualityRow } from './quality'
 
 /**
  * Audio and Subtitles/CC side by side; "None" turns subtitles off. Under the subtitles,
@@ -116,24 +113,14 @@ export function SpeedPanel({ speeds, rate, onRate }: { speeds: number[]; rate: n
   )
 }
 
-/** The line under a quality: what picking it does. [standIn]: the row that plays in place of a file this browser cannot play. */
-export function qualityHint(q: Quality, standIn = false): string {
-  if (q === 'original') return 'The file as it is, nothing re-encoded.'
-  if (standIn) return 'Converted by the server: this browser cannot play the file itself.'
-  if (q > 1080) return 'A smaller picture, made by the server as it plays.'
-  return q === 480 ? 'Uses the least data. Good for slower connections.' : 'Uses less data at a standard quality.'
-}
-
-/** The gear: Autoplay Next, then the quality choices with what each costs. [srcHeight]: the file's classHeight. */
-export function SettingsPanel({ autoplay, onAutoplay, qualities, quality, srcHeight, onQuality, playable = true }: {
+/** The gear: Autoplay Next, then the quality choices with what each takes of the line (see qualityRows). */
+export function SettingsPanel({ autoplay, onAutoplay, rows, quality, onQuality }: {
   autoplay: boolean
   onAutoplay: () => void
-  qualities: Quality[]
+  rows: QualityRow[]
+  /** What plays. */
   quality: Quality
-  srcHeight: number
   onQuality: (q: Quality) => void
-  /** False when the browser cannot play the file itself: the first row is then its stand-in. */
-  playable?: boolean
 }) {
   return (
     <div className="panel panel--settings">
@@ -146,13 +133,13 @@ export function SettingsPanel({ autoplay, onAutoplay, qualities, quality, srcHei
       </button>
       <div className="panel__head">Quality</div>
       <div className="panel__list">
-        {qualities.map((q) => (
-          <button key={q} className={'panel__row panel__row--tall' + (q === quality ? ' panel__row--on' : '')} onClick={() => onQuality(q)}>
+        {rows.map((r) => (
+          <button key={r.id} className={'panel__row panel__row--tall' + (r.id === quality ? ' panel__row--on' : '')} onClick={() => onQuality(r.id)}>
             <span>
-              <b>{q === 'original' ? (srcHeight ? `${resolutionLabel(srcHeight)} (Original)` : 'Original') : resolutionLabel(q)}</b>
-              <small>{qualityHint(q, !playable && q === qualities[0])}</small>
+              <b>{r.label}</b>
+              <small>{r.hint}</small>
             </span>
-            {q === quality && <IconCheckCircle size={22} />}
+            {r.id === quality && <IconCheckCircle size={22} />}
           </button>
         ))}
       </div>

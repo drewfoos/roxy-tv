@@ -19,6 +19,10 @@ describe('the address of a file', () => {
     expect(api.streamUrl('s1', 'tok')).toBe('/v1/stream/s1?mt=tok')
     expect(api.streamUrl('s1', 'tok', true)).toBe('/v1/stream/s1?mt=tok&attachments=apart')
   })
+  it('asks for a conversion, and says when it is for a slow line', () => {
+    expect(api.transcodeUrl('s1', { height: 1080, kbps: 8000, light: false }, 2, 12.5, 'tok')).toBe('/v1/sources/s1/transcode?height=1080&bitrate=8000&start=12.500&web=1&audio=2&mt=tok')
+    expect(api.transcodeUrl('s1', { height: 1080, kbps: 2000, light: true }, null, 0, 'tok', true)).toBe('/v1/sources/s1/transcode?height=1080&bitrate=2000&start=0.000&web=1&light=1&container=mp4&mt=tok')
+  })
 
   it('reads a file\'s fonts as the server names them, and none as none', async () => {
     const fonts = [{ index: 4, filename: 'A.ttf', size: 9, sha256: 'ab' }]
