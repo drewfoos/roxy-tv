@@ -18,7 +18,7 @@ import (
 // transcodeSlots caps simultaneous transcodes; a GPU handles a few, software x264 fewer.
 var transcodeSlots = make(chan struct{}, 4)
 
-// GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=123.4[&attachments=apart]
+// GET /v1/sources/{id}/transcode?height=720&bitrate=4000&start=123.4[&attachments=apart][&light=1]
 // Streams the source re-encoded as Matroska (H.264 + AAC, subtitles, fonts and chapters
 // copied; the fonts left out with attachments=apart) for Roxy's players; see
 // internal/transcode. With web=1, container=mp4 sends fragmented MP4 instead (see
@@ -47,6 +47,8 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := transcode.Request{Path: video, StartSec: start, MaxHeight: height, BitrateK: bitrate, Container: src.Container}
+	// light=1: for a slow or a metered connection; the CPU's where it is quick enough.
+	req.Light = q.Get("light") == "1"
 	// web=1: one browser-safe audio track (audio=<stream index>, else the first), no
 	// subtitles, timestamps from zero at start. See transcode.Request.Web.
 	mp4, ok := containerAsked(w, q.Get("container"))
@@ -128,7 +130,7 @@ func (s *Server) transcodeStream(w http.ResponseWriter, r *http.Request) {
 	defer s.streaming(r, src, activity.Stream{Method: activity.Transcode, AudioIndex: audioIndex, Web: req.Web, MaxHeight: height, BitrateK: bitrate, Encoder: string(encoder)})()
 	attrs := func(e transcode.Encoder) []any {
 		outW, outH := transcode.EncodedSize(e, req.SrcWidth, req.SrcHeight, req.MaxHeight)
-		return []any{"source", src.ID, "encoder", e, "height", height, "size", strconv.Itoa(outW) + "x" + strconv.Itoa(outH), "kbps", bitrate, "start", start}
+		return []any{"source", src.ID, "encoder", e, "height", height, "size", strconv.Itoa(outW) + "x" + strconv.Itoa(outH), "kbps", bitrate, "light", req.Light, "start", start}
 	}
 	came := s.pipeFFmpeg(w, r, "transcode", ffmpeg.LocalInputs(s.transcoder.ArgsWith(req, encoder)), attrs(encoder)...)
 	if encoder == transcode.Software {

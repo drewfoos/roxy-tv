@@ -140,6 +140,45 @@ func TestEncoderForLeavesLargePicturesToTheFasterEncoder(t *testing.T) {
 	}
 }
 
+// A light stream (1080p at 2 Mb/s, for a slow line) is x264's wherever the CPU makes it with
+// room for two at once: it is nearer the original at half the rate than what a graphics card
+// makes of it. A CPU that cannot keep up leaves it to the card.
+func TestALightStreamIsTheCPUsWhereItIsQuickEnough(t *testing.T) {
+	const rx550, cpu = 90e6, 560e6
+	episode := Request{SrcWidth: 1920, SrcHeight: 1080, SrcFPS: 23.976}
+	at := func(h int, fps float64) Request {
+		r := episode
+		r.MaxHeight, r.SrcFPS, r.Light = h, fps, true
+		return r
+	}
+	full := episode
+	full.MaxHeight = 720
+	cases := []struct {
+		name string
+		d    *Detector
+		r    Request
+		want Encoder
+	}{
+		{"1080p, light", hardware(VAAPI, rx550, cpu), at(1080, 23.976), Software},
+		{"480p, light", hardware(VAAPI, rx550, cpu), at(480, 23.976), Software},
+		{"a fast card too: this is for the picture, not the speed", hardware(NVENC, 2000e6, cpu), at(1080, 23.976), Software},
+		{"not light: the card's as before", hardware(VAAPI, rx550, cpu), full, VAAPI},
+		{"a small server's CPU, 1080p", hardware(VAAPI, rx550, 150e6), at(1080, 23.976), VAAPI},
+		{"the same CPU, 480p", hardware(VAAPI, rx550, 150e6), at(480, 23.976), Software},
+		{"speeds not measured yet: as chosen", hardware(VAAPI, 0, 0), at(1080, 23.976), VAAPI},
+		{"frame rate not known: counted as film", hardware(VAAPI, rx550, cpu), at(1080, 0), Software},
+	}
+	for _, c := range cases {
+		if got := c.d.EncoderFor(c.r); got != c.want {
+			t.Errorf("%s: EncoderFor = %s, want %s", c.name, got, c.want)
+		}
+	}
+	unknown := Request{MaxHeight: 1080, Light: true}
+	if got := hardware(VAAPI, rx550, cpu).EncoderFor(unknown); got != VAAPI {
+		t.Errorf("picture size not known: EncoderFor = %s, want vaapi", got)
+	}
+}
+
 // The command line follows the encoder picked for the picture: no GPU set-up or upload
 // for one handed to the CPU.
 func TestArgsUseTheEncoderForThePicture(t *testing.T) {

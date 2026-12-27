@@ -49,6 +49,11 @@ type Request struct {
 	StartSec  float64
 	MaxHeight int // 0 = keep; else the quality asked for by its height (720, 1080, 1440...): see OutputSize
 	BitrateK  int // video kbps
+	// Light: the stream is for a slow or a metered connection, and its rate is a small one
+	// for its size (1080p at 2 Mb/s). x264 makes it where this server's CPU is quick enough
+	// (see EncoderFor): it spends what the picture needs, where a graphics card's encoder
+	// fills the rate it is given and looks worse at these.
+	Light     bool
 	SrcWidth  int
 	SrcHeight int
 	SrcFPS    float64 // 0 = not known
@@ -637,6 +642,11 @@ const hwHeadroom = 1.5
 // measured with (measured on a 4K film: 0.37).
 const swRealContent = 0.4
 
+// lightHeadroom: a light stream is the software encoder's when it can make it at least this
+// many times faster than it plays. Twice hwHeadroom: one device may have two conversions
+// under way (a seek asks for the next before the last has ended), and both are the CPU's.
+const lightHeadroom = 2 * hwHeadroom
+
 // stuck is a hardware encoder that stood still over a file, and when.
 type stuck struct {
 	encoder Encoder
@@ -668,7 +678,9 @@ func (d *Detector) StuckOn(e Encoder, path string) {
 
 // EncoderFor is the encoder for one request: the chosen hardware encoder when it can make
 // that picture comfortably faster than it plays, else the software encoder if that is the
-// quicker of the two here. Small GPUs are the reason: an RX 550 encodes about 90 million
+// quicker of the two here. A light stream (Request.Light) is the software encoder's wherever
+// that one is quick enough by itself (lightHeadroom), whatever the graphics card can do.
+// Small GPUs are the reason: an RX 550 encodes about 90 million
 // pixels a second, which is 1080p at 43 frames a second but a 1440p-class picture of a
 // 24 fps film at only 1.2 times its speed, where sixteen CPU cores do 3.2 times. Until the
 // speeds are measured, and when they cannot be, the chosen encoder is used as before.
@@ -688,14 +700,17 @@ func (d *Detector) EncoderFor(r Request) Encoder {
 	if w > hwMaxSide || h > hwMaxSide {
 		return Software
 	}
-	if hw <= 0 || sw <= 0 || w <= 0 || h <= 0 {
-		return e
-	}
 	fps := r.SrcFPS
 	if fps <= 0 || fps > 240 {
 		fps = 24
 	}
 	need := float64(w) * float64(h) * fps
+	if r.Light && need > 0 && need*lightHeadroom <= sw*swRealContent {
+		return Software
+	}
+	if hw <= 0 || sw <= 0 || need <= 0 {
+		return e
+	}
 	if need*hwHeadroom <= hw || sw*swRealContent <= hw {
 		return e
 	}
