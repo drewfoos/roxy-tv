@@ -164,6 +164,12 @@ class SidecarsTest {
         assertTrue("only another language inside", policyTakesSidecar("spa", "eng"))
     }
 
+    @Test fun signsAloneInsideAReleaseGiveWayToTheDialogueBesideIt() {
+        assertTrue(policyTakesSidecar("eng", "eng", ownSigns = true))
+        assertFalse("signs beside it are no more than the signs inside", policyTakesSidecar("eng", "eng", ownSigns = true, besideSigns = true))
+        assertFalse(policyTakesSidecar("eng", "eng", ownSigns = false, besideSigns = true))
+    }
+
     @Test fun theSubtitlesInsideAReleaseAreNotReplacedByAFileBesideIt() {
         assertFalse(policyTakesSidecar("eng", "eng"))
         assertFalse("en and eng are one language", policyTakesSidecar("en", "eng"))

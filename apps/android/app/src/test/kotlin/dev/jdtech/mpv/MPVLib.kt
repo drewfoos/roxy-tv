@@ -190,7 +190,8 @@ class MPVLib private constructor() {
         check(!destroyed) { "command after destroy: ${cmd.firstOrNull()}" }
         note("command", cmd.firstOrNull().orEmpty(), cmd.toList())
         core()
-        core?.let { if (cmd.firstOrNull() == "loadfile") loads++; it.command(cmd.toList()); return }
+        // (A subtitle file is added here for a test's own core too: it has nothing to do with the file's moments.)
+        if (cmd.firstOrNull() != "sub-add") core?.let { if (cmd.firstOrNull() == "loadfile") loads++; it.command(cmd.toList()); return }
         when (cmd.firstOrNull()) {
             "loadfile" -> {
                 loads++

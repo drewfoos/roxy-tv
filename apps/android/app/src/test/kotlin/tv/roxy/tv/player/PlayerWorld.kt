@@ -24,7 +24,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** What a Roxy server answers about a show of three episodes (i1..i3), each a file of two sound and two subtitle tracks (s1..s3). */
-internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""") : AutoCloseable {
+internal class ShowServer(private val segments: String = """[{"type":"intro","startMs":60000,"endMs":150000}]""", signsOnly: Boolean = false) : AutoCloseable {
     /** The server does not answer: every connection to it is closed on the app. */
     @Volatile var away = false
     private val held = ConcurrentHashMap<String, CountDownLatch>()
@@ -36,7 +36,10 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
     /** What the server answers a HEAD of the file with (RoxyApi.whyRefused): the status, and its code. */
     @Volatile var head: Pair<Int, String?> = 200 to null
 
-    private val streams = """[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
+    private val streams = if (signsOnly) """[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"eng","title":"English Dub"},
+        {"index":2,"type":"subtitle","codec":"ass","language":"eng","title":"English Signs","isDefault":true},
+        {"index":1000,"type":"subtitle","codec":"ass","language":"eng","title":"Full Subtitles","isExternal":true}]""" else
+        """[{"index":0,"type":"video","codec":"h264","width":1920,"height":1080},{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
         {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
     private val sourceFields = """"container":"matroska,webm","size":6000000000,"durationMs":1440000,"streams":$streams"""
@@ -77,10 +80,14 @@ internal class PlayerWorld(
     audioIndex: Int? = null, subtitleIndex: Int? = null,
     /** The episodes are on the phone, and played from there. */
     downloaded: Boolean = false,
+    /** Each file is a dub with a signs track, and the full subtitles are a file beside it. */
+    signsOnly: Boolean = false,
+    /** What the settings say of subtitles (PlayerSettings.subMode). */
+    subMode: String = "full",
 ) : AutoCloseable {
     val app: RoxyApp = ApplicationProvider.getApplicationContext()
 
-    private val show = ShowServer(segments)
+    private val show = ShowServer(segments, signsOnly)
     val server: RecordingServer get() = show.server
     var away by show::away
     var head by show::head
@@ -116,11 +123,15 @@ internal class PlayerWorld(
         if (downloaded) onThePhone()
         val file = if (downloaded) app.downloads.localFile("i$episode")!!.path else null
         val params = PlayerSession.Params(url = file ?: "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
-            startSeconds = start, local = file != null, hwdec = "auto", vo = "gpu", subMode = "full", forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
+            startSeconds = start, local = file != null, hwdec = "auto", vo = "gpu", subMode = subMode, forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
             anime = true, showStats = false, startPaused = startPaused, audioIndex = audioIndex, subtitleIndex = subtitleIndex)
         session = PlayerSession(app, app, params, scope, host)
         lib = MPVLib.newest()
-        lib.nextTracks = listOf(
+        lib.nextTracks = if (signsOnly) listOf(
+            mapOf("id" to 1, "type" to "video", "codec" to "h264", "ff-index" to 0),
+            mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "eng", "title" to "English Dub", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 1),
+            mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "English Signs", "default" to true, "ff-index" to 2),
+        ) else listOf(
             mapOf("id" to 1, "type" to "video", "codec" to "h264", "ff-index" to 0),
             mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "jpn", "title" to "Japanese", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 1),
             mapOf("id" to 2, "type" to "audio", "codec" to "aac", "lang" to "eng", "title" to "English", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 2),

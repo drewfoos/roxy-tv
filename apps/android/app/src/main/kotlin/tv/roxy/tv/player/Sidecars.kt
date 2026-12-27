@@ -217,13 +217,18 @@ internal fun sidForLoad(plan: SidecarPlan, preload: Int?): Int? = if (plan is Si
 /**
  * May the language policy show an added subtitle file instead of its choice among the
  * file's own tracks ([ownLang]: that track's language, "" untagged, null when it chose
- * none)? Only when the file has nothing for the viewer: no track, or one tagged with
- * another language than [viewerLang]. A track in the viewer's language, or an untagged
- * one, stays: the styled subtitles inside a release are not replaced by a plain file
- * beside it (the viewer can still pick that file).
+ * none)? Only when the file has nothing for the viewer: no track, one tagged with another
+ * language than [viewerLang], or signs and songs alone ([ownSigns]) where the added file is
+ * the dialogue ([besideSigns] false): the policy only comes to a signs track after the
+ * dialogue, so it wanted the dialogue and the release has none (a dub with a signs track
+ * and the full subtitles beside it opened on the signs, while the website showed the
+ * dialogue). A track of dialogue in the viewer's language, or an untagged one, stays: the
+ * styled subtitles inside a release are not replaced by a plain file beside it (the viewer
+ * can still pick that file).
  */
-internal fun policyTakesSidecar(ownLang: String?, viewerLang: String): Boolean {
+internal fun policyTakesSidecar(ownLang: String?, viewerLang: String, ownSigns: Boolean = false, besideSigns: Boolean = false): Boolean {
     if (ownLang == null) return true
+    if (ownSigns && !besideSigns) return true
     if (ownLang.isEmpty() || ownLang == "und" || viewerLang.isEmpty()) return false
     return Languages.canonical(ownLang) != Languages.canonical(viewerLang)
 }

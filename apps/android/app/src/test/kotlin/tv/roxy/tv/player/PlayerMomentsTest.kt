@@ -880,6 +880,25 @@ class PlayerMomentsTest {
         assertTrue(last, "\"audioIndex\":2" in last && "\"subtitleIndex\":4" in last)
     }
 
+    // A dub whose own subtitles are signs only, with the full ones beside it: the app stayed on the
+    // signs, whatever the setting said ("Always full dialogue"), and the website showed the dialogue.
+    @Test fun theFullSubtitlesBesideASignsTrackAreShown() = fullSubtitlesShown("original")
+
+    @Test fun theFullSubtitlesBesideASignsTrackAreShownInAConversionToo() = fullSubtitlesShown("480")
+
+    private fun fullSubtitlesShown(quality: String) {
+        val w = PlayerWorld(quality, start = 300, signsOnly = true).also { world = it }.shown().plays(1.0)
+        w.answers { w.lib.now("sid").toString() == "2" }
+        assertEquals("the file beside it, added as the second", "2", w.lib.now("sid").toString())
+    }
+
+    @Test fun signsAreStillWhatADubHasWhereTheSettingSaysSo() {
+        val w = PlayerWorld(start = 300, signsOnly = true, subMode = "signs").also { world = it }.shown().plays(1.0)
+        w.answers { "sub-add" in w.lib.told() }
+        w.idle(1_000)
+        assertEquals("1", w.lib.now("sid").toString())
+    }
+
     // ---- what is said over the picture ----
 
     // Another quality picked under "Lost connection": the words stood over the video from then on.

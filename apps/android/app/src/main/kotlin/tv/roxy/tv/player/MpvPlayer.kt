@@ -1065,7 +1065,6 @@ class MpvPlayer(
     /** From what was last asked for, not only what mpv has reported: two quick presses are a pause and a play, however busy mpv is. */
     fun togglePause() = setPaused(!(if (betweenVideos) wantsPaused else bool("pause") ?: pausedFlag))
 
-    /** Exact relative seek (the default for relative seeks lands on a keyframe, 7 or 13 s for a "10"). */
     // ---- direct control (used by the on-screen controls) ----
 
     fun setPaused(paused: Boolean) {
@@ -1409,7 +1408,8 @@ class MpvPlayer(
         val own = chooseSubtitle(all.filter { it.type != "sub" || !added.containsKey(it.id) }, options.subMode, options.subLangs, audioLang, options.anime)
         if (added.isEmpty()) return own
         val any = chooseSubtitle(all, options.subMode, options.subLangs, audioLang, options.anime)
-        return if (any != null && added.containsKey(any.id) && policyTakesSidecar(own?.lang, options.subLangs.firstOrNull().orEmpty())) any else own
+        fun signs(t: Track?) = t != null && MpvTracks.subtitleKind(t.title, t.isForced) == "signs"
+        return if (any != null && added.containsKey(any.id) && policyTakesSidecar(own?.lang, options.subLangs.firstOrNull().orEmpty(), signs(own), signs(any))) any else own
     }
 
     /**
