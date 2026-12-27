@@ -126,6 +126,8 @@ export interface SubtitleRenderer {
   setOffset(seconds: number): void
   /** The viewer's delay: lines come this many seconds later (earlier when below 0), on any stream. */
   setDelay(seconds: number): void
+  /** Another video has the film from now on, its clock starting [seconds] into the file (another quality: see changeOver.ts). The lines stay up. */
+  setVideo(video: HTMLVideoElement, seconds: number): void
   /** The video has no picture any more (another stream opens): its last line goes too. */
   clear(): void
   destroy(): void
@@ -294,7 +296,8 @@ const NOWHERE = -1_000_000
  * [onFontsFailed] hears the names of fonts that could not be loaded: libass then draws
  * those styles in the fallback font, so signs and karaoke can look wrong.
  */
-export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: (names: string[]) => void): SubtitleRenderer {
+export function createSubtitleRenderer(first: HTMLVideoElement, onFontsFailed?: (names: string[]) => void): SubtitleRenderer {
+  let video = first
   let instance: JASSUB | null = null
   // Fonts handed to libass, by what each is known by (its content: see FileFont). Only
   // fonts that loaded are recorded, so a failed one is tried again with the next track (it
@@ -397,6 +400,17 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       // Drawn again at once: while paused no new frame would ask for it.
       void instance.resize(true).catch(() => undefined)
     },
+    setVideo(el, seconds) {
+      video = el
+      offset = seconds
+      if (!instance) return
+      instance.timeOffset = clock()
+      void instance.setVideo(el).catch(() => undefined)
+      // What was drawn last was drawn for the old one's clock: drawn again (its new size, a
+      // paused film), it would be another place of the film.
+      const last = instance._lastDemandTime as JASSUB['_lastDemandTime'] | undefined
+      if (last) void instance.manualRender({ ...last, mediaTime: el.currentTime, width: el.videoWidth, height: el.videoHeight }, true).catch(() => undefined)
+    },
     clear() {
       // It draws when the video shows a picture, and none comes until the next stream has one:
       // the last line stood over the black meanwhile. (Nothing drawn yet: nothing to take off.)
@@ -427,8 +441,8 @@ export function createSubtitleRenderer(video: HTMLVideoElement, onFontsFailed?: 
       if (my !== gen) return
       // libass reads ASS only: SubRip and WebVTT are written as ASS first (see plainSubs).
       // The picture as shown (a DVD's 720 x 480 is 4:3), which is the renderer's canvas.
-      const video = (source.streams ?? []).find((s) => s.type === 'video')
-      const shown = video ? { width: video.displayWidth ?? video.width ?? 0, height: video.displayHeight ?? video.height ?? 0 } : null
+      const picture = (source.streams ?? []).find((s) => s.type === 'video')
+      const shown = picture ? { width: picture.displayWidth ?? picture.width ?? 0, height: picture.displayHeight ?? picture.height ?? 0 } : null
       // A styled track: the names its fonts are found by, those it has had and this file's.
       let fileUntold = untold
       const names = new Set(known)

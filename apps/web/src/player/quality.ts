@@ -46,6 +46,11 @@ export function streamKbps(c: Conversion): number {
   return c.light ? c.kbps : c.kbps + SOUND_KBPS
 }
 
+/** Whether the server sends the same for both (null: the file's own picture). */
+export function sameStream(a: Conversion | null, b: Conversion | null): boolean {
+  return a === b || (!!a && !!b && a.height === b.height && a.kbps === b.kbps && a.light === b.light)
+}
+
 /** "6.5 Mbit/s", "2 Mbit/s", "40 Mbit/s": a rate as people read it. */
 export function rateLabel(kbps: number): string {
   const mbit = kbps >= 10_000 ? Math.round(kbps / 1000) : Math.max(Math.round(kbps / 100), 1) / 10

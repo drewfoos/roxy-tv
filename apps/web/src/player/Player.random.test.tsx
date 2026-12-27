@@ -10,7 +10,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // After every step what the player says is held to what the viewer asked and what played:
 //  - the place shown moves only by a seek or by playing (a remux begins at the keyframe
 //    before, so it may step back to that one), and says 0:00 only where that is so;
-//  - every stream is asked for at the place shown, with the quality and sound picked;
+//  - every stream is asked for at the place shown, with the quality and sound picked (one
+//    that opens behind the picture, for another quality: a little ahead of it);
 //  - what is saved is the place shown, and no lower;
 //  - the button says what the viewer means, and the video plays at the speed picked;
 //  - the Skip button is there only in an opening;
@@ -28,7 +29,8 @@ import { connection } from '../api/connection'
 import { Player } from './Player'
 import { FakeVideo } from './fakeVideo'
 import { DURATION, keyframe, server, subs } from './fakeServer'
-import { answer, begin, end, episode, film, host, key, leave, open, pick, press, really, say, seen, settle, turnTo, wait } from './playerWorld'
+import { LEAD_SEC } from './changeOver'
+import { answer, begin, behind, end, episode, film, host, key, leave, open, pick, press, really, say, seen, settle, turnTo, wait } from './playerWorld'
 
 const RUNS = Number(process.env.ROXY_PLAYER_RUNS ?? 60)
 const SEED = process.env.ROXY_PLAYER_SEED
@@ -68,8 +70,9 @@ async function run(seed: number) {
   const nextEpisode = () => episode(has.id, { at: has.at, codec: has.codec, segments: [INTRO] })
   await open(Player, nextEpisode())
 
-  const wanted = () => {
-    const f = film()
+  let screen = film()
+  let another: FakeVideo | null = null
+  const wanted = (f = film()) => {
     // (A file the browser could not open though the server sends it goes on as a conversion.)
     const asIs = has.quality === 'original' && !(unopened && f.src.includes('/transcode?height=1080&light=false&'))
     const remux = asIs && (has.audio === 2 || has.codec !== 'aac')
@@ -87,6 +90,23 @@ async function run(seed: number) {
     const back = Math.min(from, lowest())
     expect(s.time, 'the place shown').toBeGreaterThanOrEqual(Math.floor(back))
     expect(s.time, 'the place shown').toBeLessThanOrEqual(Math.ceil(has.at + played))
+    // Another video has the film: it was looked at when it opened behind the picture.
+    if (f !== screen) {
+      expect(f === another, 'the video on the screen is the one that was behind').toBe(true)
+      expect(screen.src, 'the stream of the video that went').toBe('')
+      expect(f.opened.length, 'streams opened by the video that came').toBe(1)
+      screen = f
+      opened = 1
+    }
+    const b = behind()
+    if (b && b !== another) {
+      wanted(b)
+      const start = b.kind === 'piped' ? b.base : b.currentTime
+      expect(start, `a stream opened behind the picture, the place being ${has.at}`).toBeGreaterThanOrEqual(Math.floor(back))
+      expect(start, `a stream opened behind the picture, the place being ${has.at}`).toBeLessThanOrEqual(has.at + played + LEAD_SEC * has.speed + 13)
+    }
+    if (b) another = b
+    expect(host.querySelectorAll('video').length, 'videos on the page').toBeLessThanOrEqual(2)
     if (f.opened.length > opened) {
       wanted()
       const start = f.kind === 'piped' ? f.base : f.currentTime
@@ -116,6 +136,20 @@ async function run(seed: number) {
     check(played)
   }
 
+  /** Time passes for the film (and for the stream behind it: they change places in between). */
+  const passes = async (sec: number) => {
+    for (; sec > 1e-9 && behind(); sec -= 0.25) {
+      act(() => {
+        const b = behind()
+        film().pass(0.25)
+        b?.pass(0.25)
+      })
+      await wait(250)
+    }
+    if (sec <= 1e-9) return
+    act(() => film().pass(sec))
+    await wait(sec * 1000)
+  }
   const pressKey = (k: string, by: number) =>
     go(k, () => {
       key(k)
@@ -139,13 +173,13 @@ async function run(seed: number) {
         act(() => { bar.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: to })) })
       })
     }],
-    [2, () => {
+    [4, () => {
       const q = d.of(['Original', '1080p light', '720p', '480p'])
       return go(`quality ${q}`, async () => {
         // (A file that turned out not to open is offered as a conversion at full size instead.)
         const whole = unopened && q === 'Original' ? '1080p' : q
         const offered = whole === '1080p' && !(await isOffered('Original')) ? whole : q
-        has.quality = offered === 'Original' ? 'original' : offered
+        has.quality = q === 'Original' ? 'original' : offered
         await pick('Settings', offered)
       })
     }],
@@ -191,11 +225,18 @@ async function run(seed: number) {
     [2, () => go('trickle', () => (server.up ? film().trickle() : undefined))],
     [6, () => {
       const sec = 1 + d.upTo(8)
-      return go(`play ${sec}`, async () => {
-        act(() => film().pass(sec))
-        await wait(sec * 1000)
-      }, sec * has.speed)
+      return go(`play ${sec}`, () => passes(sec), sec * has.speed)
     }],
+    [3, () => go('behind: header', () => (server.up ? behind()?.header(DURATION) : undefined))],
+    [3, () => {
+      const sec = d.of([1, 5, 30, 60])
+      return go(`behind: data ${sec}`, () => (server.up ? behind()?.data(sec) : undefined))
+    }],
+    [1, () => go('behind: cut', () => {
+      const b = behind()
+      unopened ||= !!b && b.readyState === 0 && !b.src.includes('/transcode?')
+      act(() => b?.cut())
+    })],
     [3, () => {
       const sec = 1 + d.upTo(20)
       return go(`wait ${sec}`, async () => {
@@ -248,8 +289,15 @@ async function run(seed: number) {
       film().header(DURATION)
       await say()
       film().data(30)
+      behind()?.header(DURATION)
+      await say()
+      behind()?.data(30)
       await say()
       check(3)
+      if (behind()) {
+        await passes(3)
+        check(3 * has.speed + 1)
+      }
       if (seen().error) {
         said.push('Try again')
         has.playing = true
@@ -260,11 +308,13 @@ async function run(seed: number) {
     }
     const s = seen()
     expect(s, 'in the end').toMatchObject({ spinner: false, error: null, notes: '', button: has.playing ? 'Pause' : 'Play' })
+    // (Paused before the film was where the new quality begins, it changes once it plays on.)
+    if (has.playing) expect(behind(), 'in the end, a stream behind the picture').toBeNull()
     expect(film().paused, 'in the end, paused').toBe(!has.playing)
     expect(film().readyState, 'in the end, a picture').toBeGreaterThanOrEqual(2)
     expect(Math.abs(really() - s.time), `in the end, at ${really()} where ${s.time} is shown`).toBeLessThanOrEqual(film().src.includes('/remux?') ? 10 : 1)
     expect(subs.offset, 'in the end, where the subtitles take the stream to begin').toBeCloseTo(really() - film().t)
-    wanted()
+    wanted(behind() ?? film())
     leave()
     const last = server.saved.filter((r) => r.item === has.id).at(-1)
     // (Where a remux begins may be told late: said at the next time update, and saved.)

@@ -307,6 +307,10 @@ checked by hand.
   player says so when it keeps dropping), the player waits for a server that is away, and a
   page left open past a day renews its media token. Verified in Chrome on every file in
   the test library, including the KonoSuba opening and ending karaoke, and in Firefox.
+- Another quality is changed to without a break: the new stream opens behind the picture,
+  from a few seconds ahead of the viewer, while the old one plays on, and takes its place
+  when the film gets there; where nothing is left to play on, the last picture stands until
+  the new one is up.
 - Music: a library by songs, artists, albums and playlists with search, and a player bar
   that stays across pages (queue, shuffle, repeat, media keys, synced lyrics). Sound goes
   through the browser, so through the system's own mixer. Everything can be played next,

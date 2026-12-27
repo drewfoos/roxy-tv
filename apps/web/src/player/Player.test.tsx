@@ -26,6 +26,7 @@ const subs = vi.hoisted(() => ({
   setTrack: vi.fn(async (_source: string, _stream: unknown) => undefined),
   setOffset: vi.fn((_s: number) => undefined),
   setDelay: vi.fn((_s: number) => undefined),
+  setVideo: vi.fn((_el: HTMLVideoElement, _s: number) => undefined),
   clear: vi.fn(),
   destroy: vi.fn(),
 }))
@@ -144,6 +145,8 @@ const flush = async () => {
   for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
 }
 const video = () => host.querySelector('video') as HTMLVideoElement
+/** Another quality on its way behind the picture (see Player.quality.test.tsx). */
+const behind = () => host.querySelector('.player__behind') as HTMLVideoElement | null
 const fire = (type: string) => act(() => { video().dispatchEvent(new Event(type)) })
 /** Plays the element's clock from where it is to `to`, a timeupdate every 0.25 s. */
 const playTo = (to: number) => {
@@ -276,9 +279,9 @@ describe('Player', () => {
     click(host.querySelector('[aria-label="Settings"]'))
     click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('720p')))
     await flush()
-    expect(video().src).toContain('/transcode')
-    fire('loadstart')
+    expect(behind()?.src).toContain('/transcode')
     await cut()
+    expect(video().src).toContain('/transcode')
     await cut()
     expect(host.textContent).not.toContain('keeps dropping')
   })
@@ -699,7 +702,7 @@ describe('Player', () => {
       click(host.querySelector('[aria-label="Settings"]'))
       click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('1440p')))
       await flush()
-      expect(video().src).toBe('/v1/sources/src-a/transcode?h=1440')
+      expect(behind()?.src).toBe('/v1/sources/src-a/transcode?h=1440')
       expect(ticked()).toEqual(['1440p'])
     })
     it('lowers a 4K film to a saved 1440p, and leaves a 1080p file alone', async () => {
@@ -757,7 +760,7 @@ describe('Player', () => {
         click(host.querySelector('[aria-label="Settings"]'))
         click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('1080p')))
         await flush()
-        expect(video().src).toBe('/v1/sources/src-a/transcode?h=1080')
+        expect(behind()?.src).toBe('/v1/sources/src-a/transcode?h=1080')
       })
       it('is decided for each file: the next one may be playable', async () => {
         canPlay.ok = false
@@ -849,7 +852,7 @@ describe('Player', () => {
       click(host.querySelector('[aria-label="Settings"]'))
       click([...host.querySelectorAll('.panel__row')].find((b) => b.textContent?.startsWith('720p')))
       await flush()
-      expect(video().src).toBe('/v1/sources/src-a/transcode?h=720&light=1')
+      expect(behind()?.src).toBe('/v1/sources/src-a/transcode?h=720&light=1')
       // Still the viewer's pick, not the preference.
       await act(async () => setShown(tall('b', 1080, 6500)))
       await flush()

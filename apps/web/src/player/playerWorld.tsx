@@ -101,10 +101,19 @@ export const turnTo = async (it: Item) => {
   await settle()
 }
 
-export const film = () => FakeVideo.get(host.querySelector('video') as HTMLVideoElement)
-/** The browser says what it has to say (`n` events of it). */
+/** The video on the screen, and the one behind it with another quality (null: none is on its way). */
+export const film = () => FakeVideo.get(host.querySelector('video:not(.player__behind)') as HTMLVideoElement)
+export const behind = () => {
+  const el = host.querySelector<HTMLVideoElement>('video.player__behind')
+  return el && FakeVideo.get(el)
+}
+/** The browser says what it has to say (`n` events of it), of the video on the screen and then of the one behind. */
 export const say = async (n?: number) => {
-  act(() => film().say(n))
+  act(() => {
+    const back = behind()
+    film().say(n)
+    back?.say(n)
+  })
   await settle()
 }
 /** Lets the server answer everything it was asked so far. */
@@ -119,7 +128,23 @@ export const comes = async (sec = 60) => {
   film().data(sec)
   await say()
 }
+/** The one behind has its header and `sec` seconds of the film. */
+export const comesBehind = async (sec = 60) => {
+  behind()?.header(DURATION)
+  await say()
+  behind()?.data(sec)
+  await say()
+}
+/** The film plays on. With another stream behind it, a quarter of a second at a time: they change places in between. */
 export const plays = async (sec: number) => {
+  for (; sec > 1e-9 && behind(); sec -= 0.25) {
+    act(() => {
+      const back = behind()
+      film().pass(0.25)
+      back?.pass(0.25)
+    })
+    await wait(250)
+  }
   for (let left = sec; left > 0; left -= 5) {
     act(() => film().pass(Math.min(5, left)))
     await wait(Math.min(5, left) * 1000)

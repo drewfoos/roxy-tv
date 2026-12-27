@@ -7,7 +7,8 @@ import { namedFont } from './fontTesting'
 // What the renderer (libass) was handed: it reads ASS only, and says nothing when it is
 // given something else. A SubRip track went to it as it was and drew nothing.
 // jassub 2: the renderer is in the worker, and its calls are messages answered later.
-const { made, live, drawn, setTracks, calls, held, api } = vi.hoisted(() => ({
+const { made, live, drawn, videos, setTracks, calls, held, api } = vi.hoisted(() => ({
+  videos: [] as unknown[], // the videos it was told to go with after its first
   made: [] as { subContent: string; fonts: Uint8Array[]; timeOffset?: number; defaultFont?: string }[],
   live: [] as { timeOffset: number; _lastDemandTime?: { mediaTime: number; width: number; height: number } }[], // the renderers made, as they are now
   drawn: [] as { mediaTime: number; width: number; height: number; at: number }[], // drawn again when told to, and for which time in the film
@@ -52,6 +53,9 @@ vi.mock('jassub', () => ({
       },
     }
     async resize() {}
+    async setVideo(video: unknown) {
+      videos.push(video)
+    }
     async manualRender(at: { mediaTime: number; width: number; height: number }, repaint = false) {
       this._lastDemandTime = at
       if (repaint) drawn.push({ ...at, at: at.mediaTime + this.timeOffset })
@@ -108,6 +112,7 @@ describe('the subtitle renderer', () => {
     made.length = 0
     live.length = 0
     drawn.length = 0
+    videos.length = 0
     setTracks.length = 0
     calls.length = 0
     held.fonts = null
@@ -490,5 +495,23 @@ describe('the subtitle renderer', () => {
     subs.clear()
     expect(drawn).toMatchObject([{ width: 1920, height: 1080 }])
     expect(drawn[0].at).toBeLessThan(0)
+  })
+
+  // Another quality: another video goes on with the film (changeOver.ts). What it drew last
+  // was for the old one's clock; a window resized while paused draws that again.
+  it('goes with another video, its lines timed by where that one begins', async () => {
+    const first = document.createElement('video'), second = document.createElement('video')
+    const subs = createSubtitleRenderer(first)
+    subs.setVideo(second, 100) // (before there is a renderer: it is made for the one there is by then)
+    subs.setVideo(first, 0)
+    expect(videos).toEqual([])
+    api.subtitleText.mockResolvedValue(ASS)
+    await subs.setTrack('src', track(4))
+    live[0]._lastDemandTime = { mediaTime: 220, width: 1920, height: 1080 }
+    Object.defineProperties(second, { currentTime: { value: 1.5 }, videoWidth: { value: 1280 }, videoHeight: { value: 720 } })
+    subs.setVideo(second, 220)
+    expect(videos).toEqual([second])
+    expect(live[0].timeOffset).toBe(220)
+    expect(drawn.at(-1)).toMatchObject({ at: 221.5, width: 1280, height: 720 })
   })
 })

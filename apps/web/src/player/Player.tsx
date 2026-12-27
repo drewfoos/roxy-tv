@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { api } from '../api/client'
 import { connection } from '../api/connection'
 import { ageLabel, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
@@ -7,7 +8,8 @@ import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
 import { IconChevronRight, IconFullscreen, IconPause, IconPlay, IconSettings, IconSkipNext, IconSubtitles, IconVolume, IconVolumeOff, IconForward10, IconReplay10 } from '../components/Icons'
 import { fmt } from './format'
-import { classHeight, fileKbps, played, qualityRows, type Quality } from './quality'
+import { ChangeOver, LEAD_SEC, leadSec } from './changeOver'
+import { classHeight, fileKbps, played, qualityRows, sameStream, type Conversion, type Quality } from './quality'
 import { chooseStream, decodeErrorIsCut, isMatroska, MAX_REOPENS, MOVED_SEC, opensAsIs, prefersMp4, ReopenBudget, resumeFrom, seeksWithin, StreamClock, streamEnded, type Mode } from './stream'
 import { canPlayVideo } from './canPlay'
 import { chapterAt, chaptersOf, chapterStep, type ChapterMark } from './chapters'
@@ -38,6 +40,17 @@ export interface PlayerProps {
 const REPORT_EVERY_MS = 10_000
 const HIDE_AFTER_MS = 3000
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
+/** Another quality this near the film's end begins where the viewer is, not ahead of it. */
+const LAST_SEC = 15
+/** Keyframes are at most this far apart in most files: how much further ahead a copied picture is asked for when the first answer was too near. */
+const GOP_SEC = 12
+
+/** Takes a video's stream from it: its connection closes now, not when the browser gets to it. */
+function empty(v: HTMLVideoElement): void {
+  v.pause()
+  v.removeAttribute('src')
+  v.load()
+}
 
 
 /**
@@ -165,6 +178,43 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const subTracks = useMemo(() => (source?.streams ?? []).filter((s) => s.type === 'subtitle' && s.isTextFormat), [source])
 
   const videoRef = useRef<HTMLVideoElement>(null)
+  // The page's videos by number: the one on the screen (videoRef), and while the quality
+  // changes the one with the new stream behind it (see changeOver). Each is a new element.
+  const [screens, setScreens] = useState({ front: 0, all: [0] })
+  const frontRef = useRef(0)
+  const lastScreen = useRef(0)
+  const elements = useRef(new Map<number, HTMLVideoElement>())
+  /** The video on the screen, kept past React's clearing of videoRef when the player goes. */
+  const onScreen = useRef<HTMLVideoElement | null>(null)
+  const holdScreen = (id: number, el: HTMLVideoElement | null) => {
+    if (el) elements.current.set(id, el)
+    else elements.current.delete(id)
+    if (id !== frontRef.current) return
+    videoRef.current = el
+    if (el) onScreen.current = el
+  }
+  /** The conversion the stream on the screen is (null: the file's own picture). What was chosen may be on its way still. */
+  const made = useRef<Conversion | null>(null)
+  /** The new stream behind the picture (see changeOver), and the number of the change it is for. */
+  const coming = useRef<{ id: number; el: HTMLVideoElement; over: ChangeOver } | null>(null)
+  const change = useRef(0)
+  /** What the last stream took from being asked for to playing, in ms (null: not known), and when the one on its way was asked for. */
+  const took = useRef<number | null>(null)
+  const askedAt = useRef<number | null>(null)
+  /** Said while the quality changes: the picture says nothing of it until it has. */
+  const [changing, setChanging] = useState<string | null>(null)
+  /** Gives up a change of quality under way. True when the film stood waiting for it. */
+  const dropComing = useCallback((): boolean => {
+    change.current++
+    const c = coming.current
+    if (!c) return false
+    coming.current = null
+    c.over.stop()
+    empty(c.el)
+    setScreens((s) => ({ ...s, all: s.all.filter((id) => id !== c.id) }))
+    setChanging(null)
+    return c.over.held
+  }, [])
   const boxRef = useRef<HTMLDivElement>(null)
   const subsRef = useRef<SubtitleRenderer | null>(null)
   const tokenRef = useRef<string>('')
@@ -240,11 +290,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     setErrorState(text)
     setErrorKind(kind)
     if (!text) return
+    dropComing()
     // It stands still, and Play is Try again (what the viewer means stands).
     asking.current = awaiting.current = false
     setPlaying(false)
     setWaiting(false)
-  }, [])
+  }, [dropComing])
   // Loads asked for again by themselves in a row (QUIET_TRIES), and the one waiting to be.
   const quietTries = useRef(0)
   const quietTimer = useRef<number | null>(null)
@@ -276,9 +327,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const v = videoRef.current
     if (!v) return
     const seen = () => setShape(pictureShape(v.videoWidth, v.videoHeight) ?? streamShape)
+    if (screens.front !== 0) seen() // (one that came up from behind has said its size already)
     v.addEventListener('resize', seen)
     return () => v.removeEventListener('resize', seen)
-  }, [streamShape, sourceId])
+  }, [streamShape, sourceId, screens.front])
   const [playing, setPlaying] = useState(true)
   const [waiting, setWaiting] = useState(true)
   // Where this title goes on from (see resumeFrom): said from the first moment on.
@@ -287,6 +339,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
   const [buffered, setBuffered] = useState(0)
   const [volume, setVolume] = useState(savedVolume)
   const [muted, setMuted] = useState(false)
+  const sound = useRef({ volume, muted }) // read when a new video takes the old one's place
+  sound.current = { volume, muted }
   const [rate, setRate] = useState(1)
   const rateRef = useRef(1) // read by a load when its stream is asked for
   const [visible, setVisible] = useState(true)
@@ -473,6 +527,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     const refused = await v.play().then(() => false, () => true)
     // A newer load has taken over, or the stream could not load: it is meant to play still.
     if (my !== loadGen.current || (refused && v.error)) return
+    // Or it was stopped to stand until another quality is there (see changeOver): nobody paused it.
+    if (refused && (coming.current?.over.held || videoRef.current !== v)) return
     if (refused) {
       // The browser plays nothing by itself before a press, or a media key paused it.
       if (v.paused) means(false)
@@ -483,6 +539,16 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
   }, [means])
 
+  /** The sound track a stream carries when [audio] is picked, and how the server sends the picture with it. */
+  const wayTo = (conversion: Conversion | null, audio: number | null) => {
+    const chosen = audioTracks.find((t) => t.index === audio) ?? audioTracks[0]
+    // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
+    // file is remuxed for them rather than played as it is (see prefersMp4); a container
+    // no browser opens (a TS recording, AVI, FLV) is remuxed for every one (opensAsIs).
+    const mp4 = prefersMp4(navigator.userAgent)
+    return { chosen, mp4, direct: chooseStream(conversion?.height ?? 'original', audioTracks, audio, opensAsIs(source?.container, mp4)) === 'direct' }
+  }
+
   /** Decide direct play or remux for the chosen audio track, and load the stream at a position. */
   const load = useCallback(
     async (startSec: number, audio: number | null, resume = false) => {
@@ -490,6 +556,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       const stale = () => my !== loadGen.current
       const v = videoRef.current
       if (!v || !source) return
+      dropComing() // (this stream is the newer choice)
       if (resume) meantToPlay.current = true
       asking.current = awaiting.current = true
       setPlaying(meantToPlay.current)
@@ -504,17 +571,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         tokenRef.current = token
         startSec = opening.current ?? startSec // the viewer may have moved on meanwhile
       }
-      const first = audioTracks[0]
-      const chosen = audioTracks.find((t) => t.index === audio) ?? first
       const conversion = conversionOf(wishRef.current, playableRef.current)
-      // Firefox and Safari: what the server makes comes as fragmented MP4, and a Matroska
-      // file is remuxed for them rather than played as it is (see prefersMp4); a container
-      // no browser opens (a TS recording, AVI, FLV) is remuxed for every one (opensAsIs).
-      const mp4 = prefersMp4(navigator.userAgent)
-      const kind = chooseStream(conversion?.height ?? 'original', audioTracks, audio, opensAsIs(source.container, mp4))
-      const direct = kind === 'direct'
+      const { chosen, mp4, direct } = wayTo(conversion, audio)
+      made.current = conversion
       const give = (src: string, at = 0) => {
         v.src = src
+        askedAt.current = meantToPlay.current ? performance.now() : null
         subsRef.current?.clear() // (black from here until its first picture)
         // Where it starts, by the standard, set before its header is in. Said of every stream:
         // the element keeps what the last one was told if its header never came, and Firefox
@@ -583,7 +645,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       if (stale()) return
       started.current = true
     },
-    [source, audioTracks, startPlaying],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, audioTracks, startPlaying, dropComing],
   )
 
   /**
@@ -628,6 +691,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    */
   const later = (waitSec: number, words: string, kind: ErrorKind = 'other') => {
     dropQuiet()
+    dropComing()
     if (quietTries.current >= QUIET_TRIES) {
       setError(words, kind)
       return
@@ -652,6 +716,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
    * Pause or Play meanwhile is what it goes on with.
    */
   const waitForServer = () => {
+    dropComing()
     resumeWhenBack.current = true
     asking.current = awaiting.current = false
     setPlaying(meantToPlay.current)
@@ -724,6 +789,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
         else if (m.kind === 'direct' && v.readyState === 0) v.currentTime = t
         return
       }
+      // Another quality is on its way behind the picture: it is what plays from the new place.
+      if (coming.current) return reload(t, audioIndexRef.current)
       const rel = m.kind === 'server' ? t - m.offset : t
       if (m.kind === 'direct' || seeksWithin(v, rel)) {
         v.currentTime = rel
@@ -814,8 +881,10 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
       reportRef.current(true, undefined, true)
       subs.destroy()
       subsRef.current = null
-      v.removeAttribute('src')
-      v.load()
+      dropComing()
+      const last = onScreen.current ?? v // (another one than at the start, once the quality was changed)
+      last.removeAttribute('src')
+      last.load()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id, sourceId])
@@ -961,6 +1030,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onPause = () => {
       if (!v.paused) return // started again before the browser said it had been paused
+      askedAt.current = null // (what it takes from here on is the viewer's time)
+      if (coming.current?.over.held) return // it stands until the new quality is there: nobody paused it
       if (!awaiting.current) endWait() // (nothing to show yet: it is still waited for)
       dropSkipTimer()
       // The viewer's: the button, the media keys, the system's controls. A stream that failed
@@ -978,6 +1049,8 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onPlaying = () => {
       endWait()
+      if (askedAt.current !== null) took.current = performance.now() - askedAt.current
+      askedAt.current = null
       tokenRenewed.current = false // the token in use works: a later refusal may be renewed again
       quietTries.current = 0 // and a later refusal is asked again quietly from a fresh count
       // A stream that had been given up went on by itself (a link that only lost packets for
@@ -1034,7 +1107,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     // up on it), played as it is or remuxed (its sound rewritten, the picture as it is):
     // once per file, go on as a conversion from where it was. A remux used to stop with
     // "The video could not be decoded", where the server's conversion carries on.
-    const ownPicture = () => modeRef.current.kind === 'direct' || !conversionOf(wishRef.current, playableRef.current)
+    const ownPicture = () => made.current === null
     const convertInstead = (): boolean => {
       if (!ownPicture() || !playableRef.current) return false
       playableRef.current = false
@@ -1146,57 +1219,42 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     }
     const onEnd = () => {
       if (reconnect(true) !== 'end') return
+      dropComing()
       means(false)
       report(true)
       if (autoplayRef.current) onEnded?.()
     }
     // A seek, or a new stream (its clock starts again at 0), is where playing goes on from.
     const onSeeked = () => clock.current.reset(v)
-    v.addEventListener('seeked', onSeeked)
-    v.addEventListener('loadstart', onSeeked)
-    v.addEventListener('loadstart', newStream)
-    v.addEventListener('loadeddata', lookForPicture)
-    v.addEventListener('timeupdate', lookForPicture)
-    v.addEventListener('seeking', dropSkipTimer)
-    v.addEventListener('ratechange', dropSkipTimer)
-    v.addEventListener('loadedmetadata', onHeader)
-    v.addEventListener('timeupdate', onTime)
-    v.addEventListener('play', onPlay)
-    v.addEventListener('pause', onPause)
-    v.addEventListener('waiting', onWaiting)
-    v.addEventListener('playing', onPlaying)
-    v.addEventListener('error', onError)
-    v.addEventListener('ended', onEnd)
-    v.addEventListener('emptied', onEmptied)
-    v.addEventListener('loadstart', onNewStream)
-    v.addEventListener('progress', onProgress)
-    v.addEventListener('loadeddata', onPicture)
-    v.addEventListener('suspend', onPicture)
+    const off = new AbortController()
+    // (A video whose place another took has a few things to say still: they are not the film's.)
+    const on = (type: string, fn: () => void) => v.addEventListener(type, () => { if (videoRef.current === v) fn() }, { signal: off.signal })
+    on('seeked', onSeeked)
+    on('loadstart', onSeeked)
+    on('loadstart', newStream)
+    on('loadeddata', lookForPicture)
+    on('timeupdate', lookForPicture)
+    on('seeking', dropSkipTimer)
+    on('ratechange', dropSkipTimer)
+    on('loadedmetadata', onHeader)
+    on('timeupdate', onTime)
+    on('play', onPlay)
+    on('pause', onPause)
+    on('waiting', onWaiting)
+    on('playing', onPlaying)
+    on('error', onError)
+    on('ended', onEnd)
+    on('emptied', onEmptied)
+    on('loadstart', onNewStream)
+    on('progress', onProgress)
+    on('loadeddata', onPicture)
+    on('suspend', onPicture)
     return () => {
       dropSkipTimer()
       dropStall()
-      v.removeEventListener('emptied', onEmptied)
-      v.removeEventListener('loadstart', onNewStream)
-      v.removeEventListener('progress', onProgress)
-      v.removeEventListener('loadeddata', onPicture)
-      v.removeEventListener('suspend', onPicture)
-      v.removeEventListener('seeked', onSeeked)
-      v.removeEventListener('loadstart', onSeeked)
-      v.removeEventListener('loadstart', newStream)
-      v.removeEventListener('loadeddata', lookForPicture)
-      v.removeEventListener('timeupdate', lookForPicture)
-      v.removeEventListener('seeking', dropSkipTimer)
-      v.removeEventListener('ratechange', dropSkipTimer)
-      v.removeEventListener('loadedmetadata', onHeader)
-      v.removeEventListener('timeupdate', onTime)
-      v.removeEventListener('play', onPlay)
-      v.removeEventListener('pause', onPause)
-      v.removeEventListener('waiting', onWaiting)
-      v.removeEventListener('playing', onPlaying)
-      v.removeEventListener('error', onError)
-      v.removeEventListener('ended', onEnd)
+      off.abort()
     }
-  }, [source, absTime, report, onEnded, seekTo, reload, duration, srcHeight])
+  }, [source, absTime, report, onEnded, seekTo, reload, duration, srcHeight, screens.front, dropComing])
 
   // ---- volume, rate, fullscreen ----
   useEffect(() => {
@@ -1209,12 +1267,12 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     } catch {
       /* storage blocked or full: the volume lasts for this page */
     }
-  }, [volume, muted])
+  }, [volume, muted, screens.front])
   useEffect(() => {
     const v = videoRef.current
     rateRef.current = rate
     if (v) v.playbackRate = rate
-  }, [rate])
+  }, [rate, screens.front])
   // ---- subtitles follow the picked track and the on / off switch ----
   useEffect(() => {
     const subs = subsRef.current
@@ -1326,14 +1384,128 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
     if (!resumeWhenBack.current) reload(absTime(), idx) // (else it goes on with it when the server is back)
     lastReport.current = 0
   }
+  /**
+   * Another quality (or the file itself: null) without a break: its stream opens behind the
+   * picture, from some seconds ahead, and takes its place when the film is there (ChangeOver).
+   * With the film paused, or nothing left of the old stream to play on, it opens where the
+   * viewer is and the picture stands meanwhile. What cannot be had so is opened as every
+   * other stream is, with the picture gone until it comes.
+   */
+  const changeOver = async (conversion: Conversion | null, audio: number | null): Promise<void> => {
+    dropComing()
+    const my = change.current
+    const load = loadGen.current
+    const stale = () => my !== change.current || load !== loadGen.current
+    const old = videoRef.current
+    if (!old || !source) return
+    const { chosen, mp4, direct } = wayTo(conversion, audio)
+    const from = absTime()
+    const ahead = leadSec(took.current)
+    const lead = ahead * rateRef.current
+    const stands = old.paused || old.readyState < 3 || from + lead > duration - LAST_SEC
+    let at = stands ? from : from + lead
+    if (!conversion) {
+      // The file's own picture begins at a keyframe, so that is where they change places. A
+      // copied one has no other beginning; and from the file itself everything since the
+      // keyframe before the place is read first, up to ten seconds of the film (17 s of a
+      // standing picture, on a line of 3 Mbit/s and a file of 4; no matter on a fast one).
+      let zero: number | null = null
+      for (const on of stands ? [] : direct && ahead < LEAD_SEC ? [lead] : [lead, lead + GOP_SEC]) {
+        zero = await api.remuxStart(source.id, Math.min(from + on, duration - LAST_SEC)).catch(() => null)
+        if (stale()) return
+        if (zero !== null && zero >= absTime() + lead / 2) break
+        zero = null
+      }
+      if (zero === null && !direct) return reload(absTime(), audioIndexRef.current)
+      at = zero ?? at
+    }
+    const mode: Mode = direct ? { kind: 'direct' } : { kind: 'server', audio: chosen?.index ?? null, offset: at }
+    const id = ++lastScreen.current
+    flushSync(() => {
+      setScreens((s) => ({ front: s.front, all: [s.front, id] }))
+      setChanging(`Changing to ${conversion ? conversion.label : 'the original'}\u2026`)
+    })
+    const el = elements.current.get(id)
+    if (!el || stale()) return
+    const over = new ChangeOver({
+      front: old,
+      back: el,
+      at,
+      start: direct ? at : 0,
+      place: absTime,
+      meant: () => meantToPlay.current,
+      onReady: (ms) => {
+        took.current = ms
+      },
+      prepare: (b) => {
+        b.volume = sound.current.volume
+        b.muted = sound.current.muted
+        b.playbackRate = rateRef.current
+      },
+      onHold: () => {
+        // (Play and Pause say what is meant from here on, as while any stream opens.)
+        asking.current = awaiting.current = true
+        setWaiting(true)
+      },
+      onShow: () => {
+        coming.current = null
+        change.current++
+        frontRef.current = id
+        videoRef.current = onScreen.current = el
+        modeRef.current = mode
+        made.current = conversion
+        askedStart.current = at
+        clock.current = new StreamClock()
+        clock.current.reset(el)
+        asking.current = awaiting.current = false
+        tokenRenewed.current = false
+        quietTries.current = 0
+        subsRef.current?.setVideo(el, direct ? 0 : at)
+        empty(old)
+        flushSync(() => {
+          setScreens({ front: id, all: [id] })
+          setChanging(null)
+          setWaiting(false)
+        })
+        if (!meantToPlay.current) el.pause()
+      },
+      onGiveUp: (why) => {
+        if (why === 'dry') void changeOver(conversion, audioIndexRef.current)
+        else reload(absTime(), audioIndexRef.current)
+      },
+    })
+    coming.current = { id, el, over }
+    el.src = conversion
+      ? api.transcodeUrl(source.id, conversion, chosen?.index ?? null, at, tokenRef.current, mp4)
+      : direct
+        ? api.streamUrl(source.id, tokenRef.current, isMatroska(source.container))
+        : api.remuxUrl(source.id, chosen?.index ?? null, at, tokenRef.current, mp4)
+    if (direct) el.currentTime = at
+    over.begin()
+  }
   const changeQuality = (q: Quality) => {
     wishRef.current = { quality: q, on: item.id }
     setWish(wishRef.current)
     setMenu('none')
     reopens.current.reset() // a new stream the viewer asked for: a fresh start
-    if (!resumeWhenBack.current) reload(absTime(), audioIndex)
+    if (resumeWhenBack.current) return // (it goes on with it when the server is back)
+    const v = videoRef.current
+    const waits = !!coming.current?.over.held
+    // A picture is up to play on, or to stand (the browser's own small window shows one video, and closes with it).
+    const up = !!v && !errorNow.current && opening.current === null && started.current && (waits || (!asking.current && !awaiting.current)) && v.readyState >= 2 && !v.seeking && !v.ended && document.pictureInPictureElement !== v
+    if (!up) return reload(absTime(), audioIndex)
+    const to = conversionOf(wishRef.current, playableRef.current)
+    if (!sameStream(to, made.current)) return void changeOver(to, audioIndex)
+    // Back to what is on the screen: it plays on.
+    dropComing()
+    if (!waits) return
+    asking.current = awaiting.current = false
+    setWaiting(false)
+    if (meantToPlay.current) void startPlaying()
   }
   const converted = conversionOf(wish, playable)
+  // (Said while something is on its way: paused before the film got there, nothing is.)
+  const saysChanging = changing && (playing || waiting) ? changing : null
   const changeSub = (idx: number | null) => {
     ownTracks.current.sub = true
     setSubIndex(idx)
@@ -1350,7 +1522,9 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
 
   return (
     <div ref={boxRef} className={'player' + (hidden ? ' player--hidden' : '')} style={shape ? ({ '--shape': shape } as React.CSSProperties) : undefined} onMouseMove={poke} onMouseLeave={() => playing && menu === 'none' && setVisible(false)}>
-      <video ref={videoRef} playsInline preload="metadata" onClick={togglePlay} onDoubleClick={toggleFullscreen} />
+      {screens.all.map((id) => (
+        <video key={id} ref={(el) => holdScreen(id, el)} className={id === screens.front ? undefined : 'player__behind'} aria-hidden={id === screens.front ? undefined : true} playsInline preload={id === 0 ? 'metadata' : 'auto'} onClick={togglePlay} onDoubleClick={toggleFullscreen} />
+      ))}
       {waiting && !error && (
         <div className="player__wait">
           <div className="spinner" />
@@ -1382,7 +1556,7 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           </div>
         </div>
       )}
-      {!error && (away || placeTrouble || notice) && (
+      {!error && (away || placeTrouble || notice || saysChanging) && (
         <div className="player__notes">
           {away && (
             <div className="player__notice" role="status">
@@ -1397,6 +1571,11 @@ export function Player({ item, series, next, onNext, onEnded }: PlayerProps) {
           {notice && (
             <div className="player__notice" role="status">
               <Said text={notice} />
+            </div>
+          )}
+          {saysChanging && (
+            <div className="player__notice" role="status">
+              {saysChanging}
             </div>
           )}
         </div>

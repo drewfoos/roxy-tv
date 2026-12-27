@@ -56,5 +56,5 @@ export const client = { api, ApiError: class extends Error {} }
 /** What the subtitle renderer was told. */
 export const subs = { offset: 0, cleared: 0 }
 export const subtitles = {
-  createSubtitleRenderer: () => ({ setTrack: async () => undefined, setOffset: (s: number) => void (subs.offset = s), setDelay: () => undefined, clear: () => void subs.cleared++, destroy: () => undefined }),
+  createSubtitleRenderer: () => ({ setTrack: async () => undefined, setOffset: (s: number) => void (subs.offset = s), setVideo: (_el: HTMLVideoElement, s: number) => void (subs.offset = s), setDelay: () => undefined, clear: () => void subs.cleared++, destroy: () => undefined }),
 }
