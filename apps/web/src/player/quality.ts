@@ -141,7 +141,7 @@ export function played(quality: Quality, chosen: Chosen, playable: boolean, srcH
   return (playable ? within(c, lighterThan(file)) : null) ?? c
 }
 
-/** A row of the gear menu. */
+/** A row of the gear menu. (Its hint is one line long: with two a row, the last ones were out of sight in a window of 1440 x 900.) */
 export interface QualityRow {
   id: Quality
   label: string
@@ -158,13 +158,7 @@ export function qualityRows(playable: boolean, srcHeight: number, file: number, 
   const lower = playable ? smallerThan(srcHeight, file) : CONVERSIONS.filter((c) => (c.light ? !(srcHeight > 0) || c.height * 0.94 <= srcHeight : c.height < top.height))
   const listed = !now || now.id === 'original' ? lower : lower.some((c) => c.id === now.id) ? lower.map((c) => (c.id === now.id ? named(now, srcHeight) : c)) : [...lower, named(now, srcHeight)].sort((a, b) => streamKbps(b) - streamKbps(a))
   const first: QualityRow = playable
-    ? { id: 'original', label: srcHeight ? `${resolutionLabel(srcHeight)} (Original)` : 'Original', hint: `${file > 0 ? `${rateLabel(file)}. ` : ''}The file as it is, nothing re-encoded.` }
+    ? { id: 'original', label: srcHeight ? `${resolutionLabel(srcHeight)} (Original)` : 'Original', hint: file > 0 ? `${rateLabel(file)}, the file as it is` : 'The file as it is' }
     : { id: 'original', label: top.label, hint: 'Converted by the server: this browser cannot play the file itself.' }
-  return [first, ...listed.map((c) => ({ id: c.id, label: c.label, hint: hintOf(c) }))]
-}
-
-function hintOf(c: Conversion): string {
-  const rate = `Up to ${rateLabel(streamKbps(c))}. `
-  if (!c.light) return `${rate}A smaller picture, made by the server as it plays.`
-  return rate + (c.id === 480 ? 'Uses the least data.' : 'Good for slower connections.')
+  return [first, ...listed.map((c) => ({ id: c.id, label: c.label, hint: `Up to ${rateLabel(streamKbps(c))}` }))]
 }

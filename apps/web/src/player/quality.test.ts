@@ -8,7 +8,7 @@ import { classHeight, CONVERSIONS, fileKbps, played, qualityRows, rateLabel, res
 // 1080p, 720p was heavier than the file itself for 1,541, and 480p for 589.
 
 const of = (id: Quality): Conversion => CONVERSIONS.find((c) => c.id === id)!
-const menu = (height: number, file: number, playable = true, now: Conversion | null = null) => qualityRows(playable, height, file, now).map((r) => `${r.label}: ${r.hint.split('. ')[0]}`)
+const menu = (height: number, file: number, playable = true, now: Conversion | null = null) => qualityRows(playable, height, file, now).map((r) => `${r.label}: ${r.hint.split(', ')[0]}`)
 
 // A film wider than 16:9 has fewer lines than its size's name says: 3840 x 1604 is 4K. By
 // height alone it read as "1604p" and was offered nothing between itself and 1080p.
@@ -67,7 +67,7 @@ describe('the gear menu', () => {
     expect(menu(360, 2000), 'smaller than all of them').toEqual(['360p (Original): 2 Mbit/s'])
   })
   it('goes by the size alone for a file of unknown rate, and lists all for one of unknown size', () => {
-    expect(menu(1080, 0)).toEqual(['1080p (Original): The file as it is, nothing re-encoded.', '1080p light: Up to 2 Mbit/s', '720p: Up to 1.2 Mbit/s', '480p: Up to 0.6 Mbit/s'])
+    expect(menu(1080, 0)).toEqual(['1080p (Original): The file as it is', '1080p light: Up to 2 Mbit/s', '720p: Up to 1.2 Mbit/s', '480p: Up to 0.6 Mbit/s'])
     expect(smallerThan(0, 0).map((c) => c.id)).toEqual([2160, 1440, 1080, '1080-light', 720, 480])
     expect(smallerThan(4320, 0).map((c) => c.id)).toEqual([2160, 1440, 1080, '1080-light', 720, 480])
   })

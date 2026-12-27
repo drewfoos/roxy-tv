@@ -664,9 +664,9 @@ describe('Player', () => {
       await mount(tall('a', 1080, 1500))
       click(host.querySelector('[aria-label="Settings"]'))
       expect([...host.querySelectorAll('.panel__list .panel__row')].map((b) => b.textContent)).toEqual([
-        '1080p (Original)1.5 Mbit/s. The file as it is, nothing re-encoded.',
-        '720pUp to 1.2 Mbit/s. Good for slower connections.',
-        '480pUp to 0.6 Mbit/s. Uses the least data.',
+        '1080p (Original)1.5 Mbit/s, the file as it is',
+        '720pUp to 1.2 Mbit/s',
+        '480pUp to 0.6 Mbit/s',
       ])
     })
     it('asks for a light conversion as one, held under the file', async () => {
