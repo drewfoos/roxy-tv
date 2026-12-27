@@ -1704,7 +1704,7 @@ class PlayerSession(
 
     /**
      * A stream from the server that the link cannot keep up with (the second stall within
-     * five minutes, or the link slower than the stream for 20 s: [SlowLink]) steps down to the
+     * five minutes, or the link slower than the stream for 20 s, 5 s where it is far slower: [SlowLink]) steps down to the
      * best quality the link was measured to have room for, and the player says so. It holds for the rest
      * of this playback (the link is the same for the next episode); a quality the viewer
      * picks in the menu is played as picked, and nothing steps down after it.
@@ -1713,13 +1713,14 @@ class PlayerSession(
         val now = SystemClock.elapsedRealtime()
         val looking = autoQuality && !local && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
             life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null &&
-            !player.isPaused() && now >= settlingUntil
-        if (!looking) { slowLink.notLooking(); lineRate.rest(); return }
-        if (player.readerIdle()) lineRate.rest() else lineRate.look(now, receivedBytes())
+            !player.isPaused()
+        // (What the line brings is seen best while a stream just opened fills up.)
+        if (!looking || player.readerIdle()) lineRate.rest() else lineRate.look(now, receivedBytes())
+        if (!looking || now < settlingUntil) { slowLink.notLooking(); return }
         // What this stream needs: a conversion's rate as asked (and its sound), the file's own.
         val need = if (transcoding) asked.streamKbps * 1000L / 8 else fileBytesPerSec
-        if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())) return
         val line = lineRate.kbps()
+        if (!slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle(), line)) return
         val to = SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)
         if (to == null) { autoQuality = false; Timber.i("the link is slow, and there is no lower quality to go to"); return }
         val at = place() ?: return

@@ -18,10 +18,10 @@ class SlowLinkTest {
     private val mb = 1_000_000L / 8 // a megabit a second, in bytes a second
 
     /** Half-second looks from [fromMs] for [forMs], each with what mpv says. */
-    private fun SlowLink.looks(fromMs: Long, forMs: Long, starved: Boolean = false, speed: Long? = 20 * mb, need: Long = 8 * mb, ahead: Double = 2.0, idle: Boolean = false): Boolean {
+    private fun SlowLink.looks(fromMs: Long, forMs: Long, starved: Boolean = false, speed: Long? = 20 * mb, need: Long = 8 * mb, ahead: Double = 2.0, idle: Boolean = false, line: Int? = null): Boolean {
         var t = fromMs
         var said = false
-        while (t < fromMs + forMs) { said = look(t, starved, speed, need, ahead, idle) || said; t += 500 }
+        while (t < fromMs + forMs) { said = look(t, starved, speed, need, ahead, idle, line) || said; t += 500 }
         return said
     }
 
@@ -46,6 +46,16 @@ class SlowLinkTest {
         val link = SlowLink()
         assertFalse(link.looks(0, 19_000, speed = 5 * mb, need = 8 * mb))
         assertTrue(link.looks(19_000, 2_000, speed = 5 * mb, need = 8 * mb))
+    }
+
+    // 8.6 Mb/s on a line of 1.7: 27 s of a spinner before anything was done about it (2026-12-26).
+    @Test fun aLinkThatCarriesNotEvenHalfIsTooSlowAfterFive() {
+        val link = SlowLink()
+        assertFalse(link.looks(0, 5_000, speed = 2 * mb, need = 8 * mb, line = 2_000))
+        assertTrue(link.looks(5_000, 1_000, speed = 2 * mb, need = 8 * mb, line = 2_000))
+        assertFalse("more than half: it may come right", SlowLink().looks(0, 19_000, speed = 5 * mb, need = 8 * mb, line = 5_000))
+        assertFalse("not measured yet", SlowLink().looks(0, 19_000, speed = 2 * mb, need = 8 * mb))
+        assertFalse("read ahead enough", SlowLink().looks(0, 60_000, speed = 2 * mb, ahead = 30.0, line = 2_000))
     }
 
     @Test fun aFullCacheOrRoomAheadSaysNothingOfTheLink() {
@@ -137,11 +147,11 @@ class SlowLinkTest {
         }
         assertTrue("looked at with every tick", "watchStall()\n                watchLink()" in src)
         val watch = body("private fun watchLink()")
-        assertTrue("on what mpv reports", "slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle())" in watch)
+        assertTrue("on what mpv reports", "slowLink.look(now, player.starved(), player.cacheSpeed(), need, player.readAhead(), player.readerIdle(), line)" in watch)
         assertTrue("to what the line has room for", "SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line)" in watch)
         assertTrue("where it is", "restartTranscode(at)" in watch)
         assertTrue("said in the player", "flashOsd(\"Slow connection: playing at \${to.label}\"" in watch)
-        assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused() && now >= settlingUntil" in watch && "!serverAway" in watch && "autoQuality" in watch)
+        assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused()\n" in watch && "now < settlingUntil) { slowLink.notLooking(); return }" in watch && "!serverAway" in watch && "autoQuality" in watch)
         assertTrue("a pick in the menu is played as picked", "autoQuality = false // picked by the viewer" in body("private fun changeQuality("))
         assertTrue("a new item measures afresh", "slowLink.reset()" in body("private fun prepareAndPlay("))
     }

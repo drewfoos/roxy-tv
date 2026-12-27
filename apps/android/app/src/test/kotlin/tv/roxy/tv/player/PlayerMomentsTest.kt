@@ -904,12 +904,12 @@ class PlayerMomentsTest {
     // A heavy file on a slow line: mpv reads from the keyframe before the place and throws that away, 8-9 s
     // in which its read-ahead's end stands though the line is full. It was opened again, and again, for ever.
     @Test fun aStartThatStillLoadsIsNotBegunAnew() {
-        val w = world(start = 700).shown()
+        val w = PlayerWorld(start = 700, fileBytes = { 900_000_000 }).also { world = it }.shown()
         w.mpv.opened(); w.settle()
         w.lib.say("paused-for-cache", true); w.lib.say("cache-speed", 350_000L)
         var brought = 0L
         w.session.receivedBytes = { brought }
-        repeat(30) { brought += 175_000; w.idle(500) } // (after 20 s a lower quality is tried: SlowLink)
+        repeat(30) { brought += 175_000; w.idle(500) } // (after 20 s a lower quality is tried, and sooner on a line that carries not even half: SlowLink)
         assertEquals("asked for once: ${w.mpv.asked}", 1, w.mpv.asked.size)
         assertNull(w.session.osd)
         w.mpv.picture(); w.settle(); w.idle(1_000)
@@ -943,7 +943,7 @@ class PlayerMomentsTest {
     // 2026-12-26: a 6.5 Mb/s episode at 3 Mb/s went to 720p, which took 4.3, and then to 480p: 40 s for 28 s of film.
     @Test fun aSlowLineGoesOnceAndToTheBestItCarries() {
         val w = PlayerWorld(start = 300, fileBytes = { 1_170_000_000 }).also { world = it }.shown().plays(16.0)
-        w.starvedAt(3000, 24_000)
+        w.starvedAt(3000, 9_000)
         assertEquals("one other stream: ${w.mpv.asked}", 2, w.mpv.asked.size)
         assertTrue(w.lastAsked, "height=1080&bitrate=2000" in w.lastAsked && "light=1" in w.lastAsked)
         assertEquals("Slow connection: playing at 1080p light", w.session.osd)
@@ -961,6 +961,24 @@ class PlayerMomentsTest {
         assertEquals("up to 1.5 Mbit/s", w.session.ui.qualityOptions.first { it.key == "1080-light" }.rate)
         w.knowsNext(); w.session.actions.next(); w.quiet()
         assertTrue(w.lastAsked, "s2/transcode" in w.lastAsked && Regex("height=1080&bitrate=15[0-9]0&").containsMatchIn(w.lastAsked))
+    }
+
+    // Two stalls right after the start: the line was not measured yet, and what plays best on one of 3 was tried on 1.7.
+    @Test fun aLineTooSlowFromTheStartIsKnownByThen() {
+        val w = PlayerWorld(start = 300, fileBytes = { 1_170_000_000 }).also { world = it }.shown().plays(0.1)
+        var brought = 0L
+        w.session.receivedBytes = { brought }
+        fun waits(ms: Int, stalled: Boolean) { w.mpv.ahead = 1.0; w.mpv.stall(stalled); repeat(ms / 500) { brought += 1700 * 1000 / 8 / 2; w.idle(500) } }
+        waits(5_500, true); waits(500, false); waits(1_000, true); waits(500, false); waits(1_000, true); w.quiet()
+        assertEquals("${w.mpv.asked}", 2, w.mpv.asked.size)
+        assertTrue(w.lastAsked, Regex("height=1080&bitrate=1[45][0-9]0&").containsMatchIn(w.lastAsked))
+    }
+
+    @Test fun aFileFarTooHeavyForTheLineIsNotWaitedFor() {
+        val w = PlayerWorld(start = 300, fileBytes = { 1_550_000_000 }).also { world = it }.shown().plays(0.1)
+        w.starvedAt(1700, 12_000); w.quiet()
+        assertEquals("${w.mpv.asked}", 2, w.mpv.asked.size)
+        assertTrue(w.lastAsked, Regex("height=1080&bitrate=1[45][0-9]0&").containsMatchIn(w.lastAsked))
     }
 
     // A quality says "no more than this": the next episode's file takes less as it is, and is the better picture.

@@ -308,7 +308,8 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
 - A default (in the app one for Wi-Fi and one for mobile data) and a pick made on an
   earlier episode mean "no more than this": a file that takes no more plays as it is.
 - On a connection too slow for the stream the app goes, once, to the best quality that fits
-  what it measured the connection to bring, not down the list one by one.
+  what it measured the connection to bring, not down the list one by one: after the second
+  stall, or 20 s of falling behind (5 s where the connection carries not even half).
 - `GET /v1/system/transcoding` -> `{encoder, ffmpeg, fenced}`: the encoder in use (`nvenc`,
   `qsv`, `vaapi`, `amf` or `software`), ffmpeg's version (signed in only: the public
   `/v1/system/info` does not give it), and whether ffmpeg runs inside the fence.

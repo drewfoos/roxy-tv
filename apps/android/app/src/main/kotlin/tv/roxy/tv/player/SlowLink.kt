@@ -10,7 +10,9 @@ package tv.roxy.tv.player
  *   or
  * - for [slowForMs] on end, the link bringing less than the stream needs (cache-speed against
  *   the stream's rate) while the reader is at work and little is read ahead: a cache that is
- *   full, or a stream read to its end, reads nothing and says nothing of the link.
+ *   full, or a stream read to its end, reads nothing and says nothing of the link. For
+ *   [farTooSlowForMs] where the line was measured to carry not even half of it: an 8.6 Mb/s
+ *   file on a line of 1.7 showed its first picture after 27 s, all of them waited in vain.
  *
  * Before, a stream that kept stalling with the server answering was reopened at the same
  * quality, which stalled again: a 5-20 Mb/s original over a relayed Tailscale path or weak
@@ -19,6 +21,7 @@ package tv.roxy.tv.player
 internal class SlowLink(
     private val windowMs: Long = 5 * 60_000L,
     private val slowForMs: Long = 20_000L,
+    private val farTooSlowForMs: Long = 5_000L,
     /** Read ahead past this, the player has room: a slow link shows as a stall long before. */
     private val lowAheadSec: Double = 10.0,
 ) {
@@ -46,10 +49,11 @@ internal class SlowLink(
      * A look (every half second while the stream plays). [starved]: mpv waits for data;
      * [speedBps]: what the link brings, bytes per second (null: not known); [needBps]: what the
      * stream needs, bytes per second (0: not known); [aheadSec]: seconds read ahead;
-     * [readerIdle]: the reader has stopped (cache full, or the stream read to its end).
+     * [readerIdle]: the reader has stopped (cache full, or the stream read to its end);
+     * [lineKbps]: what the line carried lately ([LineRate]; null: not measured).
      * True when the link is too slow for this stream (said once: [reset] after acting on it).
      */
-    fun look(nowMs: Long, starved: Boolean, speedBps: Long?, needBps: Long, aheadSec: Double?, readerIdle: Boolean): Boolean {
+    fun look(nowMs: Long, starved: Boolean, speedBps: Long?, needBps: Long, aheadSec: Double?, readerIdle: Boolean, lineKbps: Int? = null): Boolean {
         while (stalls.isNotEmpty() && nowMs - stalls.first() > windowMs) stalls.removeFirst()
         if (starved && !starving) stalls.addLast(nowMs)
         starving = starved
@@ -57,7 +61,8 @@ internal class SlowLink(
         val measuring = !readerIdle && needBps > 0 && speedBps != null && (aheadSec ?: 0.0) < lowAheadSec
         if (measuring && speedBps!! * 10 < needBps * 9) {
             val since = slowSince ?: nowMs.also { slowSince = it }
-            if (nowMs - since >= slowForMs) return true
+            val far = lineKbps != null && lineKbps * 1000L / 8 * 2 < needBps
+            if (nowMs - since >= (if (far) farTooSlowForMs else slowForMs)) return true
         } else slowSince = null
         return false
     }
@@ -115,9 +120,9 @@ internal class LineRate(private val windowMs: Long = 30_000L, private val outage
     /** The reader stands (paused, the cache full, no stream): what comes now says nothing of the line. */
     fun rest() { sinceMs = -1L }
 
-    /** In kb/s; null until five seconds of it were seen. */
+    /** In kb/s; null until four seconds of it were seen. */
     fun kbps(): Int? {
         val ms = stretches.sumOf { it.ms }
-        return if (ms < 5_000L) null else (stretches.sumOf { it.bytes } * 8 / ms).toInt()
+        return if (ms < 4_000L) null else (stretches.sumOf { it.bytes } * 8 / ms).toInt()
     }
 }
