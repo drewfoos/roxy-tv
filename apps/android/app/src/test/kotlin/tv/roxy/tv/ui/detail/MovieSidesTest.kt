@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -46,8 +47,13 @@ class MovieSidesTest {
     private val prefs = Prefs(ApplicationProvider.getApplicationContext<android.app.Application>(), scope)
     private val api = RoxyApi(prefs)
 
+    // One thread, as the app's main thread is: the answers come at the same moment, and each is
+    // laid into what the last one left. On threads of their own (Unconfined) one of them was
+    // lost in a third of the rounds, which is the test's doing and not the page's.
+    private val main = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     @Before fun start() {
-        Dispatchers.setMain(Dispatchers.Unconfined)
+        Dispatchers.setMain(main.asCoroutineDispatcher())
         movieSides.clear()
         runBlocking { prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "p", serverId = "srv1")) }
     }
@@ -55,7 +61,7 @@ class MovieSidesTest {
     @After fun stop() {
         gate.release(100)
         runBlocking { prefs.clearSession() }
-        Dispatchers.resetMain(); server.close(); scope.cancel(); movieSides.clear()
+        Dispatchers.resetMain(); main.shutdown(); server.close(); scope.cancel(); movieSides.clear()
     }
 
     private fun waitFor(what: String, ok: () -> Boolean) {
