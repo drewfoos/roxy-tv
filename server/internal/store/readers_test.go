@@ -35,9 +35,23 @@ func withReaders(t *testing.T, n int) (*Store, context.Context) {
 	return st, ctx
 }
 
-// Unless asked for there are none: the store is the one connection it was.
-func TestThereAreNoReadersUnlessAskedFor(t *testing.T) {
-	for _, set := range []string{"", "0", "-3", "four", " "} {
+// Left unsaid there are four of them; a word that is no number says nothing either.
+func TestThereAreReadersUnlessTheyAreTurnedOff(t *testing.T) {
+	for _, set := range []string{"", " ", "four"} {
+		t.Setenv("ROXY_DB_READERS", set)
+		st, _, ctx := openTest(t)
+		if st.rd == nil || st.rd.n != readersByDefault {
+			t.Fatalf("ROXY_DB_READERS=%q did not open the %d read-only connections there are by default", set, readersByDefault)
+		}
+		if info, err := st.DatabaseInfo(ctx); err != nil || info.Readers.Readers != readersByDefault {
+			t.Fatalf("ROXY_DB_READERS=%q: the store says it has %d readers (%v)", set, info.Readers.Readers, err)
+		}
+	}
+}
+
+// Turned off there are none: the store is the one connection it was.
+func TestThereAreNoReadersWhenTurnedOff(t *testing.T) {
+	for _, set := range []string{"0", "-3", " 0 "} {
 		t.Setenv("ROXY_DB_READERS", set)
 		st, _, ctx := openTest(t)
 		if st.rd != nil {

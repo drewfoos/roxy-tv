@@ -15,13 +15,13 @@ database, cache or monitoring service.
 
 ## How it works today
 
-- **One connection** for everything (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
+- **One connection writes** (`SetMaxOpenConns(1)`), in WAL mode, foreign keys on,
   a 5 s busy timeout, `synchronous=NORMAL`, `journal_size_limit` 32 MB (`store.Open`: the
   log's file is cut back to that each time the log starts over; without it SQLite never
   shrinks the file while the database is open, so a VACUUM left a log the size of the
   database beside it until the server stopped).
-- **With `ROXY_DB_READERS=4` (0, the default: none), four more connections that only
-  read** (`store/readers.go`). A statement that asks (a `SELECT`, or a `WITH` in which
+- **Four more connections only read** (`store/readers.go`; `ROXY_DB_READERS` is how
+  many, 4 when it is not set, and 0 leaves the one connection for everything). A statement that asks (a `SELECT`, or a `WITH` in which
   no word that writes stands) run on the store's database goes to one of them; every
   write, every `PRAGMA`, and everything run on a transaction stays where it was. `view`
   is then a transaction on a reader. The readers are opened read-only and with
@@ -342,7 +342,7 @@ ones above it are in.**
 | 4 | The helpers: reads, write transactions, read snapshots, column types | done 2026-12-14 (below) |
 | 5 | Statements kept prepared | done 2026-12-14 (below) |
 | 6 | Bounded writes | done 2026-12-14 (below) |
-| 7 | One writer and four read-only connections | in, behind `ROXY_DB_READERS`, off by default (below) |
+| 7 | One writer and four read-only connections | done 2026-12-14, on by default since 2026-12-28 (below) |
 | 8 | Migrations the server can undo by itself | done 2026-12-14 (below) |
 | 9 | Integrity diagnostics, and a doctor command | done 2026-12-14 (below) |
 
@@ -546,11 +546,12 @@ writes are over.
 - No background writer runs during a scan (Navidrome's lock trouble came from exactly
   that, and from one `ANALYZE` holding the write lock for 26 minutes).
 
-### Stage 7, as done (2026-12-14): in, behind the switch, off by default
+### Stage 7, as done (2026-12-14), and on by default since 2026-12-28
 
-`ROXY_DB_READERS=4` in the server's environment turns it on (16 at most; 0 or unset is
-the one connection). "How it works today" says what it does. Nothing else changes with
-it: no schema, no file format; taking the line out again is the way back.
+`ROXY_DB_READERS` in the server's environment is how many there are (4 when it is not
+set, 16 at most, 0 for the one connection). "How it works today" says what it does.
+Nothing else changes with it: no schema, no file format; `ROXY_DB_READERS=0` is the way
+back.
 
 **The mixed load, whole requests, three runs each (medians), 100,000 songs:**
 
@@ -608,14 +609,14 @@ none given up, reads held for 200 ms at the last.
   disk the copy was still being written out for the whole run, and the first write
   waited 23 s for it. The copy is synced first.
 
-**Before it is on by default** (the conditions of the plan):
+**Before it was on by default** (the conditions of the plan, all met):
 
 | Condition | State |
 |---|---|
-| The store's, the API's, the music's, the library's and the sign-in's suites with readers on, under the race detector, in CI | a named step of the Go job |
+| The store's, the API's, the music's, the library's and the sign-in's suites with readers on, under the race detector, in CI | was a named step of the Go job; now the whole suite runs so, and the named step is `ROXY_DB_READERS=0` |
 | What a route writes is read back through the readers | the API's suite 16 times with four readers: no failure |
 | The mixed load on slow storage and on a constrained machine | done, above |
-| A week on a real server with the Database page watched ("Waited to read", "Write-ahead log emptied … given up") | not yet |
+| A week on a real server with the Database page watched ("Waited to read", "Write-ahead log emptied … given up") | two weeks (2026-12-14 to -28), 29 starts: no "database is locked", no emptying given up |
 
 The plan as it was written:
 
@@ -725,7 +726,7 @@ server), and the time to write it once an upgrade.
   players, favourites, a scan saving 200 songs a second, a loudness pass), with the
   percentiles of every kind of request, the waits for the connection and the costliest
   statements: `ROXY_MIXED=1 go test ./internal/store -run MixedWorkload -v -timeout 60m`
-  (the file's header lists its settings; `ROXY_DB_READERS=4` in front for the readers,
+  (the file's header lists its settings; `ROXY_DB_READERS=0` in front for one connection,
   `ROXY_MIXED_LOG_MB=6` to see the log emptied in a short run). Run it before and after
   any change to this layer, on the same machine in the same hour, three times each: its figures compare,
   they are not absolute, and one run's percentiles move by a third. It times each

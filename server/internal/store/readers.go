@@ -22,11 +22,13 @@ import (
 //
 // SQLite in WAL mode lets any number of connections read while one writes. With the one
 // connection the store has had, a read waits for every other read and every write, and
-// the other way round. ROXY_DB_READERS=n gives it n more connections that only read:
+// the other way round. So there are readersByDefault more connections that only read:
 // what asks goes to them, what changes things stays on the one that writes.
+// ROXY_DB_READERS=n makes them n, and 0 is the store with its one connection.
 //
-// OFF unless that is set (0, the default, is the store as it was). It stays off by
-// default until it has been run on slow storage and a small machine.
+// On by default since 2026-12-28: they had been run on slow storage and on a small
+// machine, and for two weeks on a real server where no statement found the database
+// locked and no emptying of the log was given up.
 //
 // Which connection a statement uses is decided here and nowhere else, by what the
 // statement is: a SELECT (or a WITH that only reads) run on the store's database goes to
@@ -70,8 +72,12 @@ var (
 	emptiedAgainAtMost = 5 * time.Minute
 )
 
-// readersAtMost bounds ROXY_DB_READERS.
-const readersAtMost = 16
+const (
+	// readersByDefault is how many there are when ROXY_DB_READERS is not set.
+	readersByDefault = 4
+	// readersAtMost bounds ROXY_DB_READERS.
+	readersAtMost = 16
+)
 
 // readers is the store's read-only side.
 type readers struct {
@@ -96,13 +102,19 @@ type readers struct {
 // readersOf: the read-only side of each database a store has open with readers.
 var readersOf sync.Map // *sql.DB (the writer's) -> *readers
 
-// readersWanted is ROXY_DB_READERS: how many read-only connections to open, 0 for none.
+// readersWanted is how many read-only connections to open, 0 for none: ROXY_DB_READERS,
+// or readersByDefault where that is not set or is no number.
 func readersWanted() int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ROXY_DB_READERS")))
-	if err != nil || n < 0 {
-		return 0
+	set := strings.TrimSpace(os.Getenv("ROXY_DB_READERS"))
+	if set == "" {
+		return readersByDefault
 	}
-	return min(n, readersAtMost)
+	n, err := strconv.Atoi(set)
+	if err != nil {
+		slog.Warn("store: ROXY_DB_READERS is not a number; the default is used", "set", set, "readers", readersByDefault)
+		return readersByDefault
+	}
+	return min(max(n, 0), readersAtMost)
 }
 
 // openReaders opens n read-only connections to the store's database, after the

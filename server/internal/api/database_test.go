@@ -95,9 +95,12 @@ func TestDatabaseInfoIsTheAdminsAndSaysWhatTheDatabaseDoes(t *testing.T) {
 	if got.Connections.Max != 1 || got.Connections.Open < 1 {
 		t.Errorf("the connections: %+v", got.Connections)
 	}
-	// The read-only connections are those the server was started with (the suite is run
-	// with ROXY_DB_READERS set as well): none unless asked for.
-	wantReaders, _ := strconv.Atoi(os.Getenv("ROXY_DB_READERS"))
+	// The read-only connections are those the server was started with: four, unless the
+	// suite is run with ROXY_DB_READERS saying otherwise.
+	wantReaders := 4
+	if set := os.Getenv("ROXY_DB_READERS"); set != "" {
+		wantReaders, _ = strconv.Atoi(set)
+	}
 	if got.Readers.Count != wantReaders || (wantReaders > 0 && got.Readers.Open < 1) || got.Readers.GaveUp != 0 {
 		t.Errorf("the read-only connections, with ROXY_DB_READERS=%q: %+v", os.Getenv("ROXY_DB_READERS"), got.Readers)
 	}
