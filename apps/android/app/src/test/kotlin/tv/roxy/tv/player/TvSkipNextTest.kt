@@ -216,6 +216,7 @@ class TvSkipNextTest {
         val s = screen(PlayerSettings(nextCard = true)).tv(start = 1345)
         s.key(KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK)
         assertTrue(s.until(15_000) { s.shows("next-card") })
+        s.pass(500) // (as long as it takes to ask for the remote)
         assertEquals("the list stays", Sheet.Audio, s.session.sheet)
         assertFalse("and keeps the remote: ${s.focus()}", "Play now" in s.focus().orEmpty())
         s.key(KeyEvent.KEYCODE_BACK); s.key(KeyEvent.KEYCODE_BACK); s.pass(300)

@@ -40,6 +40,7 @@ class FilmFactsTest {
             DiscoverItem(tmdbId = 1, type = "tv", title = "The show", libraryItemId = "s1"),
             DiscoverItem(tmdbId = 2, type = "movie", title = "Another"),
             DiscoverItem(tmdbId = 2, type = "tv", title = "A show of the same number"),
+            DiscoverItem(tmdbId = 2, type = "movie", title = "Another, named twice"),
         )
         assertEquals(listOf("s1", "tmdb:movie:2", "tmdb:tv:2"), alikeOf(listOf(show), similar).map { it.key })
         assertEquals(listOf("tmdb:tv:1", "tmdb:movie:2", "tmdb:tv:2"), alikeOf(emptyList(), similar).map { it.key })

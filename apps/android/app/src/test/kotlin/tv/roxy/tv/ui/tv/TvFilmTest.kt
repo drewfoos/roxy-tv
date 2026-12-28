@@ -2,11 +2,15 @@ package tv.roxy.tv.ui.tv
 
 import android.os.Looper
 import android.view.KeyEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +66,8 @@ class TvFilmTest {
     private var movie by mutableStateOf(film())
     private var sides by mutableStateOf(whole)
     private var there by mutableStateOf(true)
+    /** Something ahead of the page the remote could go to, as the rail is in the app. */
+    private var rail = false
     private val done = mutableListOf<String>()
     private var left = 0
 
@@ -68,6 +75,7 @@ class TvFilmTest {
         compose.activity.onBackPressedDispatcher.addCallback(compose.activity, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() { left++ } })
         compose.setContent {
             RoxyTheme {
+                if (rail) Box(Modifier.size(1.dp).focusable())
                 // (As the navigation keeps a page that another one covers.)
                 val holder = rememberSaveableStateHolder()
                 if (there) holder.SaveableStateProvider("film") {
@@ -116,6 +124,7 @@ class TvFilmTest {
 
     @Test fun startOverGoingAwayLeavesTheRemoteOnPlay() {
         movie = film(at = 67 * 60_000L)
+        rail = true
         page()
         press(listOf(Key.DirectionRight))
         assertEquals("Start over", on())
@@ -144,6 +153,11 @@ class TvFilmTest {
         press(listOf(Key.DirectionCenter, Key.DirectionUp))
         assertEquals("Play", on())
         assertEquals(listOf("open:Other 2"), done)
+        // Also with the row's first card still on the screen beside it.
+        press(listOf(Key.DirectionDown, Key.DirectionLeft))
+        assertEquals("Other 1", on())
+        press(listOf(Key.DirectionDown, Key.DirectionUp))
+        assertEquals("Other 1", on())
     }
 
     @Test fun backGoesUpToTheButtonsBeforeItLeaves() {
