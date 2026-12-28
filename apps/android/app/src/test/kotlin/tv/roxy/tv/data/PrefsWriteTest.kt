@@ -33,7 +33,8 @@ class PrefsWriteTest {
         profileAvatarVersion = 3, profileAvatarKey = "k1", acceptedTerms = "1", setupInProgress = true,
     )
 
-    @After fun stop() { scope.cancel() }
+    /** Signed out, too: the file is one a process, and the next test's app starts with what is in it. */
+    @After fun stop() { runBlocking { prefs.clearSession() }; scope.cancel() }
 
     private fun onDisk(): Session = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).let { s -> Prefs(context, s).session.value.also { s.cancel() } }
 

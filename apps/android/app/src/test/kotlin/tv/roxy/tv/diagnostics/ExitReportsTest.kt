@@ -23,10 +23,11 @@ import java.time.ZoneOffset
  * the app was in use, Android 17's memory limiter) reach the server with the next start, as
  * one report through the crash report's way, each once (six-area audit L6). Ordinary ends
  * (the person's swipe, an update, a cached app put away for memory) are left out, and a Java
- * crash is the crash file's.
+ * crash is the crash file's. (Not in the app itself: signed in, it sends its own exits at its
+ * start, and an exit's trace can be read once: the app now and then had it before the test.)
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = android.app.Application::class)
 class ExitReportsTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val am = context.getSystemService(ActivityManager::class.java)
