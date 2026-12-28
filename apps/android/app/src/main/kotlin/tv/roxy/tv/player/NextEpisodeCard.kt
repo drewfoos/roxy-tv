@@ -68,14 +68,15 @@ data class NextCard(
  * D-pad: Play now has focus on arrival; Right moves to Watch credits. With a list open
  * ([sheetOpen], the TV's panel down the right side) it stands beside the panel and takes the
  * focus when the list closes: over it, OK on the row the viewer was on ended the episode.
+ * While the remote looks for a place on the bar it is [away], and its countdown stands.
  */
 @Composable
-fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, pageHost: Boolean = false, sheetOpen: Boolean = false) {
+fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, pageHost: Boolean = false, sheetOpen: Boolean = false, away: Boolean = false) {
     val playFocus = remember { FocusRequester() }
     LaunchedEffect(sheetOpen) { if (!sheetOpen) runCatching { playFocus.requestFocus() } }
     // In the page's 16:9 box the card is one slim row: countdown and name, Play, dismiss.
     if (compact) {
-        Box(modifier = Modifier.fillMaxSize().padding(end = 10.dp, bottom = 44.dp), contentAlignment = Alignment.BottomEnd) {
+        Box(modifier = Modifier.fillMaxSize().awayIf(away).padding(end = 10.dp, bottom = phoneBarClear(compact = true)), contentAlignment = Alignment.BottomEnd) {
             Row(
                 modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +100,7 @@ fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit
     // On the TV the card has one place, where Skip sits: just above the bar's end. It used
     // to move between two heights as the controls came and went.
     val besidePanel = sheetOpen && !pageHost
-    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(if (besidePanel) 1f - TvPanelShare else 1f).padding(end = if (pageHost) 32.dp else if (besidePanel) 24.dp else TvTimesSide, bottom = if (pageHost) 56.dp else TvSkipBottom), contentAlignment = Alignment.BottomEnd) {
+    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(if (besidePanel) 1f - TvPanelShare else 1f).awayIf(away).padding(end = if (pageHost) 32.dp else if (besidePanel) 24.dp else TvTimesSide, bottom = if (pageHost) phoneBarClear(compact = false) else TvSkipBottom), contentAlignment = Alignment.BottomEnd) {
         Column(
             modifier = Modifier.testTag("next-card").width(340.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(12.dp),
         ) {

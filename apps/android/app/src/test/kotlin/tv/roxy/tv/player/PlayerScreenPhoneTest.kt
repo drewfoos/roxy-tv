@@ -57,7 +57,7 @@ class PlayerScreenPhoneTest {
         s.finger(MotionEvent.ACTION_MOVE, Offset(bar.width * 0.6f, y)); s.finger(MotionEvent.ACTION_UP, Offset(bar.width * 0.6f, y))
         s.pass(3_000)
         assertFalse("the preview is gone", s.shows("seek-preview"))
-        assertEquals("and the video is where the finger let go", 0.6 * PlayerScreen.EPISODE_SEC, s.session.position.positionSec, 40.0)
+        assertEquals("and the video went on by as much as the finger slid", 300.0 + 0.35 * PlayerScreen.EPISODE_SEC, s.session.position.positionSec, 40.0)
         s.pass(6_000)
         assertFalse("the controls go", s.session.controlsVisible)
     }

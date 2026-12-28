@@ -31,7 +31,7 @@ import java.time.Duration
 /**
  * The remote's chapter keys (channel up and down, page up and down), over the real player
  * activity and the tests' stand-in for libmpv: a scrub from chapter to chapter, with one
- * seek when the presses stop. A download's chapters come from its snapshot.
+ * seek when OK (here Play) says so. A download's chapters come from its snapshot.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -86,8 +86,10 @@ class ChapterKeysTest {
         assertTrue(press(a, KeyEvent.KEYCODE_CHANNEL_UP))
         assertTrue(press(a, KeyEvent.KEYCODE_CHANNEL_DOWN))
         assertEquals("and back", 180.0, session(a).position.scrubSec!!, 0.0)
-        assertEquals("nothing sought while the presses go on", before, seeks().size)
         idle(1_000)
+        assertEquals("nothing sought before the viewer says so", before, seeks().size)
+        assertTrue(press(a, KeyEvent.KEYCODE_MEDIA_PLAY))
+        idle(100)
         assertEquals("one seek", listOf("180.000"), seeks().drop(before))
     }
 

@@ -38,6 +38,11 @@ class SeekBarDragTest {
     private val seeks = mutableListOf<Double>()
     private var kept = 0
     private var trickplay: TrickplayPreview? = null
+
+    private companion object {
+        /** What of a slide is not counted, in seconds of the 24 minutes (a finger's slop, some 12 dp of the bar), and room for rounding. */
+        const val SLOP_S = 60.0
+    }
     private var state by mutableStateOf(PlayerUiState(title = "One", subtitle = "Show  S01E01", durationSec = 1440.0, fullscreen = true))
     private var at by mutableStateOf(PlayerPosition(60.0))
     private val actions = object : PlayerActions {
@@ -65,9 +70,12 @@ class SeekBarDragTest {
     private fun bar() = compose.onNodeWithTag("seek-bar")
     private fun previews() = compose.onAllNodesWithTag("seek-preview").fetchSemanticsNodes().size
 
-    /** The finger comes down at a quarter of the bar and moves to its middle. */
-    private fun dragToTheMiddle() {
-        bar().performTouchInput { down(Offset(width / 4f, centerY)); moveTo(Offset(width * 0.4f, centerY)); moveTo(center) }
+    /**
+     * The finger comes down at three quarters of the bar, far from the dot, and slides to its
+     * end: a quarter of the bar on from where the video is.
+     */
+    private fun slideAQuarterOn() {
+        bar().performTouchInput { down(Offset(width * 0.7f, centerY)); moveTo(Offset(width * 0.8f, centerY)); moveTo(Offset(width * 0.95f, centerY)) }
         compose.waitForIdle()
         assertEquals("the preview is up while the finger is on the bar", 1, previews())
     }
@@ -84,18 +92,19 @@ class SeekBarDragTest {
 
     @Test fun theLengthOfALowerQualityComesUnderTheFinger() {
         show()
-        dragToTheMiddle()
+        slideAQuarterOn()
         state = state.copy(durationSec = 1441.5, qualityKey = "480")
         compose.waitForIdle()
-        bar().performTouchInput { moveTo(Offset(width * 0.6f, centerY)); moveTo(Offset(width * 0.75f, centerY)); up() }
+        bar().performTouchInput { moveTo(Offset(width * 0.8f, centerY)); moveTo(Offset(width * 0.45f, centerY)); moveTo(Offset(width * 0.85f, centerY)); up() }
         letGo()
-        assertEquals("one seek, where the finger let go", 1, seeks.size)
-        assertEquals(0.75 * 1441.5, seeks.single(), 25.0)
+        assertEquals("one seek, as far on as the finger is", 1, seeks.size)
+        // Back past the beginning the dot waits there, and goes on again with the finger: 0:00 and 40 % of the bar.
+        assertEquals(0.4 * 1441.5, seeks.single(), 40.0)
     }
 
     @Test fun theLengthIsLostForAMomentUnderTheFinger() {
         show()
-        dragToTheMiddle()
+        slideAQuarterOn()
         state = state.copy(durationSec = 0.0, buffering = true)
         compose.waitForIdle()
         state = state.copy(durationSec = 1440.0)
@@ -103,14 +112,68 @@ class SeekBarDragTest {
         bar().performTouchInput { up() }
         letGo()
         assertEquals(1, seeks.size)
-        assertEquals(720.0, seeks.single(), 25.0)
+        assertEquals(420.0, seeks.single(), SLOP_S)
+    }
+
+    // As on YouTube (the owner, 2026-12-28): the bar does not take the video to the finger. A
+    // tap that was not meant did that, and so did every slide that began away from the dot.
+    @Test fun aFingerPutOnTheBarChangesNothing() {
+        show()
+        val before = kept
+        bar().performTouchInput { down(Offset(width * 0.9f, centerY)) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(3_100)
+        compose.waitForIdle()
+        assertEquals("no other place is shown", 0, previews())
+        assertTrue("the controls stay while a finger is on the bar: $before, $kept", kept >= before + 2)
+        bar().performTouchInput { up() }
+        letGo()
+        bar().performTouchInput { down(center); up() }
+        letGo()
+        assertTrue("nothing was sought: $seeks", seeks.isEmpty())
+    }
+
+    @Test fun oneSlideAfterAnotherGoesOnFromTheLast() {
+        show()
+        repeat(2) {
+            slideAQuarterOn()
+            bar().performTouchInput { up() }
+            compose.waitForIdle()
+            at = PlayerPosition(seeks.last()) // the session shows a seek as made at once
+            compose.waitForIdle()
+        }
+        letGo()
+        assertEquals(2, seeks.size)
+        assertEquals(780.0, seeks.last(), 2 * SLOP_S)
+    }
+
+    @Test fun aFingerThatComesBackHasChangedItsMind() {
+        show()
+        // (Past the slop at the start, which is not counted: it comes back by as much as was.)
+        var slop = 0f
+        bar().performTouchInput { slop = viewConfiguration.touchSlop; down(center); moveBy(Offset(slop + 200f, 0f)); moveBy(Offset(-100f, 0f)); moveBy(Offset(-100f, 0f)) }
+        compose.waitForIdle()
+        assertEquals("the preview is up while the finger is on the bar", 1, previews())
+        bar().performTouchInput { up() }
+        letGo()
+        assertTrue("nothing was sought: $seeks", seeks.isEmpty())
+    }
+
+    // Down is the player put away, up is the system's: neither is a place in the video.
+    @Test fun aSwipeUpOrDownOverTheBarIsNotItsOwn() {
+        show()
+        for (by in listOf(300f, -300f)) {
+            bar().performTouchInput { down(Offset(width * 0.7f, centerY)); moveBy(Offset(0f, by / 2)); moveBy(Offset(30f, by / 2)); moveBy(Offset(200f, 0f)); up() }
+            letGo()
+        }
+        assertTrue("nothing was sought: $seeks", seeks.isEmpty())
     }
 
     // The finger is on the first episode's bar when the second begins: what it lets go of is
     // not a place in the second.
     @Test fun theNextEpisodeBeginsUnderTheFinger() {
         show()
-        dragToTheMiddle()
+        slideAQuarterOn()
         state = state.copy(title = "Two", subtitle = "Show  S01E02")
         at = PlayerPosition(0.0)
         compose.waitForIdle()
@@ -121,11 +184,11 @@ class SeekBarDragTest {
 
     @Test fun aDragLikeAnyOther() {
         show()
-        dragToTheMiddle()
+        slideAQuarterOn()
         bar().performTouchInput { up() }
         letGo()
         assertEquals(1, seeks.size)
-        assertEquals(720.0, seeks.single(), 25.0)
+        assertEquals(420.0, seeks.single(), SLOP_S)
     }
 
     // Before anything is known of the file (its facts still on a slow line) the length was
@@ -179,7 +242,7 @@ class SeekBarDragTest {
         }
         show()
         fun red() = compose.onNodeWithTag("seek-preview").captureToImage().toPixelMap().let { px -> px[px.width / 2, px.height / 4].let { it.red > 0.7f && it.blue < 0.3f } }
-        bar().performTouchInput { down(Offset(width / 4f, centerY)); moveTo(Offset(width * 0.3f, centerY)); moveTo(Offset(width * 0.35f, centerY)) }
+        bar().performTouchInput { down(Offset(width * 0.1f, centerY)); moveTo(Offset(width * 0.2f, centerY)); moveTo(Offset(width * 0.35f, centerY)) }
         compose.waitUntil(5_000) { red() }
         bar().performTouchInput { moveTo(Offset(width * 0.75f, centerY)) }
         compose.mainClock.advanceTimeBy(200); compose.waitForIdle()

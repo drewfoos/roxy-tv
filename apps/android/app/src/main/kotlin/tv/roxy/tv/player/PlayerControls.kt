@@ -5,8 +5,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,8 +91,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -182,10 +187,12 @@ interface PlayerActions {
     fun togglePause()
     fun seekTo(seconds: Double)
     fun seekBy(seconds: Int)
-    /** D-pad scrub: move the preview one step (bigger while the key is held); one seek when it settles. */
+    /** D-pad scrub: move the preview one step (bigger while the key is held), over the video standing still. */
     fun scrub(direction: Int, repeat: Int) { seekBy(direction * 10) }
     /** Seek to the scrubbed position now (OK on the bar); false when not scrubbing. */
     fun commitScrub(): Boolean = false
+    /** Left or Right with the controls away: they come up with the remote on the bar. */
+    fun showBar() {}
     fun selectSubtitle(id: Int)
     fun selectAudio(id: Int)
     fun setSpeed(speed: Double)
@@ -278,6 +285,8 @@ fun PlayerControls(
     onLeaving: () -> Unit = { onSheet(Sheet.None) },
     /** The video waits (the network, a seek, a load) past the spinner's grace: on the page it turns where Pause is. */
     spinning: Boolean = false,
+    /** The remote goes to the seek bar though Skip or the next episode's card is there (see PlayerSession.showBar). */
+    onBar: Boolean = false,
 ) {
     // In the page's 16:9 box everything is scaled down: smaller discs and icons, no clock,
     // tighter popups that stay inside the box.
@@ -319,6 +328,9 @@ fun PlayerControls(
     // The chapter under the playhead, the same way: read by what shows it (its name beside the time, the menus).
     val chapterNow = remember(state.chapters) { androidx.compose.runtime.derivedStateOf { Chapters.at(state.chapters, playhead.value().positionSec) } }
     val skipSeg = segmentNow?.takeIf { !state.autoSkip && !state.nextCardShown }
+    // The remote looks for a place on the bar: only the bar and its preview are up (YouTube's
+    // way on a TV). What is away then is not drawn, but keeps its place and its focus rules.
+    val scrubbing by remember { androidx.compose.runtime.derivedStateOf { playhead.value().scrubSec != null } }
     LaunchedEffect(skipSeg?.type, skipSeg?.startSec) { if (tv && skipSeg != null && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
     // Skip going away with the focus on it (pressed, or the intro ended) took the focus with
     // it. Noted here, while composing, before the button is gone; see the effect below.
@@ -332,9 +344,12 @@ fun PlayerControls(
                 seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
                 // Over the controls' shade, which is drawn after it (it came out grey, as if behind
                 // the bar); under an open menu.
-                modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f).padding(end = TvTimesSide, bottom = TvSkipBottom),
+                modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f).awayIf(scrubbing).padding(end = TvTimesSide, bottom = TvSkipBottom)
+                    // Skip has the remote from the moment it is there: with nothing else up, Left and
+                    // Right are the bar's all the same.
+                    .onPreviewKeyEvent { ev -> (!visible && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)).also { if (it && ev.type == KeyEventType.KeyDown) actions.showBar() } },
             )
-            else SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = if (compact) 44.dp else if (cr) 56.dp else if (visible) 118.dp else 40.dp))
+            else SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = if (cr) phoneBarClear(compact) else if (visible) 118.dp else 40.dp))
         }
     }
     // The episode moved on with its chapters listed: an empty list, with nothing on it to press.
@@ -345,6 +360,7 @@ fun PlayerControls(
     // reaches the buttons. A phone (touch, or a keyboard) starts on play/pause.
     val seekFocus = remember { FocusRequester() }
     LaunchedEffect(visible, sheet) { if (sheet == Sheet.None && !(tv && (skipSeg != null || state.nextCardShown))) runCatching { (if (tv) seekFocus else playFocus).requestFocus() } }
+    LaunchedEffect(onBar, scrubbing) { if (tv && (onBar || scrubbing) && sheet == Sheet.None) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } } }
     // The seek bar takes the focus Skip left with (OK did nothing until the controls hid, or
     // acted on whatever the system picked). Not when the next-episode card replaced Skip: the
     // card takes it. Focus that was elsewhere stays where it was.
@@ -384,9 +400,9 @@ fun PlayerControls(
         // The TV (Crunchyroll's TV app): the title box at the top-left (focusable: OK opens the
         // show's page), settings and next episode at the top-right, nothing else up there.
         // While its settings panel is open the TV shows the panel alone (Crunchyroll's).
-        if (tv && sheet == Sheet.None) TvTopBar(state, onDetails = { onInteraction(); actions.openDetails() }, onSettings = { onSheet(if (sheet == Sheet.None) Sheet.Settings else Sheet.None) }, onNext = { actions.next() }, onNextFocus = { nextFocused[0] = it }, onFocus = onInteraction, modifier = Modifier.align(Alignment.TopStart))
+        if (tv && sheet == Sheet.None) TvTopBar(state, onDetails = { onInteraction(); actions.openDetails() }, onSettings = { onSheet(if (sheet == Sheet.None) Sheet.Settings else Sheet.None) }, onNext = { actions.next() }, onNextFocus = { nextFocused[0] = it }, onFocus = onInteraction, modifier = Modifier.align(Alignment.TopStart).awayIf(scrubbing))
         // Title row, with the clock and "Ends at" top-right (local time zone).
-        else if (!tv) Row(modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().onGloballyPositioned { c -> c.boundsInWindow().bottom.let { if (it != barBottom) barBottom = it } }.padding(start = if (compact) 8.dp else if (cr) 16.dp else TvBarSide - 8.dp, end = if (compact) 8.dp else if (cr) 16.dp else TvBarSide, top = if (compact) 4.dp else if (cr) 10.dp else 22.dp, bottom = if (compact) 4.dp else if (cr) 10.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        else if (!tv) Row(modifier = Modifier.align(Alignment.TopStart).fillMaxWidth().onGloballyPositioned { c -> c.boundsInWindow().bottom.let { if (it != barBottom) barBottom = it } }.padding(start = if (compact) 8.dp else if (cr) PhoneBarSide else TvBarSide - 8.dp, end = if (compact) 8.dp else if (cr) PhoneBarSide - 8.dp else TvBarSide, top = if (compact) 4.dp else if (cr) 10.dp else 22.dp, bottom = if (compact) 4.dp else if (cr) 10.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
             // No arrow in the page's fullscreen: the system back gesture drops to the mini player.
             if (state.fullscreen != true) {
                 IconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = actions::back, onFocus = onInteraction, compact = compact, large = tv)
@@ -422,9 +438,11 @@ fun PlayerControls(
         }
 
         // Centre transport: the phone page's bare -10 / pause / +10. The TV has none
-        // (Crunchyroll's player keeps everything in the bottom row).
+        // (Crunchyroll's player keeps everything in the bottom row). While a finger slides on
+        // the bar they step aside for the preview, which stands where they are.
+        val sliding = remember { mutableStateOf(false) }
         if (sheet == Sheet.None && cr) {
-            Row(modifier = Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(if (compact) 36.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = if (sliding.value) 0f else 1f }.testTag("transport"), horizontalArrangement = Arrangement.spacedBy(if (compact) 36.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.Filled.Replay10, "Back 10 seconds", size = if (compact) 48.dp else 60.dp, iconSize = if (compact) 32.dp else if (cr) 36.dp else 30.dp, disc = !cr, onClick = { actions.seekBy(-10); onInteraction() }, onFocus = onInteraction)
                 // While the video waits, the spinner stands where Pause is (YouTube's), never
                 // both at once: the two were drawn over each other while a video loaded.
@@ -436,30 +454,36 @@ fun PlayerControls(
             }
         }
 
-        // Bottom. On the page: the elapsed and total times, then the seek bar flush with the
-        // edges (Crunchyroll). Elsewhere: seek bar, then the YouTube button row, sharing an inset.
+        // Bottom. On the page: the elapsed and total times, then the seek bar. In full screen it
+        // stands in from the sides and well above the phone's bottom edge (YouTube's place for
+        // it): at the edge a thumb hardly reaches it, and the system takes a slide there for its
+        // own (from one app to another). Elsewhere: seek bar, then the YouTube button row, sharing an inset.
         // The times and the bar are a layer of their own: what a tick changes is drawn again
         // there, and the rest of the controls keeps what it drew.
-        if (cr) Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer()) {
-            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (cr) Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = if (compact) 0.dp else PhoneBarBottom).graphicsLayer()) {
+            Row(modifier = Modifier.fillMaxWidth().height(PhoneTimes).padding(horizontal = if (compact) 10.dp else PhoneBarSide), verticalAlignment = Alignment.CenterVertically) {
                 ClockText({ position().positionSec }, fontSize = if (compact) 11.sp else 13.sp)
                 // YouTube's: the chapter that plays after the time; a press opens the list.
                 if (state.chapters.isEmpty()) Spacer(Modifier.weight(1f))
                 else ChapterName(state.chapters, chapterNow, fontSize = if (compact) 11.sp else 13.sp, modifier = Modifier.weight(1f), onClick = { onInteraction(); onSheet(Sheet.Chapters) })
                 Text(if (length > 0) fmtTime(length) else NO_TIME, color = Color.White, fontSize = if (compact) 11.sp else 13.sp)
             }
-            SeekBar(state, length, position, trickplay, modifier = Modifier.fillMaxWidth(), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent, flush = true)
+            SeekBar(
+                state, length, position, trickplay, modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else PhoneBarSide - SeekDotBig),
+                onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, color = RoxyColors.accent,
+                height = phoneBarHeight(compact), inset = SeekDotBig, previewWidth = if (compact) 176.dp else 240.dp, previewLift = PhoneTimes, onSliding = { sliding.value = it },
+            )
         }
         // The TV: elapsed time, the bar, the time left, and nothing else (Crunchyroll's TV
         // app). Everything else (subtitles, audio, speed, quality, auto-skip) is under the
-        // gear. Focus starts on the bar: Left/Right scrub, OK plays and pauses.
+        // gear. Focus starts on the bar: Left/Right scrub (OK goes there), OK plays and pauses.
         else if (sheet == Sheet.None) {
-            if (state.paused) Box(modifier = Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Bar), contentAlignment = Alignment.Center) {
+            if (state.paused && !scrubbing) Box(modifier = Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Bar), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvTimesSide, end = TvTimesSide, bottom = TvBarBottom).graphicsLayer()) {
                 ClockText({ position().positionSec }, fontSize = 17.sp)
-                SeekBar(state, length, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus)
+                SeekBar(state, length, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus, large = true)
                 if (length > 0) ClockText({ (length - position().positionSec).coerceAtLeast(0.0) }, fontSize = 17.sp)
                 else Text(NO_TIME, color = Color.White, fontSize = 17.sp)
             }
@@ -691,14 +715,31 @@ private fun lengthOf(state: PlayerUiState): Double {
 /**
  * Seek bar drawn by hand (Material's slider insets the track for its thumb, which left
  * an un-red gap at the start and a bar narrower than the button row). YouTube red,
- * round thumb that grows on focus/drag, buffered range in lighter grey. Dragging shows
- * the trickplay tile for the hovered time and seeks on release. Left/Right scrub: the
- * thumb and the tile move at once, the step grows while the key is held, and one seek
- * follows when the presses stop (or on OK; OK on a resting bar is play/pause).
+ * round thumb that grows on focus/drag, buffered range in lighter grey.
+ *
+ * A finger works it as on YouTube: put on the bar, anywhere, it changes nothing (a tap that
+ * was not meant took the video somewhere else); slid, it takes the dot along from where the
+ * video is, as far as the finger goes and never to where the finger is. The trickplay tile
+ * shows the place meanwhile, letting go seeks there, and slid back to where it began it
+ * leaves the video as it was. Left/Right scrub: the
+ * thumb and the tile move at once, the step grows while the key is held, and OK goes
+ * there (see PlayerSession.scrub; OK on a resting bar is play/pause).
  * [length]: see [lengthOf]; with none known a finger on the bar asks for nothing.
  */
 @Composable
-private fun SeekBar(state: PlayerUiState, length: Double, position: () -> PlayerPosition, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, flush: Boolean = false, focusRequester: FocusRequester? = null) {
+private fun SeekBar(state: PlayerUiState, length: Double, position: () -> PlayerPosition, trickplay: TrickplayPreview?, modifier: Modifier, onSeek: (Double) -> Unit, actions: PlayerActions, onFocus: () -> Unit, color: Color = Bar, focusRequester: FocusRequester? = null,
+    /** How tall the part of the screen is that a finger can take the bar by (the bar is drawn in its middle). */
+    height: androidx.compose.ui.unit.Dp = 32.dp,
+    /** How far in the track begins and ends: a dot's radius where the bar runs to the screen's edges, so that the dot is whole there. */
+    inset: androidx.compose.ui.unit.Dp = 0.dp,
+    previewWidth: androidx.compose.ui.unit.Dp = 240.dp,
+    /** How far above the bar the preview stands: over the times, on the phone. */
+    previewLift: androidx.compose.ui.unit.Dp = 0.dp,
+    /** A finger began to slide, or let go. */
+    onSliding: (Boolean) -> Unit = {},
+    /** Read from a couch: the preview's words are larger. */
+    large: Boolean = false,
+) {
     var focused by remember { mutableStateOf(false) }
     val dur = length.takeIf { it > 0 } ?: 1.0
     // A finger on the bar outlives a change of the length under it (a lower quality, a
@@ -709,32 +750,32 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
     val video = state.title to state.subtitle
     var dragFraction by remember(video) { mutableStateOf<Float?>(null) }
     val dragging = dragFraction != null
-    LaunchedEffect(dragging) { while (dragging) { onFocus(); kotlinx.coroutines.delay(1500) } }
+    // A finger on the bar, slid or not: the dot answers it, and the controls stay while it is there.
+    var held by remember(video) { mutableStateOf(false) }
+    LaunchedEffect(held) { while (held) { onFocus(); kotlinx.coroutines.delay(1500) } }
+    val said = androidx.compose.runtime.rememberUpdatedState(onSliding)
+    LaunchedEffect(dragging) { said.value(dragging) }
 
     // The playhead is read where the bar is drawn (a tick draws it again, composes nothing);
     // a scrub's place is read here, for the preview's picture and time.
     val playhead = androidx.compose.runtime.rememberUpdatedState(position)
     val scrubSec by remember { androidx.compose.runtime.derivedStateOf { playhead.value().scrubSec } }
     val previewSec: Double? = dragFraction?.let { it * dur } ?: scrubSec
-    val big = focused || dragging
-    // The phone's bar runs edge to edge: its track starts and ends a dot's radius in, so the
-    // dot at 0:00 (or at the end) is whole on the screen and can be taken by a finger (Drew
-    // 2026-12-21: "the dot goes off the screen so its hard to slide at the start").
-    val inset = if (flush) SeekDotBig else 0.dp
+    val big = focused || held
 
-    BoxWithConstraints(modifier = modifier.height(if (flush) 20.dp else 32.dp)) {
+    BoxWithConstraints(modifier = modifier.height(height)) {
         val barWidth = maxWidth
         // Preview bubble: measured unconstrained and reported as 0x0 so it floats above the bar.
         if (previewSec != null) {
             val m = trickplay?.manifest
-            val previewW = 240.dp
+            val previewW = previewWidth
             val previewH = if (m != null && m.width > 0) previewW * m.height / m.width else previewW * 9 / 16
-            val x = (barWidth * (previewSec / dur).toFloat().coerceIn(0f, 1f) - previewW / 2).coerceIn(0.dp, (barWidth - previewW).coerceAtLeast(0.dp))
+            val x = (inset + (barWidth - inset * 2) * (previewSec / dur).toFloat().coerceIn(0f, 1f) - previewW / 2).coerceIn(0.dp, (barWidth - previewW).coerceAtLeast(0.dp))
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.layout { measurable, _ ->
                     val p = measurable.measure(Constraints())
-                    layout(0, 0) { p.placeRelative(x.roundToPx(), -(p.height + 6.dp.roundToPx())) }
+                    layout(0, 0) { p.placeRelative(x.roundToPx(), -(p.height + (6.dp + previewLift).roundToPx())) }
                 }.width(previewW).testTag("seek-preview"),
             ) {
                 if (trickplay != null) {
@@ -743,9 +784,9 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
                     }
                 }
                 state.chapters.getOrNull(Chapters.at(state.chapters, previewSec))?.let { c ->
-                    Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                    Text(c.name, color = Color.White, fontSize = if (large) 16.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = OverPicture, modifier = Modifier.padding(top = 6.dp))
                 }
-                Text(fmtTime(previewSec), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                Text(fmtTime(previewSec), color = Color.White, fontSize = if (large) 20.sp else 15.sp, fontWeight = FontWeight.SemiBold, style = OverPicture, modifier = Modifier.padding(top = 4.dp).testTag("seek-time"))
             }
         }
         Canvas(
@@ -766,23 +807,45 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
                             true
                         }
                         Key.DirectionCenter, Key.Enter -> {
-                            if (ev.nativeKeyEvent.repeatCount == 0 && !actions.commitScrub()) actions.togglePause()
+                            if (ev.nativeKeyEvent.repeatCount == 0) {
+                                if (actions.commitScrub()) return@onKeyEvent true // (and the controls with it)
+                                actions.togglePause()
+                            }
                             onFocus()
                             true
                         }
+                        // Nothing else is up while a place is looked for.
+                        Key.DirectionUp, Key.DirectionDown -> playhead.value().scrubSec != null
                         else -> false
                     }
                 }
                 .pointerInput(video, inset) {
-                    detectTapGestures { pos -> if (lengthNow.value > 0) onSeek(seekFraction(pos.x, size.width.toFloat(), inset.toPx()).toDouble() * lengthNow.value) }
-                }
-                .pointerInput(video, inset) {
-                    detectDragGestures(
-                        onDragStart = { pos -> if (lengthNow.value > 0) dragFraction = seekFraction(pos.x, size.width.toFloat(), inset.toPx()) },
-                        onDrag = { change, _ -> if (lengthNow.value > 0) dragFraction = seekFraction(change.position.x, size.width.toFloat(), inset.toPx()) },
-                        onDragEnd = { dragFraction?.let { onSeek(it * lengthNow.value) }; dragFraction = null },
-                        onDragCancel = { dragFraction = null },
-                    )
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        var from = 0f
+                        fun slide(by: Float) {
+                            if (lengthNow.value <= 0) return
+                            val now = dragFraction ?: playhead.value().let { ((it.scrubSec ?: it.positionSec) / lengthNow.value).toFloat().coerceIn(0f, 1f) }.also { from = it }
+                            dragFraction = slidTo(now, by, size.width.toFloat(), inset.toPx())
+                        }
+                        held = true
+                        try {
+                            // Sideways only, by how it begins: up or down it is the page's (the
+                            // player put away), or nobody's, however it goes on.
+                            var upright = false
+                            val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                                if (upright || kotlin.math.abs(over.y) > kotlin.math.abs(over.x)) upright = true
+                                else { change.consume(); slide(over.x) }
+                            } ?: return@awaitEachGesture
+                            val letGo = horizontalDrag(first.id) { change -> slide(change.positionChange().x); change.consume() }
+                            val to = dragFraction
+                            val all = lengthNow.value
+                            if (letGo && to != null && all > 0 && kotlin.math.abs(to - from) * all >= SLID_NOWHERE_S) onSeek(to * all)
+                        } finally {
+                            dragFraction = null
+                            held = false
+                        }
+                    }
                 },
         ) {
             val at = playhead.value()
@@ -817,9 +880,25 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
 private val SeekDot = 6.dp
 internal val SeekDotBig = 9.dp
 
-/** Where on a bar [width] wide a press at [x] seeks to, its track [inset] in at each end. */
-internal fun seekFraction(x: Float, width: Float, inset: Float): Float =
-    ((x - inset) / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+/** The phone's bar in full screen: how far in from the sides it begins and ends (the title above it too), and how far up its grip begins. */
+internal val PhoneBarSide = 32.dp
+internal val PhoneBarBottom = 24.dp
+
+/** The line of times over the phone's bar. */
+private val PhoneTimes = 26.dp
+
+/** How tall the phone's bar is to a finger. In the page's small player there is less room for it. */
+private fun phoneBarHeight(compact: Boolean) = if (compact) 32.dp else 48.dp
+
+/** How far up what stands over the end of the phone's bar begins (Skip, the next episode's card): clear of the bar and the times, whether they show or not. */
+internal fun phoneBarClear(compact: Boolean) = phoneBarHeight(compact) + PhoneTimes + (if (compact) 4.dp else PhoneBarBottom + 6.dp)
+
+/** A finger that comes back to within this of where it began has changed its mind. */
+private const val SLID_NOWHERE_S = 1.0
+
+/** Where a finger that slides [by] pixels takes the dot of a bar [width] wide from [fraction], its track [inset] in at each end. */
+internal fun slidTo(fraction: Float, by: Float, width: Float, inset: Float): Float =
+    (fraction + by / (width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
 
 /** Where the dot of a bar [width] wide stands at [fraction], its track [inset] in at each end. */
 internal fun seekDotX(fraction: Float, width: Float, inset: Float): Float =
@@ -894,6 +973,12 @@ private fun IconButton(icon: ImageVector, label: String, onClick: () -> Unit, on
         }
     }
 }
+
+/** Words with no ground of their own, readable over any picture. */
+private val OverPicture = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(0f, 1f), blurRadius = 8f))
+
+/** Not drawn while [away], its place kept. */
+internal fun Modifier.awayIf(away: Boolean): Modifier = if (away) graphicsLayer { alpha = 0f } else this
 
 /** The TV player's side inset. */
 private val TvBarSide = 40.dp

@@ -212,8 +212,6 @@ class PlayerSession(
         private const val PROGRESS_INTERVAL_MS = 10_000L
         /** Seconds the next-episode card counts down before it plays (Netflix uses about this). */
         private const val NEXT_COUNTDOWN_S = 10
-        /** A scrub commits this long after the last Left/Right press. */
-        private const val SCRUB_COMMIT_MS = 650L
         /** Waits between reconnect attempts after the stream drops (then it waits for the server). */
         private val RECONNECT_DELAYS_MS = longArrayOf(0, 2_000, 4_000, 8_000, 15_000, 30_000)
         /** A stream asked for again has this long to open before the player says it is still waiting (see watchReload). */
@@ -594,9 +592,10 @@ class PlayerSession(
     private var subOffsetFor: String? = null
     private var subOffsetMs = 0
 
-    // D-pad scrubbing: Left/Right move a preview position (trickplay), one seek on release.
+    // D-pad scrubbing: Left/Right move a preview position (trickplay), one seek on OK.
     private var scrubTarget: Double? = null
-    private var scrubJob: Job? = null
+    /** The remote goes to the seek bar as the controls come up, whatever else is there (see [showBar]). */
+    var onBar by mutableStateOf(false); private set
 
     /**
      * The viewer's own track picks, carried to the next episode by language and kind (the
@@ -823,7 +822,7 @@ class PlayerSession(
             }
         }
         glue = PlaybackGlue(context, object : PlaybackGlue.Controls {
-            override fun play() { if (!retryRefused() && !retryAfterGivingUp()) player.setPaused(false); refreshUi(forceGlue = true) }
+            override fun play() { if (!commitScrub() && !retryRefused() && !retryAfterGivingUp()) player.setPaused(false); refreshUi(forceGlue = true) }
             override fun pause() { player.setPaused(true); refreshUi(forceGlue = true) }
             override fun seekTo(seconds: Double) = actions.seekTo(seconds)
             override fun seekBy(seconds: Int) = actions.seekBy(seconds)
@@ -843,7 +842,7 @@ class PlayerSession(
         app.fonts.room = roomForFonts // fonts nobody waits for leave the line to this video (FontRoom)
         actions = object : PlayerActions {
             // While waiting for the server, Play means "try now".
-            override fun togglePause() { if (!retryRefused() && !retryAfterGivingUp()) player.togglePause() }
+            override fun togglePause() { if (!commitScrub() && !retryRefused() && !retryAfterGivingUp()) player.togglePause() }
             override fun seekTo(seconds: Double) {
                 cancelScrub()
                 // A manual seek backwards into a segment re-arms its auto-skip.
@@ -853,6 +852,7 @@ class PlayerSession(
             override fun seekBy(seconds: Int) { cancelScrub(); seekRelative(seconds); refreshUi(forceGlue = true) }
             override fun scrub(direction: Int, repeat: Int) = this@PlayerSession.scrub(direction, repeat)
             override fun commitScrub(): Boolean = this@PlayerSession.commitScrub()
+            override fun showBar() = this@PlayerSession.showBar()
             override fun setQuality(key: String) { changeQuality(QualityOption.byKey(key)) }
             override fun selectSubtitle(id: Int) {
                 if (id > 0) lastSid = id
@@ -1020,7 +1020,7 @@ class PlayerSession(
         flashJob = scope.launch { delay(700); doubleTapFlash = 0 }
     }
 
-    fun openSheet(s: Sheet) { sheet = s; showControls() }
+    fun openSheet(s: Sheet) { cancelScrub(); sheet = s; showControls() }
 
     /** The stats overlay; mpv logs verbosely only while it is up. */
     fun toggleStats() {
@@ -1032,8 +1032,10 @@ class PlayerSession(
 
     /**
      * Move the preview position [direction] (-1 / +1) one step; the step grows while the key
-     * is held ([repeat] = the key's repeat count): 10 s, then 30 s, then 60 s. The seek
-     * happens once, [SCRUB_COMMIT_MS] after the last press, or on OK.
+     * is held ([repeat] = the key's repeat count): 10 s, then 30 s, then 60 s. The video
+     * stands meanwhile and goes nowhere by itself (YouTube's way on a TV): OK or Play goes
+     * there, Back goes on from where it was. It used to go there by itself 0.65 s after the
+     * last press, which loaded every place somebody stopped to look at on the way.
      */
     fun scrub(direction: Int, repeat: Int) {
         val step = when { repeat < 6 -> 10.0; repeat < 20 -> 30.0; else -> 60.0 }
@@ -1044,19 +1046,19 @@ class PlayerSession(
         scrubTo(t)
     }
 
-    /** The preview goes to [seconds], and one seek follows when the presses stop. */
+    /** The preview goes to [seconds], over the video standing still. (Rewind pressed over an open list: the list gives way, or the video stood behind it with nothing to say why.) */
     private fun scrubTo(seconds: Double) {
+        sheet = Sheet.None
+        if (scrubTarget == null) player.hold()
         scrubTarget = seconds
         showControls()
         refreshUi()
-        scrubJob?.cancel()
-        scrubJob = scope.launch { delay(SCRUB_COMMIT_MS); commitScrub() }
     }
 
     /**
      * The remote's next ([by] 1) and previous (-1) chapter: a scrub to its start, so the
-     * preview shows its picture and name, a second press goes on from there, and one seek
-     * follows. False when the file has no chapters or a list is open (the key is then not the player's).
+     * preview shows its picture and name, a second press goes on from there, and OK goes
+     * there. False when the file has no chapters or a list is open (the key is then not the player's).
      */
     fun scrubChapter(by: Int): Boolean {
         if (chapters.isEmpty() || sheet != Sheet.None) return false
@@ -1065,16 +1067,30 @@ class PlayerSession(
         return true
     }
 
-    /** Seek to the scrubbed position now; false when nothing was being scrubbed. */
+    /**
+     * To the scrubbed position, playing from there though the video was paused before, and the
+     * controls away: the viewer has said where. False when nothing was being scrubbed.
+     */
     fun commitScrub(): Boolean {
         val t = scrubTarget ?: return false
-        scrubJob?.cancel()
         scrubTarget = null
         actions.seekTo(t)
+        player.letGo(play = true)
+        hideControls()
         return true
     }
 
-    private fun cancelScrub() { scrubJob?.cancel(); scrubTarget = null }
+    /** The scrub given up: the video goes on from where it stands, as it was. False when there was none. */
+    fun cancelScrub(): Boolean {
+        if (scrubTarget == null) return false
+        scrubTarget = null
+        player.letGo()
+        refreshUi()
+        return true
+    }
+
+    /** The place on the bar is being looked for (see [scrub]). */
+    val scrubbing: Boolean get() = scrubTarget != null
 
     /**
      * Flash the title's age rating and content descriptors for a few seconds once it
@@ -1608,6 +1624,7 @@ class PlayerSession(
         reloadTarget = null
         decided++
         life.refused(at)
+        cancelScrub()
         player.standStill()
         flashOsd(null)
         refused = r
@@ -2924,7 +2941,7 @@ class PlayerSession(
      * instead. Not a Pause ([play] false): that one is for when the video is back.
      */
     fun playPause(play: Boolean? = null) {
-        if (play != false && (retryRefused() || retryAfterGivingUp())) return
+        if (play != false && (commitScrub() || retryRefused() || retryAfterGivingUp())) return
         if (play == null) player.togglePause() else player.setPaused(!play)
         showControls()
     }
@@ -2935,7 +2952,12 @@ class PlayerSession(
         scheduleHide()
     }
 
+    /** Left or Right with nothing on the screen: the controls, with the remote on the bar whatever else is there (Skip). */
+    fun showBar() { onBar = true; showControls() }
+
     fun hideControls() {
+        cancelScrub()
+        onBar = false
         hideJob?.cancel()
         controlsVisible = false
         sheet = Sheet.None
@@ -2956,7 +2978,7 @@ class PlayerSession(
         hideJob?.cancel()
         hideJob = scope.launch {
             delay(AUTO_HIDE_MS)
-            if (!ui.paused && sheet == Sheet.None && scrubTarget == null) controlsVisible = false
+            if (!ui.paused && sheet == Sheet.None && scrubTarget == null) { controlsVisible = false; onBar = false }
         }
     }
 
@@ -3020,14 +3042,15 @@ class PlayerSession(
      * still say true; skipping the pause then left audio playing with nothing on screen.
      */
     fun onStop() {
-        commitScrub()
+        cancelScrub() // (nobody said to go there)
         reportProgress("stop")
         player.setPaused(true)
     }
 
     // ---- driven from another device ("Play on") ----
-    fun remotePause(paused: Boolean) { main.post { if (!destroyed) { if (paused || (!retryRefused() && !retryAfterGivingUp())) player.setPaused(paused); refreshUi(forceGlue = true) } } }
-    fun remoteToggle() { main.post { if (!destroyed) { if (!retryRefused() && !retryAfterGivingUp()) player.togglePause(); refreshUi(forceGlue = true) } } }
+    // (The one there does not see that the bar is being used here: they mean the video as it stands.)
+    fun remotePause(paused: Boolean) { main.post { if (!destroyed) { cancelScrub(); if (paused || (!retryRefused() && !retryAfterGivingUp())) player.setPaused(paused); refreshUi(forceGlue = true) } } }
+    fun remoteToggle() { main.post { if (!destroyed) { if (cancelScrub()) player.setPaused(false) else if (!retryRefused() && !retryAfterGivingUp()) player.togglePause(); refreshUi(forceGlue = true) } } }
     fun remoteSeekTo(seconds: Int) { main.post { if (!destroyed) actions.seekTo(seconds.toDouble()) } }
     fun remoteSeekBy(seconds: Int) { main.post { if (!destroyed) actions.seekBy(seconds) } }
     fun remoteNext() { main.post { if (!destroyed) playNext() } }
@@ -3052,7 +3075,7 @@ class PlayerSession(
             app.remote.reportState(null, "", 0, false)
             app.server.playerActive.value = false
         }
-        comingLook?.cancel(); countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); scrubJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); reloadWatch?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
+        comingLook?.cancel(); countdownJob?.cancel(); hideJob?.cancel(); osdJob?.cancel(); flashJob?.cancel(); reconnectJob?.cancel(); waitJob?.cancel(); reloadWatch?.cancel(); endWaitJob?.cancel(); seekReportJob?.cancel(); statsJob?.cancel()
         main.removeCallbacks(skipAtStart)
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         runCatching { context.getSystemService(android.media.AudioManager::class.java)?.unregisterAudioDeviceCallback(soundDevices) }

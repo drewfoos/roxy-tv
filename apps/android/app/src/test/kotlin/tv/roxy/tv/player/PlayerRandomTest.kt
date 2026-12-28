@@ -18,6 +18,7 @@ import kotlin.random.Random
  * anything: random steps (a key, a finger, a list, another quality, the stream lost, refused
  * or slow, the next episode), and after each what must always hold of the screen:
  *  - the TV's remote is on something while the controls, a list or the panel is up;
+ *  - while the remote looks for a place on the bar the video stands, and the bar is there;
  *  - no preview stands on the bar without a finger or a scrub, and the controls go by
  *    themselves once the video plays and nobody touches it;
  *  - Skip and the next episode's card, the spinner and Pause, the refusal's panel and the
@@ -62,6 +63,7 @@ class PlayerRandomTest {
             must(!(s.shows("tv-skip") && s.shows("next-card"))) { "Skip and the card together" }
             must(!(s.shows("buffering") && (s.shows("Pause") || s.shows("Play")))) { "the spinner and Pause together" }
             if (fingerAt == null && s.session.position.scrubSec == null) { s.pass(LOOK_MS); if (s.session.position.scrubSec == null) must(!s.shows("seek-preview")) { "a preview left behind" } }
+            if (s.session.scrubbing) must(s.shows("seek-bar") && s.lib.getPropertyBoolean("pause") == true) { "a place is looked for, and the video plays or the bar is away" }
             if (tv && (s.shows("seek-bar") || s.shows("player-refused") || s.session.sheet != Sheet.None)) {
                 s.pass(150)
                 // (A panel that came in the very last look has not asked for it yet.)
@@ -73,7 +75,7 @@ class PlayerRandomTest {
         fun bar() = s.node("seek-bar")?.boundsInRoot
 
         fun back() {
-            fun seen() = listOf(s.gone, s.session.sheet, s.shows("seek-bar"), s.shows("player-refused"))
+            fun seen() = listOf(s.gone, s.session.sheet, s.shows("seek-bar"), s.shows("player-refused"), s.session.scrubbing)
             val before = seen()
             s.key(KeyEvent.KEYCODE_BACK); s.pass(200)
             must(seen() != before) { "Back did nothing: $before" }

@@ -360,9 +360,10 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun handleBack(): Boolean {
         if (!::session.isInitialized) return false
-        when (backStep(session.sheet, session.controlsVisible, refused = session.refused != null)) {
+        when (backStep(session.sheet, session.controlsVisible, refused = session.refused != null, scrubbing = session.scrubbing)) {
             BackStep.SheetUp -> session.openSheet(sheetAbove(session.sheet))
             BackStep.CloseSheet -> session.openSheet(Sheet.None)
+            BackStep.CancelScrub -> { session.cancelScrub(); session.showControls() }
             BackStep.HideControls -> session.hideControls()
             BackStep.Leave -> return false
         }
@@ -410,12 +411,11 @@ class PlayerActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK -> return handleBack() || super.onKeyDown(keyCode, event)
         }
         if (!session.controlsVisible) {
-            // Hidden: the first D-pad press reveals the controls (YouTube on TV); Left/Right
-            // also start a scrub, and the controls open with focus on the seek bar, so the
-            // following presses keep scrubbing instead of walking the buttons.
+            // Hidden: the first D-pad press reveals the controls (YouTube on TV). Left/Right
+            // put the remote on the seek bar, so the presses after it scrub: one touched by
+            // accident stops nothing.
             when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> { session.scrub(-1, event.repeatCount); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { session.scrub(1, event.repeatCount); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { session.showBar(); return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { session.showControls(); return true }
             }
         } else {

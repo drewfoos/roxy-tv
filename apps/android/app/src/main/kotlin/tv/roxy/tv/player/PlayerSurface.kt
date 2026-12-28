@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -171,13 +172,16 @@ fun PlayerSurface(
             actions = session.actions,
             trickplay = session.trickplay,
             onLeaving = { session.hideControls(); session.host.leaving() },
+            onBar = session.onBar,
         )
+        val scrubbing by remember(session) { derivedStateOf { session.position.scrubSec != null } }
         // Not over the phone's settings, which fill the player: it is there again when they close.
         if (card != null && !(session.ui.fullscreen != null && session.sheet != Sheet.None)) {
             NextEpisodeCard(
                 card = card,
                 onPlayNow = { session.playNext() },
                 onDismiss = { session.dismissNextCard() },
+                away = scrubbing,
                 compact = session.ui.fullscreen == false, pageHost = session.ui.fullscreen != null, sheetOpen = session.sheet != Sheet.None,
             )
         }

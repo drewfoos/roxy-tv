@@ -1078,7 +1078,7 @@ class MpvPlayer(
         mpv.command(if (perFile == null) arrayOf("loadfile", loadUrl, "replace") else arrayOf("loadfile", loadUrl, "replace", "-1", perFile))
         // Playing or paused as the viewer has it, whatever mpv paused by itself at the last one's end.
         betweenVideos = false; stands = false
-        mpv.setPropertyBoolean("pause", wantsPaused)
+        mpv.setPropertyBoolean("pause", wantsPaused || held)
     }
 
     /** The next load is the item's own first open at its saved place (see [play]). */
@@ -1116,8 +1116,18 @@ class MpvPlayer(
     fun nextFilePlays() { wantsPaused = false }
     /** There is no stream to play: the picture stands, without that being the viewer's pause ([goOn] ends it). */
     fun standStill() { stands = true; if (!destroyed) mpv.setPropertyBoolean("pause", true) }
-    fun goOn() { stands = false; if (!destroyed && !betweenVideos) mpv.setPropertyBoolean("pause", wantsPaused) }
+    fun goOn() { stands = false; if (!destroyed && !betweenVideos) mpv.setPropertyBoolean("pause", wantsPaused || held) }
     @Volatile private var stands = false
+
+    /** The remote is looking for a place on the bar: the picture stands meanwhile, without that being the viewer's pause ([letGo] ends it). */
+    fun hold() { held = true; if (!destroyed) mpv.setPropertyBoolean("pause", true) }
+    /** Found, or given up: on as it was, or playing if the viewer said so ([play]). */
+    fun letGo(play: Boolean = false) {
+        held = false
+        if (play) wantsPaused = false
+        if (!destroyed && !betweenVideos && !stands) mpv.setPropertyBoolean("pause", wantsPaused)
+    }
+    @Volatile private var held = false
 
     /**
      * The viewer has gone on to another video, and its file cannot be asked for yet (over a
@@ -1135,7 +1145,7 @@ class MpvPlayer(
     fun setPaused(paused: Boolean) {
         wantsPaused = paused
         if (destroyed) return
-        if (betweenVideos) post { listener?.onPauseChanged(paused) } else mpv.setPropertyBoolean("pause", paused)
+        if (betweenVideos) post { listener?.onPauseChanged(paused) } else mpv.setPropertyBoolean("pause", paused || held)
     }
 
     /** To [seconds], exactly there also in the first second of a start at the keyframe (see [keyframeStart]). */

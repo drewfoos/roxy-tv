@@ -234,8 +234,10 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   episode or movie page, which lies over the app: swipe the video down (or go back) and it
   docks as a small floating picture that keeps playing while the app is used, tap it to
   open it again. Turn the phone for full screen, swipe home for picture-in-picture. Skip
-  intro / outro (at the segment's start), auto-skip, next-episode queue, trickplay
-  scrubbing, pinch zoom.
+  intro / outro (at the segment's start), auto-skip, next-episode queue, and a seek bar
+  with a picture of the place: a finger slides the dot along from where the video is and
+  never makes it jump to the finger; on a television Left and Right look for a place over
+  the video standing still, OK goes there and Back leaves the video where it was.
 - Tracks and timing: subtitles in the profile's language first, and never another language
   turned on by itself (dialogue before SDH, styled before plain); "Audio sync" per sound
   output and "Subtitle timing" per title, kept on the device.
