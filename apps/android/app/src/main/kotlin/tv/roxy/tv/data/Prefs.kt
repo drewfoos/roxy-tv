@@ -388,6 +388,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_TOLD_UPDATE] = code }
     }
 
+    private val _signedOut = MutableStateFlow<String?>(null)
+
     init {
         // The preferences file is tiny; reading it once at startup keeps every later read synchronous.
         val seed = runBlocking { ds.data.first() }
@@ -564,7 +566,6 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
      * reason, docs/api/errors.md); null after a sign-in, and after a log out of one's own.
      */
     val signedOut: StateFlow<String?> get() = _signedOut
-    private val _signedOut = MutableStateFlow<String?>(null)
 
     /**
      * Back to the sign-in: everything of the session but the address goes. [signedOutWhy]:

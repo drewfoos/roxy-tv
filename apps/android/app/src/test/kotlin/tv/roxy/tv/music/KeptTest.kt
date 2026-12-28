@@ -584,6 +584,18 @@ class KeptTest {
         assertEquals("nothing waits: nothing begins, nobody is told", 1, told)
     }
 
+    @Test fun whereNothingMayBeFetchedNobodyIsToldToWork() {
+        var told = 0
+        var mayGo = false
+        val songs = KeptSongs(folder.root, scope, fetch = { _, to, _ -> to.writeText("the whole of a") }, io = Dispatchers.Unconfined, mayFetch = { mayGo }, onWork = { told++ })
+        songs.keep(listOf(a))
+        assertEquals("on mobile data with Wi-Fi only on: no service is started for it", 0, told)
+        assertFalse(songs.working.value)
+        mayGo = true
+        songs.work()
+        assertEquals("the whole of a", songs.file("a")?.readText())
+    }
+
     @Test fun aSongTheServerWillNotSendLeavesNothingOfItBehind() {
         val songs = KeptSongs(folder.root, scope, fetch = { _, to, _ -> to.writeText("an error page"); throw Refused(404) }, io = Dispatchers.Unconfined)
         songs.keep(listOf(a))

@@ -547,8 +547,6 @@ class MpvPlayer(
     @Volatile private var activeVo: String = options.vo
     @Volatile private var hdrActive = false
 
-    init { mpv.post { start() } }
-
     /** mpv's options and its start: the first thing asked of it, made like every other call on the calls' thread. */
     private fun start() {
         fun opt(name: String, value: String) {
@@ -898,6 +896,8 @@ class MpvPlayer(
     /** The address the last file was opened from (where a stream is read; the server's address in it, see AddressFollow). */
     val openUrl: String? get() = lastUrl
     private var lastTranscoded = false
+    /** What was opened last is a conversion, whose sound says nothing of the file's own. */
+    internal val lastWasConversion: Boolean get() = lastTranscoded
 
     // Load bookkeeping. mpv is told of one file at a time: the next waits until mpv has begun
     // the last (START_FILE, after the END_FILE of what it replaces). Told of a second one
@@ -2227,9 +2227,10 @@ class MpvPlayer(
     // still saw trackGen as null 20 minutes in, at the first track-list change of a teardown
     // ("Go to Details"), and the NullPointerException aborted the app (it came back at Home).
     // Kotlin runs initialisers in order: here, every field is set. Keep no field below.
-    // (On the calls' thread, after mpv's start: what is posted there sees every field too.)
+    // (On the calls' thread: what is posted there sees every field too, mpv's start with it.)
     init {
         mpv.post {
+            start()
             mpv.addObserver(this)
             mpv.addLogObserver(this)
             for ((name, fmt) in OBSERVED) mpv.observeProperty(name, fmt)

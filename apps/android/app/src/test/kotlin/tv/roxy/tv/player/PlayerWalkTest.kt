@@ -45,7 +45,9 @@ class PlayerWalkTest(private val seed: Long) {
         /** The episodes are on the phone: another quality comes from the server, and the file is there when that one goes. */
         private val phone = if (r.nextInt(3) == 0) listOf(setOf(1, 2, 3), setOf(1, 2, 3), setOf(1, 3), setOf(1, 2), setOf(1)).random(r).toMutableSet() else mutableSetOf()
         private val downloaded = phone.isNotEmpty()
-        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, onPhone = phone.toSet(), beside = r.nextInt(4) != 0)
+        private val w = PlayerWorld(startQuality, start = first, settings = { it.copy(autoplay = true, nextCard = false) }, onPhone = phone.toSet(), beside = r.nextInt(4) != 0,
+            // (Every other one as on a TV, whose player begins at once.)
+            atHand = seed % 2 == 0L)
         private val s get() = w.session
 
         // ---- what the viewer knows ----

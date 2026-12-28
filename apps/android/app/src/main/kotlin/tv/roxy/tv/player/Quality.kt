@@ -193,7 +193,7 @@ internal fun qualityMenu(sourceHeight: Int, hasSource: Boolean, signedIn: Boolea
         local -> QualityMenu(all, "Downloaded: the top quality plays from this phone; lower ones stream from the server.")
         else -> {
             val plays = all.firstOrNull { it.key == (now ?: all.first()).key } ?: all.first()
-            QualityMenu(listOf(QualityOption.Auto.copy(rate = if (auto) NOW + plays.label else "the best your connection has room for")) + all, null)
+            QualityMenu(listOf(QualityOption.Auto.copy(rate = if (auto) NOW + plays.label else "follows your connection")) + all, null)
         }
     }
 }

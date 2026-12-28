@@ -256,6 +256,31 @@ class Downloads(
     private val _index = MutableStateFlow(load())
     val index: StateFlow<DownloadIndex> get() = _index
 
+    // Everything kept here has its value before the work below begins (StartOrderTest).
+
+    /** Writes of the index file (tests: a running download must not cause any). */
+    internal val indexWrites = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Held while folders are cleared after a delete, and while entries are added: see [delete]. */
+    private val foldersLock = Any()
+
+    /** A kick reached a running service: a wait for the server looks again now ([awaitNudge]). */
+    private val nudges = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /**
+     * What each viewing knew of its item's watched state when it began, by (profile, item):
+     * [playStarts] notes it, [recordProgress] sends it with the viewing's reports
+     * ([PendingProgress.knewPlayed], offline audit OA-1). In memory: a viewing outlives no
+     * process, and its unsent reports keep what it knew themselves.
+     */
+    private val startedKnowing = java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, Boolean>()
+
+    /** One drain at a time: the reporter's, the server coming back, the app starting (two at once sent entries twice). */
+    private val syncLock = kotlinx.coroutines.sync.Mutex()
+
+    /** One sidecar fetch at a time (the service's and a retry may meet on the same file). */
+    private val sidecarLock = kotlinx.coroutines.sync.Mutex()
+
     /**
      * [index] as a page that shows no progress wants it ([withoutProgress]): it changes when
      * a download is added, finishes, fails, is paused or deleted, and not with every tick of
@@ -265,9 +290,6 @@ class Downloads(
 
     /** One entry, live (its progress too); a card's corner reads this, so a tick redraws that card alone. */
     fun entryFlow(itemId: String): Flow<DownloadEntry?> = _index.map { it.entries[itemId] }.distinctUntilChanged()
-
-    /** Writes of the index file (tests: a running download must not cause any). */
-    internal val indexWrites = java.util.concurrent.atomic.AtomicInteger()
 
     init {
         // Persist every change but progress, coalesced. A running download ticks several
@@ -528,9 +550,6 @@ class Downloads(
         }
     }
 
-    /** Held while folders are cleared after a delete, and while entries are added: see [delete]. */
-    private val foldersLock = Any()
-
     fun deleteAll() {
         val ids = _index.value.entries.keys.toList()
         _index.update { it.copy(entries = emptyMap(), titles = emptyMap()) }
@@ -696,9 +715,6 @@ class Downloads(
             .onFailure { Timber.w(it, "could not start the download service") }
     }
 
-    /** A kick reached a running service: a wait for the server looks again now ([awaitNudge]). */
-    private val nudges = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-
     internal fun nudge() { nudges.trySend(Unit) }
 
     /** Waits [ms], or less when a kick comes meanwhile. True when it was a kick. */
@@ -750,14 +766,6 @@ class Downloads(
         writeQueue()
         return true
     }
-
-    /**
-     * What each viewing knew of its item's watched state when it began, by (profile, item):
-     * [playStarts] notes it, [recordProgress] sends it with the viewing's reports
-     * ([PendingProgress.knewPlayed], offline audit OA-1). In memory: a viewing outlives no
-     * process, and its unsent reports keep what it knew themselves.
-     */
-    private val startedKnowing = java.util.concurrent.ConcurrentHashMap<Pair<String?, String>, Boolean>()
 
     /**
      * A viewing of [itemId] begins, from a copy that had it as watched or not ([played]: the
@@ -869,9 +877,6 @@ class Downloads(
         writeQueue()
     }
 
-    /** One drain at a time: the reporter's, the server coming back, the app starting (two at once sent entries twice). */
-    private val syncLock = kotlinx.coroutines.sync.Mutex()
-
     // ---- service helpers ----
 
     /** The next entry to fetch, honouring the Wi-Fi-only setting; flips waiting entries back when the network allows. */
@@ -918,9 +923,6 @@ class Downloads(
             }
         }
     }
-
-    /** One sidecar fetch at a time (the service's and a retry may meet on the same file). */
-    private val sidecarLock = kotlinx.coroutines.sync.Mutex()
 
     /**
      * Fetch the external subtitle files of [itemId] that are not beside its video yet, and

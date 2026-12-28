@@ -152,6 +152,9 @@ class KeptGroups(
 
     private val toWrite = Channel<Map<String, KeptGroup>>(Channel.CONFLATED)
 
+    /** Each group's newest question: an answer to an older one is not taken (a heart given since, a page read since). */
+    private val asked = HashMap<String, Long>()
+
     init {
         scope.launch(io) {
             for (next in toWrite) {
@@ -292,8 +295,6 @@ class KeptGroups(
         else -> true
     }
 
-    /** Each group's newest question: an answer to an older one is not taken (a heart given since, a page read since). */
-    private val asked = HashMap<String, Long>()
     private var questions = 0L
 
     private fun newer(key: String): Long = (++questions).also { asked[key] = it }

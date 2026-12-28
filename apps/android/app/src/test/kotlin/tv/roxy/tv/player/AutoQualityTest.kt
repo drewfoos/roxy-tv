@@ -269,7 +269,7 @@ class AutoQualityTest {
         assertEquals(listOf("auto", "original", "1080-light", "720", "480"), menu().map { it.key })
         assertEquals("now 1080p", menu().first().rate)
         assertEquals("now 1080p light", menu(QualityOption.byKey("1080-light")).first().rate)
-        assertEquals("the best your connection has room for", menu(QualityOption.byKey("720"), auto = false).first().rate)
+        assertEquals("follows your connection", menu(QualityOption.byKey("720"), auto = false).first().rate)
         assertFalse("a download plays from here", menu(local = true).any { it.isAuto })
         assertFalse(menu(signedIn = false).any { it.isAuto })
         assertEquals("Auto (1080p light)", chosenQuality(menu(QualityOption.byKey("1080-light")), "auto"))

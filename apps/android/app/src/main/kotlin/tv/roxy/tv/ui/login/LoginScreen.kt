@@ -223,6 +223,9 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
     /** Answers as they came, before labelling. */
     private var found = emptyList<FoundServer>()
 
+    /** The sign-in page is on screen: a TV's code is renewed and waited on only then ([LinkLoop]). */
+    private val onScreen = MutableStateFlow(true)
+
     init { scan() }
 
     /** Look for servers on the local network (the beacon's broadcast plus an HTTP sweep); rows appear as they answer. */
@@ -282,9 +285,6 @@ class LoginViewModel(private val app: RoxyApp) : ViewModel() {
             app.prefs.saveSession(Session(serverUrl = url, token = token, userName = user.name, isAdmin = user.isAdmin, acceptedTerms = version))
         }
     }
-
-    /** The sign-in page is on screen: a TV's code is renewed and waited on only then ([LinkLoop]). */
-    private val onScreen = MutableStateFlow(true)
 
     fun setOnScreen(on: Boolean) { onScreen.value = on }
 

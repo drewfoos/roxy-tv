@@ -157,7 +157,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     private val keptWaitsFor: () -> tv.roxy.tv.music.KeptWait? = {
         when {
             !prefs.session.value.isLoggedIn -> tv.roxy.tv.music.KeptWait.SignIn
-            ::server.isInitialized && !server.hasNetwork.value -> tv.roxy.tv.music.KeptWait.Network
+            !server.hasNetwork.value -> tv.roxy.tv.music.KeptWait.Network
             prefs.downloadsWifiOnly.value && !downloads.isUnmetered() -> tv.roxy.tv.music.KeptWait.Wifi
             else -> null
         }
@@ -251,6 +251,8 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         fontsDir = if (underUnitTest()) File(filesDir, "fonts") else Fonts.install(this)
         prefs = Prefs(this, scope)
         api = RoxyApi(prefs)
+        // Before anything that begins work of its own and asks whether there is a network (a kept song was asked for with none, and failed).
+        server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // The loader of pictures is one a process and fetches through the app it was made for:
         // in a unit test's process, where every test has an app of its own, that was the first
         // test's app for all of them (PictureLoaderPerAppTest).
@@ -276,7 +278,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // A heart pressed with no answer from the server (a flight) is kept to be sent when it is back, and said so (OA-3).
         later = tv.roxy.tv.music.Later(
             tv.roxy.tv.music.MarksLog(File(filesDir, "music-marks.json")), profile = { prefs.session.value.profileId }, login = { tv.roxy.tv.music.loginOf(prefs.session.value) },
-            hasNetwork = { if (::server.isInitialized) server.hasNetwork.value else true },
+            hasNetwork = { server.hasNetwork.value },
             playlists = { keptGroups.list().let { g -> tv.roxy.tv.music.KeptLibrary(keptSongs.index.value, g, prefs.session.value.profileId).playlists } },
             place = if (isTelevision(this)) "TV" else "phone",
         )
@@ -341,7 +343,6 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // Where the player stands is written down every few seconds while a song plays, and
         // nothing runs while none does (six-area audit L8: a loop that woke every 10 s for good).
         scope.launch { keepPlaceWhilePlaying(musicPlayer.now.map { it.playing }) { musicPlayer.keepPlace() } }
-        server = tv.roxy.tv.data.ServerStatus(this, api, prefs, scope)
         // Back after a restart or a Wi-Fi drop: positions saved meanwhile go up, waiting downloads resume.
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
         server.onBack = {

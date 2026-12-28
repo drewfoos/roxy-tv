@@ -28,7 +28,10 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
     /** How large episode n's file is, in bytes: with its 24 minutes, its rate. */
     private val fileBytes: (Int) -> Long = { 6_000_000_000 },
     /** The picture is interlaced: this app cannot show the file as it is. */
-    interlaced: Boolean = false) : AutoCloseable {
+    interlaced: Boolean = false,
+    /** The sound is 5.1. */
+    surround: Boolean = false) : AutoCloseable {
+    private val six = if (surround) ",\"channels\":6" else ""
     private val video = """{"index":0,"type":"video","codec":"h264","width":1920,"height":1080${if (interlaced) ",\"fieldOrder\":\"tt\"" else ""}}"""
     /** The server does not answer: every connection to it is closed on the app. */
     @Volatile var away = false
@@ -44,8 +47,8 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
     private val streams = if (signsOnly) """[$video,{"index":1,"type":"audio","codec":"aac","language":"eng","title":"English Dub"},
         {"index":2,"type":"subtitle","codec":"ass","language":"eng","title":"English Signs","isDefault":true},
         {"index":1000,"type":"subtitle","codec":"ass","language":"eng","title":"Full Subtitles","isExternal":true}]""" else
-        """[$video,{"index":1,"type":"audio","codec":"aac","language":"jpn","title":"Japanese"},
-        {"index":2,"type":"audio","codec":"aac","language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
+        """[$video,{"index":1,"type":"audio","codec":"aac"$six,"language":"jpn","title":"Japanese"},
+        {"index":2,"type":"audio","codec":"aac"$six,"language":"eng","title":"English"},{"index":3,"type":"subtitle","codec":"ass","language":"eng","title":"Dialogue"},
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
     /** Episodes whose file is another one by now: its id (the same one: another file under the same name). */
     val replaced = ConcurrentHashMap<Int, String>()
@@ -61,6 +64,8 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
         val source = Regex("/(s\\d[a-z]*)[/?]").find("${asked.url}?")?.groupValues?.get(1) ?: return null
         return if (!has(source)) 404 else if ((asked.token.orEmpty().removePrefix("tok").toIntOrNull() ?: 0) != version(source)) 403 else null
     }
+    /** Episode [n]'s file as the page that was pressed read it with the item. */
+    fun source(n: Int) = """{"id":"${sourceOf(n)}",${sourceFields(n)},"segments":$segments}"""
     private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n) + 1_000 * (version[n] ?: 0)},"durationMs":${if (replaced.containsKey(n)) 1450000 else 1440000},"streams":$streams"""
     private fun sourceOf(n: Int) = replaced[n] ?: "s$n"
     /** The library has this file ("s1", or "s1b": the one that took its place). */
@@ -125,10 +130,17 @@ internal class PlayerWorld(
     interlaced: Boolean = false,
     /** The kind of address and network this server is reached over (see LineMemory); null: as it is, this machine's own. */
     way: String? = null,
+    /** The sound is 5.1. */
+    surround: Boolean = false,
+    /**
+     * As on a TV: the first episode's file is known already (the page that was pressed read it), and the session's
+     * work runs at once where nothing has to be waited for, inside its constructor too (the activity's own scope).
+     */
+    atHand: Boolean = false,
 ) : AutoCloseable {
     val app: RoxyApp = ApplicationProvider.getApplicationContext()
 
-    private val show = ShowServer(segments, signsOnly, fileBytes, interlaced)
+    private val show = ShowServer(segments, signsOnly, fileBytes, interlaced, surround)
     val server: RecordingServer get() = show.server
     var away by show::away
     var head by show::head
@@ -157,7 +169,7 @@ internal class PlayerWorld(
 
     /** What the host was asked for. */
     val hostCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + if (atHand) Dispatchers.Main.immediate else Dispatchers.Main)
     val session: PlayerSession
     val mpv: SlowMpv
     val lib: MPVLib
@@ -187,6 +199,7 @@ internal class PlayerWorld(
         val params = PlayerSession.Params(url = file ?: "${server.url}/v1/stream/s$episode?mt=x", title = "Episode $episode", subtitleLine = "", itemId = "i$episode", sourceId = "s$episode",
             startSeconds = start, local = file != null, hwdec = "auto", vo = "gpu", subMode = subMode, forceSid = 0, audioLangs = listOf("jpn"), subLangs = listOf("eng"),
             anime = true, showStats = false, startPaused = startPaused, audioIndex = audioIndex, subtitleIndex = subtitleIndex)
+        if (atHand && file == null) app.fetchedSources.put(kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(show.source(episode)))
         session = PlayerSession(app, app, params, scope, host)
         if (way != null) session.lineWay = { way }
         lib = MPVLib.newest()
@@ -196,8 +209,8 @@ internal class PlayerWorld(
             mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "English Signs", "default" to true, "ff-index" to 2),
         ) else listOf(
             mapOf("id" to 1, "type" to "video", "codec" to "h264", "ff-index" to 0),
-            mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "jpn", "title" to "Japanese", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 1),
-            mapOf("id" to 2, "type" to "audio", "codec" to "aac", "lang" to "eng", "title" to "English", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 2),
+            mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "jpn", "title" to "Japanese", "demux-channel-count" to if (surround) 6 else 2, "demux-samplerate" to 48000, "ff-index" to 1),
+            mapOf("id" to 2, "type" to "audio", "codec" to "aac", "lang" to "eng", "title" to "English", "demux-channel-count" to if (surround) 6 else 2, "demux-samplerate" to 48000, "ff-index" to 2),
             mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Dialogue", "ff-index" to 3),
             mapOf("id" to 2, "type" to "sub", "codec" to "ass", "lang" to "eng", "title" to "Signs", "ff-index" to 4),
         )

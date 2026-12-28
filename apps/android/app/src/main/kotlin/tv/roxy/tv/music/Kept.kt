@@ -805,6 +805,8 @@ class KeptSongs(
             if (failed.isNotEmpty()) couldNotKeep(failed)
         }
         worker = job
+        // (Over as it was begun: nothing may be fetched now, and no service is wanted for that.)
+        if (job.isCompleted) return
         _working.value = true
         onWork()
         job.invokeOnCompletion { if (worker === job || worker?.isActive != true) _working.value = false }

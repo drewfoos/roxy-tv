@@ -613,6 +613,8 @@ class PlayerSession(
     /** This item's subtitle streams and container as the server (or the download's snapshot) lists them; empty when unknown. */
     private var itemSubs: List<SubtitleInfo> = emptyList()
     private var itemContainer: String? = null
+    /** The file's tracks as the server lists them (null: not known), for the sound of a file come back to from a conversion. */
+    private var itemStreams: List<tv.roxy.tv.api.MediaStream>? = null
     /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
     private var itemFonts: String? = null
     /** The fonts the playing file was opened without, on their way behind it (FontStore.ForStart.rest), and whether the line has room for them. */
@@ -839,29 +841,6 @@ class PlayerSession(
         auto = quality.isAuto
         if (params.startPaused) player.startPaused()
         app.fonts.room = roomForFonts // fonts nobody waits for leave the line to this video (FontRoom)
-        prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
-        showAdvisory(params.itemId)
-        app.remote.activePlayer = this
-        app.server.playerActive.value = true
-        // The app moved to another of the server's addresses (left the home Wi-Fi, came
-        // home): the stream goes with it at once (see AddressFollow, followAddress).
-        scope.launch { app.prefs.session.map { it.serverUrl }.distinctUntilChanged().drop(1).collect { followAddress() } }
-        // A download playing away from the server knows only the downloaded episodes after
-        // it: once the server answers again, ask it what really comes next. Gone, what follows
-        // is the next one on the phone, not a stream of a server that is not there.
-        scope.launch { app.server.backOnline.drop(1).collect { if (local || next == null) lookUpNextAgain() } }
-        scope.launch { app.server.online.drop(1).collect { there -> if (!there && local && next?.local != true) lookUpNextAgain() } }
-        // A download that is done, or deleted, while this one plays: the next one was to be
-        // streamed though it is on the phone by now, or opened from a file that is gone.
-        scope.launch {
-            app.downloads.settled.map { d -> d.entries.filterValues { it.isDone }.keys }.distinctUntilChanged().drop(1).collect {
-                val n = next
-                val here = n != null && app.downloads.localFile(n.item.id) != null
-                if (n != null && n.local && !here) next = null
-                if (n == null || n.local != here) lookUpNextAgain()
-            }
-        }
-
         actions = object : PlayerActions {
             // While waiting for the server, Play means "try now".
             override fun togglePause() { if (!retryRefused() && !retryAfterGivingUp()) player.togglePause() }
@@ -925,6 +904,30 @@ class PlayerSession(
             override fun cast() { host.cast() }
             override fun openDetails() { reportProgress("stop"); host.openDetails(itemId) }
         }
+        // The start, with everything above in place: on a TV it may run here and now.
+        prepareAndPlay(params.url, params.sourceId, params.local, params.startSeconds, askedAt = params.askedAt)
+        showAdvisory(params.itemId)
+        app.remote.activePlayer = this
+        app.server.playerActive.value = true
+        // The app moved to another of the server's addresses (left the home Wi-Fi, came
+        // home): the stream goes with it at once (see AddressFollow, followAddress).
+        scope.launch { app.prefs.session.map { it.serverUrl }.distinctUntilChanged().drop(1).collect { followAddress() } }
+        // A download playing away from the server knows only the downloaded episodes after
+        // it: once the server answers again, ask it what really comes next. Gone, what follows
+        // is the next one on the phone, not a stream of a server that is not there.
+        scope.launch { app.server.backOnline.drop(1).collect { if (local || next == null) lookUpNextAgain() } }
+        scope.launch { app.server.online.drop(1).collect { there -> if (!there && local && next?.local != true) lookUpNextAgain() } }
+        // A download that is done, or deleted, while this one plays: the next one was to be
+        // streamed though it is on the phone by now, or opened from a file that is gone.
+        scope.launch {
+            app.downloads.settled.map { d -> d.entries.filterValues { it.isDone }.keys }.distinctUntilChanged().drop(1).collect {
+                val n = next
+                val here = n != null && app.downloads.localFile(n.item.id) != null
+                if (n != null && n.local && !here) next = null
+                if (n == null || n.local != here) lookUpNextAgain()
+            }
+        }
+
         scheduleHide()
 
         // Controls state (cheap now: tracks are cached until mpv says they changed), the
@@ -1150,6 +1153,7 @@ class PlayerSession(
         // lookup fails they must not relabel its tracks (and steer the language policy).
         itemSubs = emptyList()
         itemContainer = null
+        itemStreams = null
         itemSidecars = emptyList()
         itemCopies = emptyList()
         itemFonts = null
@@ -1180,6 +1184,7 @@ class PlayerSession(
             // file's and ignored, and the player stayed mid-switch (no progress, Next blocked).
             life.fileRequested()
             itemPreload = preloadTracks(src?.streams.orEmpty())
+            itemStreams = src?.streams
             itemPicture = knownPicture(src?.streams)
             timeline?.mark("facts"); timeline?.mark("load")
             // An interlaced download plays as it is: the player cannot deinterlace (see interlacedStandIn).
@@ -1244,6 +1249,7 @@ class PlayerSession(
                     subs.forEach { Timber.i("server sub mpvId=%d idx=%d tag=%s detected=%s title=%s", it.mpvId, it.index, it.language, it.detectedLanguage, it.title) }
                     itemSubs = subs
                     itemContainer = source.await()?.container
+                    itemStreams = streams
                     player.conversionTracks = ConversionTracks.of(streams, subs, itemContainer)
                     itemSidecars = streamSidecars(app.api.baseUrl, sourceId, subs)
                     // An MP4's own text subtitles from the server's copy (Kodi #31289).
@@ -2676,7 +2682,12 @@ class PlayerSession(
     /** The item's own file at [url], on its tracks, from [start] ([goOnFrom]: opened beside what plays, see [goOnWith]). */
     private fun playFile(url: String, start: Int, goOnFrom: Double? = null) {
         val tracks = reloadTracks()
-        player.play(url, start, transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec, goOnFrom = goOnFrom)
+        // Come back to from a conversion, the file is a new one to the player: told what its sound
+        // is, that goes out the right way at once. Opened as if nothing were known, surround
+        // began decoded and was opened again as Dolby Digital: a second gap in it on a soundbar.
+        val known = itemStreams.takeIf { player.lastWasConversion }
+        val opensOn = known?.let { Sound.expected(it, tracks.aid, params.audioLangs) }
+        player.play(url, start, transcoded = false, sid = tracks.sid, aid = tracks.aid, sidByPolicy = tracks.byPolicy, picture = itemPicture, audio = opensOn, audioTracks = known?.let { Sound.tracks(it) }, fontsDir = itemFonts, softwareVideo = itemSoftware, apart = itemApart, bytesPerSec = fileBytesPerSec, goOnFrom = goOnFrom)
     }
 
     /**

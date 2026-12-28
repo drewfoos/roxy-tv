@@ -1,5 +1,11 @@
 package tv.roxy.tv.player
 
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,8 +14,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.AudioDeviceInfoBuilder
+import org.robolectric.shadows.ShadowAudioTrack
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Another quality while the film plays on (2026-12-26): the player over an mpv whose steps the
@@ -27,6 +37,21 @@ class PlayerChangeOverTest {
         val w = PlayerWorld(quality, start, downloaded = downloaded, fileBytes = fileBytes, signsOnly = signsOnly, subMode = subMode, beside = true).also { world = it }
         w.lib.aheadHolds = 0.0
         return w.shown().plays(1.0)
+    }
+
+    /** A soundbar on HDMI that takes [encodings] in frames of their own, and nothing else but stereo. */
+    private fun soundbar(vararg encodings: Int) {
+        val film = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+        for (e in encodings) for (mask in listOf(AudioFormat.CHANNEL_OUT_5POINT1, AudioFormat.CHANNEL_OUT_STEREO))
+            ShadowAudioTrack.addDirectPlaybackSupport(AudioFormat.Builder().setEncoding(e).setSampleRate(48_000).setChannelMask(mask).build(), film)
+        val audio = ApplicationProvider.getApplicationContext<Context>().getSystemService(AudioManager::class.java)
+        val bar = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_HDMI_ARC).build()
+        // (What the soundbar lists: the stand-in device leaves it null.)
+        val port = ReflectionHelpers.getField<Any>(bar, "mPort")
+        for ((name, value) in listOf("mFormats" to encodings, "mChannelMasks" to intArrayOf(), "mChannelIndexMasks" to intArrayOf()))
+            port.javaClass.superclass!!.getDeclaredField(name).apply { isAccessible = true }.set(port, value)
+        shadowOf(audio).setOutputDevices(listOf(bar))
+        assertEquals(listOf("ac3", "dts"), AudioPassthrough.look(ApplicationProvider.getApplicationContext()).formats.map { it.mpv })
     }
 
     private val PlayerWorld.url get() = lib.ahead?.url.orEmpty()
@@ -83,6 +108,32 @@ class PlayerChangeOverTest {
         assertFalse(w.session.ui.buffering)
         w.session.actions.seekTo(100.0); w.settle()
         assertEquals("a file can be gone back in", 2, w.mpv.asked.size)
+    }
+
+    /**
+     * On a soundbar that takes surround as Dolby Digital only: the file come back to has its
+     * sound encoded from the start. Opened as if nothing were known of it, the sound began
+     * decoded and was opened again once the file was: two gaps in it for one change.
+     */
+    @Test fun backToAFileWithSurroundItsSoundIsOpenedOnce() {
+        soundbar(AudioFormat.ENCODING_AC3, AudioFormat.ENCODING_DTS)
+        val w = PlayerWorld("480", 300, beside = true, surround = true).also { world = it }
+        w.lib.aheadHolds = 0.0
+        // (A conversion's sound is one track, in stereo.)
+        val ofTheFile = w.lib.nextTracks
+        w.lib.nextTracks = listOf(ofTheFile[0], ofTheFile[1] + ("demux-channel-count" to 2))
+        w.shown().plays(1.0)
+        w.lib.nextTracks = ofTheFile
+        w.lib.calls.clear()
+        w.session.actions.setQuality("original"); w.quiet()
+        w.lib.aheadHas(8.0)
+        w.idle(9_000)
+        assertFalse("${w.mpv.asked.last()}", w.mpv.asked.last().conversion)
+        val told = w.lib.told()
+        val load = told.indexOfLast { it.startsWith("loadfile") }
+        val chain = told.withIndex().filter { it.value.startsWith("af=") }
+        assertTrue("encoded before it is opened: $told", chain.any { it.index < load && "ac3" in it.value })
+        assertEquals("and not changed after", emptyList<String>(), chain.filter { it.index > load }.map { it.value })
     }
 
     @Test fun fromOneConversionToAnother() {
@@ -309,7 +360,8 @@ class PlayerChangeOverTest {
         w.mpv.ahead = 6.0
         // (The file takes 33 Mbit/s; what comes in is a tenth of it.)
         w.lib.say("cache-speed", 400_000L)
-        w.idle(21_000) { if (w.lib.ahead != null && w.lib.ahead!!.held == 0.0) w.lib.aheadHas(20.0) }
+        // (The server's answers take real time: the clock stands for them, or it is seconds on when they are in.)
+        w.idle(21_000) { w.quiet(); if (w.lib.ahead != null && w.lib.ahead!!.held == 0.0) w.lib.aheadHas(20.0) }
         w.idle(9_000)
         assertTrue("${w.mpv.asked}", w.mpv.asked.size == 2 && w.mpv.asked.last().here && w.mpv.asked.last().conversion)
         assertTrue(w.session.ui.qualityKey, w.session.ui.qualityKey != "original")

@@ -906,7 +906,7 @@ private val TvBarBottom = 52.dp
 internal val TvSkipBottom = 96.dp
 internal val TvTimesSide = 66.dp
 /** How much of the screen's width the TV's lists take, at its right. */
-internal const val TvPanelShare = 0.345f
+internal const val TvPanelShare = 0.375f
 
 /** Big round centre button. */
 @Composable
@@ -1075,7 +1075,7 @@ private fun TvMenuPanel(title: String, rows: List<MenuRow>, onPick: (String) -> 
                 // A choice with a value of its own (a chapter and its start) has both.
                 if (row.value != null && row.checked && !row.submenu && !row.toggle) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ink, modifier = Modifier.padding(start = 12.dp).size(20.dp))
                 when {
-                    row.value != null -> Text(row.value, color = if (focused) ink else Muted, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp).widthIn(max = 160.dp))
+                    row.value != null -> Text(row.value, color = if (focused) ink else Muted, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp).widthIn(max = 190.dp))
                     row.checked -> Icon(Icons.Filled.Check, contentDescription = "Selected", tint = ink, modifier = Modifier.padding(start = 12.dp).size(20.dp))
                 }
             }
