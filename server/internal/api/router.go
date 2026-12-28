@@ -26,6 +26,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/discover"
 	"github.com/roxy-media/roxy/server/internal/fault"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
+	"github.com/roxy-media/roxy/server/internal/keep"
 	"github.com/roxy-media/roxy/server/internal/library"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/music"
@@ -81,6 +82,10 @@ type Server struct {
 	musicDiscover *musicdiscover.Service
 
 	searches searches // the library made ready to be searched (search.go)
+
+	facts     *keep.Answers[keptExtras] // TMDB on the library's titles (keptFacts)
+	factsOnce sync.Once
+	asked     askedPictures // the sizes a film's page asks its pictures at (filmready.go)
 }
 
 // NewRouter is NewRouterContext whose background work runs for the life of the process.
@@ -146,6 +151,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 		if a := meta.AniList(); a != nil {
 			s.voice = &voiceCasts{read: a.VoiceCast, person: s.tmdbPerson}
 		}
+		s.startFilmsReady(ctx) // (after the voice casts are set: it reads them)
 	}
 
 	r := chi.NewRouter()
@@ -278,6 +284,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/items/{id}/related", s.related)
 			r.Get("/items/{id}/similar", s.itemSimilar)
 			r.Get("/items/{id}/details", s.itemDetails)
+			r.Get("/items/{id}/page", s.itemPage)
 			r.Get("/home", s.home)
 			r.Get("/me/resume", s.resume)
 			r.Get("/me/history", s.history)

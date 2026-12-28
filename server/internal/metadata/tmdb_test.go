@@ -53,7 +53,7 @@ func TestTMDBMovieResult(t *testing.T) {
 	want := map[string]string{
 		"poster":   "https://image.tmdb.org/t/p/original/poster.jpg",
 		"backdrop": "https://image.tmdb.org/t/p/original/backdrop.jpg",
-		"logo":     "https://image.tmdb.org/t/p/w500/logo-en.png",
+		"logo":     "https://image.tmdb.org/t/p/w780/logo-en.png",
 	}
 	for k, v := range want {
 		if r.Images[k] != v {

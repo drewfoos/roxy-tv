@@ -406,6 +406,11 @@ func (t *TMDB) seasonResult(s *tmdbSeason) *Season {
 	return out
 }
 
+// logoSize is TMDB's rendition of a logo that is kept: a title page draws one up to 1000 px
+// across (a phone's, seven tenths of its width), and w500 was drawn soft. Not the original,
+// which can be 12 MB.
+const logoSize = "w780"
+
 func (t *TMDB) setImages(r *Result, poster, backdrop string, imgs *tmdbImages) {
 	// Full-size originals: the phone crops the backdrop into a banner taller than it is
 	// wide and shows the poster across the whole screen, so a 1280 px backdrop or a
@@ -449,7 +454,7 @@ func (t *TMDB) setImages(r *Result, poster, backdrop string, imgs *tmdbImages) {
 	r.setImage("poster", sized("original", posters)...)
 	r.setImage("backdrop", sized("original", backdrops)...)
 	r.setImage("hero", sized("original", heroes)...)
-	r.setImage("logo", sized("w500", logos)...)
+	r.setImage("logo", sized(logoSize, logos)...)
 }
 
 // textlessPaths are the images of a list with no words on them (no language), best first.

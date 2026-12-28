@@ -2,15 +2,18 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/roxy-media/roxy/server/internal/keep"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/store"
@@ -19,7 +22,7 @@ import (
 // GET /v1/items/{id}/details: everything the "More details" page shows for a series or
 // movie: the item, what the library holds (files, codecs, languages), TMDB extras (cast,
 // keywords, original title, dates, networks, companies, countries) and links to the
-// provider pages. The TMDB part is cached for 10 minutes per item.
+// provider pages. TMDB's part of a library title is kept in the database (keptFacts).
 
 type castMember struct {
 	TMDBID    int    `json:"tmdbId,omitempty"`
@@ -130,9 +133,19 @@ func (s *Server) itemDetails(w http.ResponseWriter, r *http.Request) {
 		}
 		it = parent
 	}
+	// (Whether it is anime is not in its row, and only an anime has casts by language.)
+	one := []model.Item{*it}
+	s.fillAudioLanguages(ctx, one)
+	resp, _ := s.detailsOf(ctx, &one[0], r.URL.Query().Get("audio"), true)
+	writeJSON(w, 200, resp)
+}
+
+// detailsOf is all that is known about a library title. With wait it waits for what TMDB
+// and AniList were not asked yet; without, false says that something is not at hand.
+func (s *Server) detailsOf(ctx context.Context, it *model.Item, audio string, wait bool) (*detailsResponse, bool) {
 	one := []model.Item{*it}
 	s.attachUserData(ctx, one)
-	resp := detailsResponse{Item: one[0], Links: map[string]string{}}
+	resp := &detailsResponse{Item: one[0], Links: map[string]string{}}
 	if f, err := s.store.ItemMediaFacts(ctx, it.ID); err == nil {
 		resp.Facts = f
 	}
@@ -154,19 +167,85 @@ func (s *Server) itemDetails(w http.ResponseWriter, r *http.Request) {
 			resp.Links["tvdb"] = "https://thetvdb.com/dereferrer/series/" + id
 		}
 	}
+	whole := true
 	if tmdbID, err := strconv.Atoi(it.ProviderIDs["tmdb"]); err == nil && s.meta != nil && s.meta.TMDB() != nil {
-		resp.TMDB = s.tmdbExtras(ctx, it.Type == model.TypeMovie, tmdbID)
-		if ask, ok := itemCastAsk(it, tmdbID, resp.Facts, resp.TMDB, r.URL.Query().Get("audio")); ok {
-			resp.Casts, resp.CastLanguage = s.casts(ctx, ask)
+		resp.TMDB, whole = s.titleExtras(ctx, it.Type == model.TypeMovie, tmdbID, wait)
+		if ask, ok := itemCastAsk(it, tmdbID, resp.Facts, resp.TMDB, audio); ok && whole {
+			if wait {
+				resp.Casts, resp.CastLanguage = s.casts(ctx, ask)
+			} else {
+				resp.Casts, resp.CastLanguage, whole = s.castsAtHand(ctx, ask)
+			}
 		}
 	}
-	crewOf(&resp)
+	crewOf(resp)
 	if people, err := s.store.ItemPeople(ctx, it.ID); err != nil {
 		slog.Warn("details: the .nfo's people", "item", it.ID, "err", err)
 	} else {
-		localPeople(&resp, people)
+		localPeople(resp, people)
 	}
-	writeJSON(w, 200, resp)
+	return resp, whole
+}
+
+// titleExtrasLife is how old TMDB's facts of a library title may be before they are read
+// again behind the answer.
+const titleExtrasLife = 7 * 24 * time.Hour
+
+// keptExtras is tmdbExtras as it is kept: with the fields no answer carries.
+type keptExtras struct {
+	Extras    *tmdbExtras    `json:"extras"`
+	Directors []string       `json:"directors,omitempty"`
+	Writers   []string       `json:"writers,omitempty"`
+	ByName    map[string]int `json:"byName,omitempty"`
+	ByRole    map[string]int `json:"byRole,omitempty"`
+}
+
+func (k keptExtras) whole() *tmdbExtras {
+	if k.Extras == nil {
+		return nil
+	}
+	x := *k.Extras
+	x.directors, x.writers, x.byName, x.byRole = k.Directors, k.Writers, k.ByName, k.ByRole
+	return &x
+}
+
+// keptFacts is what TMDB says about the library's titles, kept in the database.
+func (s *Server) keptFacts() *keep.Answers[keptExtras] {
+	s.factsOnce.Do(func() {
+		s.facts = keep.New(s.store, "kept:facts:", titleExtrasLife, func(ctx context.Context, key string) (keptExtras, error) {
+			kind, id, _ := strings.Cut(key, ":")
+			n, _ := strconv.Atoi(id)
+			x := readTMDBExtras(ctx, s.meta.TMDB(), kind == "movie", n)
+			if x == nil {
+				return keptExtras{}, errTMDBAway
+			}
+			return keptExtras{x, x.directors, x.writers, x.byName, x.byRole}, nil
+		})
+	})
+	return s.facts
+}
+
+var errTMDBAway = errors.New("TMDB did not answer")
+
+func factsKey(movie bool, tmdbID int) string {
+	if movie {
+		return fmt.Sprintf("movie:%d", tmdbID)
+	}
+	return fmt.Sprintf("tv:%d", tmdbID)
+}
+
+// titleExtras is tmdbExtras for a library title: from the database once it was read. The
+// bool is false when it was not and wait does not ask for it.
+func (s *Server) titleExtras(ctx context.Context, movie bool, tmdbID int, wait bool) (*tmdbExtras, bool) {
+	if !wait {
+		k, ok := s.keptFacts().AtHand(ctx, factsKey(movie, tmdbID))
+		return k.whole(), ok
+	}
+	k, err := s.keptFacts().Get(ctx, factsKey(movie, tmdbID))
+	if err != nil {
+		return nil, true
+	}
+	return k.whole(), true
 }
 
 func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbExtras {

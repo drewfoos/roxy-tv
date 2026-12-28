@@ -273,6 +273,13 @@ func New(st *store.Store, cfg *config.Config) *Service {
 	return s
 }
 
+// NewWith is New asking tmdb and nobody else (a test's stand-in).
+func NewWith(st *store.Store, cfg *config.Config, tmdb *TMDB) *Service {
+	s := New(st, cfg)
+	s.tmdb, s.anilist, s.providers = tmdb, nil, []Provider{tmdb}
+	return s
+}
+
 // Start launches the worker; it stops when ctx ends.
 func (s *Service) Start(ctx context.Context) {
 	safe.Work("fanart.tv sweep", func() { s.SweepArt(ctx) })
@@ -2033,6 +2040,17 @@ func (s *Service) fetchImage(ctx context.Context, itemID, typ, srcURL string) {
 // 410), and for a poster narrower than PosterFloor, until one is not.
 func (s *Service) fetchImageFrom(ctx context.Context, itemID, typ string, srcs []string) {
 	s.fetchImages(ctx, itemID, typ, srcs, false)
+}
+
+// WiderLogo fetches a title's logo again that was kept at the size taken before (w500).
+// It says whether there was one to fetch.
+func (s *Service) WiderLogo(ctx context.Context, img store.ItemImage) bool {
+	wider := strings.Replace(img.SourceURL, "/t/p/w500/", "/t/p/"+logoSize+"/", 1)
+	if img.Type != "logo" || img.Locked || wider == img.SourceURL {
+		return false
+	}
+	s.fetchImage(ctx, img.ItemID, "logo", wider)
+	return true
 }
 
 // SetImage stores art the admin chose (any https URL) and locks it, so refreshes keep it.

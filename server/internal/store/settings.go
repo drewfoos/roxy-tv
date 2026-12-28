@@ -54,6 +54,12 @@ func (s *Store) DeleteSetting(ctx context.Context, key string) error {
 	return err
 }
 
+// SettingKeys are the keys that begin with prefix (letters, dots and colons).
+func (s *Store) SettingKeys(ctx context.Context, prefix string) ([]string, error) {
+	return all(ctx, s.db, value[string],
+		`SELECT key FROM settings WHERE key >= ? AND key < ? ORDER BY key`, prefix, prefix+"\xff")
+}
+
 // ServerID is this installation's stable random id, made the first time it is asked
 // for. Clients use it to tell servers apart (and, later, to pair a TV by QR code).
 func (s *Store) ServerID(ctx context.Context) (string, error) {

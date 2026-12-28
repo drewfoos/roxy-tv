@@ -21,7 +21,7 @@ func TestTMDBsXXIsAPictureWithNoWords(t *testing.T) {
 	for k, want := range map[string]string{
 		"backdrop": "https://image.tmdb.org/t/p/original/b-xx.jpg",
 		"hero":     "https://image.tmdb.org/t/p/original/p-xx.jpg",
-		"logo":     "https://image.tmdb.org/t/p/w500/l-xx.png",
+		"logo":     "https://image.tmdb.org/t/p/w780/l-xx.png",
 	} {
 		if r.Images[k] != want {
 			t.Errorf("%s = %q, want %q", k, r.Images[k], want)

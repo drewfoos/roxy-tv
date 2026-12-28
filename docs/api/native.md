@@ -66,7 +66,7 @@ is the fallback for networks that drop broadcasts (Docker bridge, Wi-Fi client i
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/items/{id}/similar` | `{items: [Discover Item]}`: TMDB's recommendations for a library title (its "similar" list when there are none), library titles marked; empty when TMDB does not know the title. Cached an hour. |
+| GET | `/v1/items/{id}/similar` | `{items: [Discover Item]}`: TMDB's recommendations for a library title (its "similar" list when there are none), library titles marked; empty when TMDB does not know the title. Kept in the database: read from TMDB once, and again behind the answer when it is over a week old. |
 
 ## People
 
@@ -449,7 +449,7 @@ revert it.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (the vertical banner: a textless poster for the phone's banners, Home and the title pages; Kodi's `keyart` beside the media first, then TMDB's and fanart.tv's language-less renditions, set when one exists; the TV and the web keep the backdrop). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (16-4096, never enlarges) returns a resized JPEG cached as `<type>.w<px>.jpg`. Auth: Bearer, or in a browser the media cookie (see Auth). |
+| GET | `/v1/items/{id}/images/{type}` | `type` = poster, backdrop, logo, thumb, hero (the vertical banner: a textless poster for the phone's banners, Home and the title pages; Kodi's `keyart` beside the media first, then TMDB's and fanart.tv's language-less renditions, set when one exists; the TV and the web keep the backdrop). Backdrops prefer textless renditions too, since the clients draw the logo over them. Served from the local cache (`data/cache/images/<item>/<type>.jpg`), `Cache-Control: public, max-age=86400`, 404 if none. Optional `?w=<px>` (never enlarges) returns a resized copy cached as `<type>.w<px>.jpg` (`.png` for a logo), at the step at or above it: 160, 320, 480, 640, 960, 1080, 1280, 1440, 1600, 1920, 2560, 3840. With `&h=<px>` as well the picture is drawn inside a box that wide and that high, and the copy is no larger than that needs: a square logo in a box of 560x236 is sent 320 px wide. Auth: Bearer, or in a browser the media cookie (see Auth). |
 | POST | `/v1/items/{id}/refresh` | re-run metadata lookup for the item (its series when given a season/episode; children are refreshed with it), 202. 404 for an unknown item. |
 | GET | `/v1/home` | `{rows: [{key, title, items: [Item]}]}` in display order: `continue` (resume list, empty for API keys; a show or film with nothing played for a year is left out, as is one removed with `DELETE /v1/me/continue/{itemId}` and not played since), `recentEpisodes` (latest 20 episodes by date added, one per series, each with `seriesId` + `seriesTitle`; fetch the series poster via `/v1/items/{seriesId}/images/poster`), `recentMovies` (20), `series` (all, by date added, 50), `movies` (all, 50). Each item carries `images` and `userData`, so the home screen needs one request. |
 
@@ -517,14 +517,28 @@ characters and cast, its genres and studio, and the words of its description.
 - An empty `q` finds nothing. The first 200 bytes and 12 words are looked for.
 - An older server answers `404`: filter the list of titles instead.
 
+## A film's page
+
+`GET /v1/items/{id}/page[?audio=<lang>]` → `{item, partOf[], similar[] | null, extras[],
+details | null}`: everything a film's page shows, in one answer: what `/v1/items/{id}`,
+`/related` (its `partOf`), `/similar`, `/extras` and `/details?audio=` say.
+
+- It waits for nobody. `similar` or `details` is `null` when TMDB (or AniList, for an anime
+  film's voice casts) was not asked yet: ask for that one by its own address, which waits.
+- The server reads the films ahead of their pages (a minute after its start and as they
+  come in), and makes their pictures at the sizes the pages ask for them at. So `null` is
+  rare: a film added a moment ago, or TMDB away.
+- `404` for anything but a film, and from an older server: ask for the parts by themselves.
+
 ## Details page
 
 `GET /v1/items/{id}/details` (a season or episode id resolves to its series) →
 `{item, facts: {files, bytes, video[], audio[], subtitles[], subFormats[]}, tmdb:
 {originalTitle, firstAired, lastAired, status, episodes, seasons, runtimeMinutes,
 networks[], companies[], countries[], languages[], keywords[], cast[{name, character,
-photo}], homepage, tagline}, links: {tmdb, imdb, anilist, mal, tvdb}}`. The TMDB part is
-cached 10 minutes. Profiles carry `avatarKey` (a hash of the picture's source); clients
+photo}], homepage, tagline}, links: {tmdb, imdb, anilist, mal, tvdb}}`. The TMDB part of a
+library title is kept in the database: read once, and again behind the answer when it is
+over a week old. Profiles carry `avatarKey` (a hash of the picture's source); clients
 put it on the avatar URL so a changed picture is never served from an image cache.
 
 **People from the title's .nfo, and the crew.** The answer may also carry `cast: [{name,

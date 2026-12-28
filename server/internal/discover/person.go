@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Person is one cast member as the app's person page shows them: who they are, and
@@ -112,32 +113,61 @@ func (s *Service) Person(ctx context.Context, tmdbID int) (*Person, error) {
 	return &out, nil
 }
 
-// Similar is "More like this" for a title: TMDB's recommendations (what people who
-// watched it also watched), falling back to its "similar" list when there are none.
-// Cached an hour; the library and request marks are refreshed every call.
+// similarLife is how old "More like this" of a library title may be before it is read
+// again behind the answer: TMDB's recommendations move slowly.
+const similarLife = 7 * 24 * time.Hour
+
+// Similar is "More like this" for a library title: TMDB's recommendations (what people who
+// watched it also watched), falling back to its "similar" list when there are none. Kept
+// in the database (internal/keep); the library and request marks are refreshed every call.
 func (s *Service) Similar(ctx context.Context, kind string, tmdbID int) ([]Item, error) {
 	if kind != "tv" && kind != "movie" {
 		return nil, fmt.Errorf("type must be tv or movie")
 	}
-	key := fmt.Sprintf("%s:%d", kind, tmdbID)
-	items, ok := s.similar.get(key)
-	if !ok {
-		var err error
-		items, err = s.list(ctx, fmt.Sprintf("/%s/%d/recommendations", kind, tmdbID), url.Values{}, kind, 30)
-		if err != nil {
-			return nil, err
-		}
-		if len(items) == 0 {
-			if items, err = s.list(ctx, fmt.Sprintf("/%s/%d/similar", kind, tmdbID), url.Values{}, kind, 30); err != nil {
-				return nil, err
-			}
-		}
-		if items == nil {
-			items = []Item{}
-		}
-		s.similar.put(key, items)
+	items, err := s.similar.Get(ctx, titleKey(kind, tmdbID))
+	if err != nil {
+		return nil, err
 	}
-	out := append([]Item(nil), items...)
+	return s.marked(ctx, items), nil
+}
+
+// SimilarAtHand is Similar without ever waiting for TMDB: false when it was not read yet.
+func (s *Service) SimilarAtHand(ctx context.Context, kind string, tmdbID int) ([]Item, bool) {
+	items, ok := s.similar.AtHand(ctx, titleKey(kind, tmdbID))
+	if !ok {
+		return nil, false
+	}
+	return s.marked(ctx, items), true
+}
+
+// RenewSimilar reads it ahead of whoever opens the title (keep.Answers.Renew).
+func (s *Service) RenewSimilar(ctx context.Context, kind string, tmdbID int) (time.Time, error) {
+	return s.similar.Renew(ctx, titleKey(kind, tmdbID))
+}
+
+// SimilarPrefix is what the keys it is kept under in the settings begin with.
+func (s *Service) SimilarPrefix() string { return s.similar.Prefix() }
+
+func titleKey(kind string, tmdbID int) string { return fmt.Sprintf("%s:%d", kind, tmdbID) }
+
+// marked is items with what the library has and what was asked for noted on them.
+func (s *Service) marked(ctx context.Context, items []Item) []Item {
+	out := append([]Item{}, items...)
 	s.annotate(ctx, out)
-	return out, nil
+	return out
+}
+
+func (s *Service) readSimilar(ctx context.Context, key string) ([]Item, error) {
+	kind, id, _ := strings.Cut(key, ":")
+	items, err := s.list(ctx, fmt.Sprintf("/%s/%s/recommendations", kind, id), url.Values{}, kind, 30)
+	if err == nil && len(items) == 0 {
+		items, err = s.list(ctx, fmt.Sprintf("/%s/%s/similar", kind, id), url.Values{}, kind, 30)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []Item{}
+	}
+	return items, nil
 }

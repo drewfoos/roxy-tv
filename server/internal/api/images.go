@@ -22,8 +22,9 @@ import (
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
-// GET /v1/items/{id}/images/{type}[?w=<px>]: a cached poster/backdrop/logo/thumb as
-// JPEG. ?w= resizes (never enlarges) and caches the variant as <type>.w<px>.jpg.
+// GET /v1/items/{id}/images/{type}[?w=<px>[&h=<px>]]: a cached poster/backdrop/logo/thumb
+// as JPEG. ?w= resizes (never enlarges) and caches the variant as <type>.w<px>.jpg; ?h=
+// is the height of the box it is drawn in (copyFor).
 func (s *Server) getItemImage(w http.ResponseWriter, r *http.Request) {
 	id, typ := chi.URLParam(r, "id"), chi.URLParam(r, "type")
 	if !model.IsImageType(typ) {
@@ -52,15 +53,11 @@ func (s *Server) getItemImage(w http.ResponseWriter, r *http.Request) {
 // writeImage serves a cached image file, resized when ?w= asks for a smaller one.
 func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.ItemImage, typ string) {
 	path := img.Path
-	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
-		width = snapWidth(width) // a few fixed sizes, so ?w= cannot fill the disk with variants
-		if img.Width == 0 || width < img.Width {
-			// Logos keep their transparency (PNG); photos are JPEG.
-			ext := "jpg"
-			if typ == "logo" {
-				ext = "png"
-			}
-			variant := filepath.Join(filepath.Dir(img.Path), fmt.Sprintf("%s.w%d.%s", typ, width, ext))
+	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
+	if width > 0 {
+		height, _ := strconv.Atoi(r.URL.Query().Get("h"))
+		s.asked.note(img.ItemID, askedPicture{Type: typ, W: width, H: height})
+		if variant, width := copyFor(img, typ, width, height); variant != "" {
 			// Made as music covers are (coverResizer): each copy once however many ask
 			// for it, two pictures at a time, and a picture that cannot be made smaller is
 			// sent as it is, and not tried again until it is replaced. Every request that
@@ -99,6 +96,26 @@ func (s *Server) writeImage(w http.ResponseWriter, r *http.Request, img *store.I
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Cache-Control", imageCaching(r, img)) // signed-in only: no shared cache
 	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
+
+// copyFor is the smaller copy of a picture that is sent for one drawn width across, and,
+// where the box it is drawn in says its height too, no taller than that: a logo stands in
+// a box by whichever side it fills, and a tall one asked for by the box's width alone came
+// at several times the size it is drawn. "" when the picture itself is what is sent.
+func copyFor(img *store.ItemImage, typ string, width, height int) (string, int) {
+	if height > 0 && img.Width > 0 && img.Height > 0 {
+		width = min(width, max((height*img.Width+img.Height-1)/img.Height, 1))
+	}
+	width = snapWidth(width) // a few fixed sizes, so ?w= cannot fill the disk with variants
+	if img.Width != 0 && width >= img.Width {
+		return "", 0
+	}
+	// Logos keep their transparency (PNG); photos are JPEG.
+	ext := "jpg"
+	if typ == "logo" {
+		ext = "png"
+	}
+	return filepath.Join(filepath.Dir(img.Path), fmt.Sprintf("%s.w%d.%s", typ, width, ext)), width
 }
 
 // imageCaching is how long a client may keep a picture. An address with the picture's

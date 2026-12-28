@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -79,6 +80,11 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	writeJSON(w, 200, map[string]any{"related": out, "partOf": s.partOf(ctx, it)})
+}
+
+// partOf is the library's series that link to this title (a film's own franchise).
+func (s *Server) partOf(ctx context.Context, it *model.Item) []model.Item {
 	var partOf []model.Item
 	for p, v := range it.ProviderIDs {
 		parents, err := s.store.ParentsByRelation(ctx, p, v)
@@ -90,5 +96,5 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 		partOf = []model.Item{}
 	}
 	s.attachUserData(ctx, partOf)
-	writeJSON(w, 200, map[string]any{"related": out, "partOf": partOf})
+	return partOf
 }

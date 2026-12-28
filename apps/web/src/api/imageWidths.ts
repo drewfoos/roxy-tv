@@ -5,7 +5,7 @@
  * keeps it once: a card's poster (220 px) and a list's (320 px) were the server's one
  * 320 px copy under two addresses. imageWidths.test.ts holds the list to the server's.
  */
-export const SERVER_IMAGE_WIDTHS: readonly number[] = [160, 320, 480, 640, 960, 1280, 1920, 2560, 3840]
+export const SERVER_IMAGE_WIDTHS: readonly number[] = [160, 320, 480, 640, 960, 1080, 1280, 1440, 1600, 1920, 2560, 3840]
 
 /** [px] as the server's width at or above it. */
 export function serverWidth(px: number): number {

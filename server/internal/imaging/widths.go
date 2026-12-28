@@ -7,7 +7,11 @@ package imaging
 // ImageWidthsTest; the web's api/imageWidths.ts), so everything sent one copy shares an
 // address. A copy at any other width was made before the requests were snapped and is
 // never read: the library's cache sweep removes it.
-var Widths = []int{160, 320, 480, 640, 960, 1280, 1920, 2560, 3840}
+//
+// The big pictures have steps close to what is drawn (1080 and 1440: a phone's whole
+// width; 1600: the picture beside a film's words on a 1080p TV): from 1280 the next was
+// 1920, and a phone drawing 1440 was sent 1.8 times the picture it shows.
+var Widths = []int{160, 320, 480, 640, 960, 1080, 1280, 1440, 1600, 1920, 2560, 3840}
 
 // SnapWidth is the width at or above w that copies are made at (the largest past them).
 func SnapWidth(w int) int {

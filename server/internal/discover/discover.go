@@ -18,6 +18,7 @@ import (
 
 	"github.com/roxy-media/roxy/server/internal/arr"
 	"github.com/roxy-media/roxy/server/internal/config"
+	"github.com/roxy-media/roxy/server/internal/keep"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safe"
@@ -139,7 +140,7 @@ type Service struct {
 	importHook func(ctx context.Context, arrPaths []string) int
 	browse     *ttlCache[*BrowseResult]
 	people     *ttlCache[*Person]
-	similar    *ttlCache[[]Item]
+	similar    *keep.Answers[[]Item]
 
 	mu     sync.Mutex
 	genres map[string]map[int]string // "tv"/"movie" -> id -> name
@@ -217,7 +218,8 @@ func (c *ttlCache[T]) drop(k string) {
 }
 
 func New(st *store.Store, cfg *config.Config, tmdb *metadata.TMDB) *Service {
-	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), similar: newTTLCache[[]Item](time.Hour, 500), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), heroPicks: newTTLCache[string](heroPicksLife, heroPicksMax), heroes: newHeroPictures(), life: context.Background()}
+	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), heroPicks: newTTLCache[string](heroPicksLife, heroPicksMax), heroes: newHeroPictures(), life: context.Background()}
+	s.similar = keep.New(st, "kept:similar:", similarLife, s.readSimilar)
 	s.storyGraph = metadata.NewAniList().StoryGraph
 	s.dl = tracker{status: map[string]*Download{}, progress: map[string]progressMark{}, kick: make(chan struct{}, 1), refresh: map[string]time.Time{}, stalled: map[string]time.Time{}}
 	s.loadArr(context.Background())

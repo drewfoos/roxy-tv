@@ -213,6 +213,16 @@ func (s *Store) TitlesWithoutOtherNames(ctx context.Context, limit int, askedBef
 		failedBefore.UTC().Format(TimeFormat), askedBefore.UTC().Format(TimeFormat), limit)
 }
 
+// TitlesOnTMDB lists every series and film with a TMDB id, newest first.
+func (s *Store) TitlesOnTMDB(ctx context.Context) ([]TitleToName, error) {
+	return all(ctx, s.db, func(r row) (t TitleToName, err error) {
+		err = r.Scan(&t.ID, &t.TMDB, flag(&t.Movie))
+		return t, err
+	}, `SELECT i.id, p.value, i.type = 'movie' FROM items i
+		JOIN item_provider_ids p ON p.item_id = i.id AND p.provider = 'tmdb'
+		WHERE i.type IN ('series', 'movie') ORDER BY i.date_created DESC, i.id`)
+}
+
 // TitleToName is a title whose other names are to be asked for, by its TMDB id.
 type TitleToName struct {
 	ID, TMDB string

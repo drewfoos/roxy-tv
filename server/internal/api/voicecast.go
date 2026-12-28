@@ -108,7 +108,9 @@ func (s *Server) casts(ctx context.Context, ask castAsk) ([]castGroup, string) {
 	}
 	var saved savedVoiceCast
 	have, _ := s.store.GetSetting(ctx, ask.key(), &saved)
-	if needsRead(have, &saved, ask) {
+	if needsRead(have, &saved, ask) && saved.shows(ask) {
+		s.readVoiceCast(ask) // an old cast read again, behind the answer that shows it
+	} else if needsRead(have, &saved, ask) {
 		wait := v.wait
 		if wait == 0 {
 			wait = voiceCastWait
@@ -126,6 +128,51 @@ func (s *Server) casts(ctx context.Context, ask castAsk) ([]castGroup, string) {
 	if !have || saved.Cast == nil {
 		return nil, ""
 	}
+	return saved.groups(ask)
+}
+
+// castsAtHand is casts for an answer that waits for nobody: false when the title's cast
+// was not read yet, and asking would find it. (One that could not be read before is asked
+// for again behind the answer: the page has TMDB's, and does not wait for AniList twice.)
+func (s *Server) castsAtHand(ctx context.Context, ask castAsk) ([]castGroup, string, bool) {
+	v := s.voice
+	if v == nil || v.read == nil || ask.tmdbID <= 0 {
+		return nil, "", true
+	}
+	var saved savedVoiceCast
+	have, _ := s.store.GetSetting(ctx, ask.key(), &saved)
+	if needsRead(have, &saved, ask) {
+		if !saved.shows(ask) {
+			v.mu.Lock()
+			_, failed := v.failed[ask.key()]
+			v.mu.Unlock()
+			if failed {
+				s.readVoiceCast(ask)
+			}
+			return nil, "", failed
+		}
+		s.readVoiceCast(ask)
+	}
+	groups, lang := saved.groups(ask)
+	return groups, lang, true
+}
+
+// shows: what is saved is whole for this page, though it may be old: its people were
+// looked for, and it was read as casts are read now.
+func (c *savedVoiceCast) shows(ask castAsk) bool {
+	if c.Read != voiceCastReading || c.Cast == nil {
+		return false
+	}
+	langs := castLanguages(c.Cast)
+	if len(langs) < 2 {
+		return true
+	}
+	first, _ := castPriority(langs, ask)
+	return linked(c, first)
+}
+
+// groups is the saved casts as a page gets them, and the one to show first.
+func (saved *savedVoiceCast) groups(ask castAsk) ([]castGroup, string) {
 	langs := castLanguages(saved.Cast)
 	if len(langs) < 2 {
 		return nil, ""

@@ -195,7 +195,7 @@ func (s *Server) fillSeriesRefs(ctx context.Context, items []model.Item) {
 }
 
 func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
-	it, err := s.store.GetItemOrMoved(r.Context(), chi.URLParam(r, "id"))
+	it, err := s.wholeItem(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -204,23 +204,29 @@ func (s *Server) getItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "item not found")
 		return
 	}
-	it.Sources, err = s.store.SourcesForItem(r.Context(), it.ID)
-	if err != nil {
-		serverError(w, r, err)
-		return
+	writeJSON(w, 200, it)
+}
+
+// wholeItem is an item as its page and a player get it, nil when there is none.
+func (s *Server) wholeItem(ctx context.Context, id string) (*model.Item, error) {
+	it, err := s.store.GetItemOrMoved(ctx, id)
+	if err != nil || it == nil {
+		return nil, err
+	}
+	if it.Sources, err = s.store.SourcesForItem(ctx, it.ID); err != nil {
+		return nil, err
 	}
 	// One item is what a player opens: its files' chapters come with it (never in lists).
-	if err := s.store.AddChapters(r.Context(), it.Sources); err != nil {
-		serverError(w, r, err)
-		return
+	if err := s.store.AddChapters(ctx, it.Sources); err != nil {
+		return nil, err
 	}
 	one := []model.Item{*it}
-	s.fillSeriesRefs(r.Context(), one)
-	s.fillWatchOrder(r.Context(), one)
+	s.fillSeriesRefs(ctx, one)
+	s.fillWatchOrder(ctx, one)
 	fillAvailability(one)
-	s.attachUserData(r.Context(), one)
-	s.fillAudioLanguages(r.Context(), one)
-	writeJSON(w, 200, one[0])
+	s.attachUserData(ctx, one)
+	s.fillAudioLanguages(ctx, one)
+	return &one[0], nil
 }
 
 // watchOrderSeries: a list with episodes of more shows than this is not one show's
@@ -272,17 +278,25 @@ func (s *Server) itemExtras(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "item not found")
 		return
 	}
-	extras, err := s.store.Extras(r.Context(), it.ID)
+	extras, err := s.extrasOf(r.Context(), it.ID)
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	writeJSON(w, 200, map[string]any{"items": extras})
+}
+
+func (s *Server) extrasOf(ctx context.Context, id string) ([]model.Item, error) {
+	extras, err := s.store.Extras(ctx, id)
+	if err != nil {
+		return nil, err
 	}
 	if extras == nil {
 		extras = []model.Item{}
 	}
 	fillAvailability(extras)
-	s.attachUserData(r.Context(), extras)
-	writeJSON(w, 200, map[string]any{"items": extras})
+	s.attachUserData(ctx, extras)
+	return extras, nil
 }
 
 func (s *Server) getSource(w http.ResponseWriter, r *http.Request) {

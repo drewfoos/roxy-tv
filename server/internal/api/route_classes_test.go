@@ -181,6 +181,7 @@ PUT    /v1/items/{id}/images/{type}            admin
 PUT    /v1/items/{id}/metadata                 admin
 GET    /v1/items/{id}/next                     user
 POST   /v1/items/{id}/refresh                  admin
+GET    /v1/items/{id}/page                     user
 GET    /v1/items/{id}/related                  user
 GET    /v1/items/{id}/sections                 user
 GET    /v1/items/{id}/similar                  user
