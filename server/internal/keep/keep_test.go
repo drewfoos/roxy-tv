@@ -139,6 +139,30 @@ func TestOneReadingAtATime(t *testing.T) {
 	}
 }
 
+// Whoever asked first may leave (a page closed again): the reading goes on for the others,
+// and is kept.
+func TestTheAskersLeavingDoesNotEndTheReading(t *testing.T) {
+	p := &provider{hold: make(chan struct{})}
+	m, a := world(p)
+	ctx, leave := context.WithCancel(context.Background())
+	left := make(chan error)
+	go func() { _, err := a.Get(ctx, "x"); left <- err }()
+	for end := time.Now().Add(5 * time.Second); p.asked.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never asked")
+		}
+	}
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Fatalf("who left was told %v", err)
+	}
+	close(p.hold)
+	settled(t, a)
+	if have, _ := m.GetSetting(context.Background(), "k:x", &answer[string]{}); !have || p.asked.Load() != 1 {
+		t.Fatalf("kept: %v, asked %d times", have, p.asked.Load())
+	}
+}
+
 // A provider that is away leaves nothing behind, and takes nothing away.
 func TestAFailedReadingIsNotKept(t *testing.T) {
 	ctx := context.Background()

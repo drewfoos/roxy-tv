@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,6 +28,8 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -51,7 +54,9 @@ class TvBrowseReturnTest {
     @get:Rule val compose = createComposeRule()
 
     private val films = (10..69).joinToString(",") { """{"id":"m$it","type":"movie","title":"Film $it","dateCreated":"2026-01-01T00:00:${it - 10}Z"}""" }
-    private val server = RecordingServer { r -> if (r.path == "/v1/items") 200 to """{"items":[$films],"total":60}""" else 200 to """{"product":"roxy","id":"srv-1"}""" }
+    /** The list does not come (for up to five seconds). */
+    @Volatile private var silent = false
+    private val server = RecordingServer { r -> if (r.path == "/v1/items") { val until = System.currentTimeMillis() + 5_000; while (silent && System.currentTimeMillis() < until) Thread.sleep(10) }; if (r.path == "/v1/items") 200 to """{"items":[$films],"total":60}""" else 200 to """{"product":"roxy","id":"srv-1"}""" }
     private val app get() = ApplicationProvider.getApplicationContext<RoxyApp>()
     private var there by mutableStateOf(true)
     private var rail by mutableStateOf(RailPage.Home)
@@ -64,6 +69,7 @@ class TvBrowseReturnTest {
     private fun settle() = repeat(6) { shadowOf(Looper.getMainLooper()).idle(); compose.waitForIdle(); Thread.sleep(20) }
     private fun words(n: SemanticsNode): List<String> = n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.children.flatMap(::words)
     private fun on(): String = compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().lastOrNull()?.let { words(it).firstOrNull() ?: "?" } ?: "nothing"
+    private fun has(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     private fun press(keys: List<Key>) { for (k in keys) { compose.onRoot().performKeyInput { pressKey(k) }; settle() } }
     private fun waitFor(what: String, ok: () -> Boolean) {
         val until = System.currentTimeMillis() + 10_000
@@ -94,6 +100,19 @@ class TvBrowseReturnTest {
         assertEquals(listOf(film), opened)
         there = true
         waitFor("back on $film") { on() == film }
+    }
+
+    @Test fun anotherProfileIsNotShownTheListOfTheLast() {
+        browse()
+        assertTrue(has("Film 69"))
+        there = false
+        settle()
+        runBlocking { app.prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "other")) }
+        silent = true
+        there = true
+        settle()
+        assertFalse("what the last one was shown", has("Film 69"))
+        silent = false
     }
 
     @Test fun anotherCategoryStillBeginsAtItsTop() {

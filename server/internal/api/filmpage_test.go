@@ -205,7 +205,7 @@ func TestFilmsAreMadeReadyAheadOfTheirPages(t *testing.T) {
 		}
 	}
 	w.mu.Lock()
-	series := slices.ContainsFunc(w.asked, func(p string) bool { return strings.HasPrefix(p, "/tv/9") })
+	series := slices.ContainsFunc(w.asked, func(p string) bool { return strings.Contains(p, "/9") })
 	w.mu.Unlock()
 	if w.questions() != n || series {
 		t.Fatalf("asked by the pages: %d, about the series: %v", w.questions()-n, series)

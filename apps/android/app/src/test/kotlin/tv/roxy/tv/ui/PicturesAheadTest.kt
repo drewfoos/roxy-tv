@@ -74,6 +74,8 @@ class PicturesAheadTest {
     @Test fun aPictureForThePageThatMayNeverOpenIsNotHeldInMemory() {
         ahead.toDisk(ask("a"))
         server.waitFor("a")
+        val came = CoroutineScope(Dispatchers.IO).async { ahead.waitFor(ImageRequest.Builder(app).data(ask("a").url).build()) }
+        untilDone("a never came") { came.isCompleted.takeIf { it } }
         ahead.toMemory(ask("b"))
         untilDone("b never came to memory: ${SingletonImageLoader.get(app).memoryCache!!.keys}") { inMemory(ask("b")).takeIf { it } }
         assertTrue(!inMemory(ask("a")))

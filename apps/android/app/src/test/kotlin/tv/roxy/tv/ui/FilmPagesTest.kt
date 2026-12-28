@@ -35,7 +35,7 @@ class FilmPagesTest {
     private val server = RecordingServer { r ->
         val id = r.path.split("/").getOrNull(3)
         when {
-            r.path.endsWith("/page") && !lacks -> { if (slow > 0) Thread.sleep(slow); 200 to """{"item":{"id":"$id","type":"movie","title":"Film $id"},"partOf":[],"similar":[],"extras":[]}""" }
+            r.path.endsWith("/page") && !lacks -> { if (slow > 0) Thread.sleep(slow); 200 to """{"item":{"id":"$id","type":"movie","title":"Film $id","images":{"backdrop":"/b"}},"partOf":[],"similar":[],"extras":[]}""" }
             else -> 404 to "{}"
         }
     }
@@ -102,6 +102,8 @@ class FilmPagesTest {
         assertEquals(1, asked("m1"))
         onMain { pages.read("m1", first = false) }
         assertEquals("a return from the player reads it again", 2, asked("m1"))
+        onMain { pages.touch(film("m1")); pages.read("m1", first = false) }
+        assertEquals("whatever was begun before it", 4, asked("m1"))
     }
 
     @Test fun whatIsNoLongerSoIsReadAgain() {
