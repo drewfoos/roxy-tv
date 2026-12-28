@@ -89,6 +89,7 @@ import tv.roxy.tv.ui.components.showsItScrolls
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
+import tv.roxy.tv.ui.readsAhead
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
 
@@ -130,7 +131,7 @@ fun PhoneTheme(content: @Composable () -> Unit) {
 @Composable
 fun PosterTile(item: Item, api: RoxyApi, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier = modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick),
+        modifier = modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).readsAhead(item).clickable(onClick = onClick),
     ) {
         RoxyImage(api.imageUrl(item, "poster", widthPx(PosterW) * 2), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
         DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -147,7 +148,7 @@ fun PosterTile(item: Item, api: RoxyApi, modifier: Modifier = Modifier, onClick:
 fun TitleCard(item: Item, api: RoxyApi, width: Dp, image: String? = null, caption: String? = null, menu: Boolean = true, onClick: () -> Unit) {
     Column(modifier = Modifier.width(width)) {
         Box(
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick),
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).readsAhead(item).clickable(onClick = onClick),
         ) {
             RoxyImage(image ?: api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
             DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -173,7 +174,7 @@ fun ThumbTile(item: Item, api: RoxyApi, width: Dp = ThumbW, onClick: () -> Unit)
     val isMovie = item.isMovie
     Column(modifier = Modifier.width(width)) {
         Box(
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick),
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).readsAhead(item).clickable(onClick = onClick),
         ) {
             val url = if (isMovie) api.imageUrl(item, "backdrop", widthPx(width)) ?: api.imageUrl(item, "poster", widthPx(width)) else api.imageUrl(item, "thumb", widthPx(width))
             RoxyImage(url, item.episodeCode.ifEmpty { item.title }, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)

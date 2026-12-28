@@ -45,6 +45,8 @@ class TvBannersTest {
                 ex.responseBody.use { it.write(picture) }
                 return@createContext
             }
+            // (A server from before a film's page was one answer.)
+            if (path.endsWith("/page")) { ex.sendResponseHeaders(404, -1); ex.close(); return@createContext }
             val base = "http://127.0.0.1:${address.port}"
             val body = when (path) {
                 "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}"""

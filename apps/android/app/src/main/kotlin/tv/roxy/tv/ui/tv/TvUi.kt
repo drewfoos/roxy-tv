@@ -92,6 +92,7 @@ import tv.roxy.tv.ui.components.tapClick
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
+import tv.roxy.tv.ui.filmPages
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.phone.ageLabel
@@ -417,7 +418,9 @@ fun PosterCard(
     /** A line under the name, which then has one line and not two: why a search found the title ("Also called ..."). */
     note: String? = null,
 ) {
-    TvCard(onClick = onClick, modifier = modifier, onFocused = onFocused, onLongClick = onLongClick) {
+    // The remote resting on a film: its page is read, so that it opens with what it shows.
+    val pages = filmPages()
+    TvCard(onClick = onClick, modifier = modifier, onFocused = { pages?.rest(item); onFocused?.invoke() }, onLongClick = onLongClick) {
         Column(modifier = Modifier.width(width)) {
             RoxyImage(api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             Column(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
@@ -434,7 +437,7 @@ fun UrlPosterCard(title: String, url: String?, width: Dp, captionHeight: Dp, onC
     TvCard(onClick = onClick, modifier = modifier, onFocused = onFocused) {
         Column(modifier = Modifier.width(width).alpha(if (dim) 0.55f else 1f)) {
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-                RoxyImage(url, title, modifier = Modifier.fillMaxSize())
+                RoxyImage(tv.roxy.tv.api.tmdbSized(url, widthPx(width)), title, modifier = Modifier.fillMaxSize())
                 if (note != null) Text(note.uppercase(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
             }
             Box(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {

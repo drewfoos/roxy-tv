@@ -526,6 +526,9 @@ class RoxyApi(private val prefs: Prefs) {
 
     suspend fun source(id: String): MediaSource = get("/v1/sources/$id")
 
+    /** Everything a film's page shows, in one answer that waits for nobody. A server from before 2026-12-28 answers 404. */
+    suspend fun filmPage(id: String): FilmPage = get("/v1/items/$id/page" + castAudio())
+
     /** The "More details" page: item, library facts, TMDB extras, provider links. */
     suspend fun itemDetails(id: String): ItemDetails = get("/v1/items/$id/details" + castAudio())
 
@@ -865,12 +868,16 @@ class RoxyApi(private val prefs: Prefs) {
         "$baseUrl/v1/sources/$sourceId/transcode?height=$height&bitrate=$kbps&start=${"%.3f".format(java.util.Locale.ROOT, startSec)}" +
             (if (fontsApart) "&attachments=apart" else "") + (if (light) "&light=1" else "") + "&mt=$mediaToken"
 
-    /** Absolute image URL for an item's image, or null when the server has none (no 404 spam). */
-    fun imageUrl(item: Item, type: String, widthPx: Int? = null): String? {
+    /**
+     * Absolute image URL for an item's image, or null when the server has none (no 404 spam).
+     * [heightPx] as well for a picture drawn whole inside a box (a logo): the copy sent is no
+     * larger than the box needs, by whichever side fills it.
+     */
+    fun imageUrl(item: Item, type: String, widthPx: Int? = null, heightPx: Int? = null): String? {
         val rel = item.images[type] ?: return null
         val abs = if (rel.startsWith("http")) rel else baseUrl + rel
         if (widthPx == null || widthPx <= 0) return abs
-        return abs + (if ('?' in abs) "&w=" else "?w=") + serverWidth(widthPx)
+        return abs + (if ('?' in abs) "&w=" else "?w=") + serverWidth(widthPx) + if (heightPx != null) "&h=$heightPx" else ""
     }
 
     // ---- player helpers ----
@@ -1449,6 +1456,13 @@ data class TrickplayManifest(
     fun columnOf(tile: Int): Int = (tile % perSheet) % columns
     fun rowOf(tile: Int): Int = (tile % perSheet) / columns
 }
+
+/**
+ * A film's page ([RoxyApi.filmPage]). [similar] and [details] are null when TMDB or AniList
+ * was not asked for them yet: each is asked for by its own address, which waits.
+ */
+@Serializable
+data class FilmPage(val item: Item, val partOf: List<Item> = emptyList(), val similar: List<DiscoverItem>? = null, val extras: List<Item> = emptyList(), val details: ItemDetails? = null)
 
 @Serializable
 data class RelatedResponse(val related: List<RelatedEntry> = emptyList(), val partOf: List<Item> = emptyList())

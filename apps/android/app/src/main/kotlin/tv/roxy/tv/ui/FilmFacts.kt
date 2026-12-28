@@ -40,6 +40,8 @@ fun filmPlayLabel(film: Item): String = when {
 class Alike(val item: Item? = null, val found: DiscoverItem? = null) {
     /** (A show and a film may carry the same number at the provider.) */
     val key: String get() = item?.id ?: "tmdb:${found?.type}:${found?.tmdbId}"
+    /** The title in the library, if it is there: enough of it to open its page. */
+    val here: Item? get() = item ?: found?.takeIf { it.inLibrary }?.let { Item(id = it.libraryItemId!!, type = if (it.isMovie) "movie" else "series", title = it.title) }
 }
 
 /** What the film belongs to first ([partOf]: its series), then what is like it, nothing twice. */

@@ -48,7 +48,7 @@ internal fun filmTabs(extras: Boolean): List<String> = listOf("More like this") 
 fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpenSeries: (Item) -> Unit, onOpenDetails: (Item) -> Unit = {}, onOpenMovie: (Item) -> Unit = {}, onOpenDiscover: (DiscoverItem) -> Unit = {}) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, initial = app.items[movieId]) }
+    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, app.filmPages, initial = app.items[movieId]) }
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -72,6 +72,7 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
         return
     }
 
+    tv.roxy.tv.ui.FilmMarks(movieId, words = !titleInfoPending(movie, state.loading), cast = state.sides.detailsKnown, row = state.sides.alike != null)
     val listState = rememberLazyListState()
     val startDownload = rememberDownloadStarter()
     fun play(item: Item) { scope.launch { playItem(context, item).onFailure { Timber.w(it, "play failed") } } }
@@ -119,7 +120,7 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
                         items(alike.chunked(ALIKE_ACROSS), key = { row -> "alike:" + row.joinToString("|") { it.key } }) { row ->
                             AlikeRow(row, app.api) { a ->
                                 val found = a.found
-                                val here = a.item ?: found?.libraryItemId?.let { Item(id = it, type = if (found.isMovie) "movie" else "series", title = found.title) }
+                                val here = a.here
                                 when {
                                     here != null -> if (here.isMovie) onOpenMovie(here) else onOpenSeries(here)
                                     found != null -> onOpenDiscover(found)

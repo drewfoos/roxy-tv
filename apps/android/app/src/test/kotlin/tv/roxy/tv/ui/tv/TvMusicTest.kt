@@ -74,7 +74,7 @@ class TvMusicTest {
     @get:Rule val compose = createComposeRule()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-    @After fun stop() = scope.cancel()
+    @After fun stop() { scope.cancel(); FocusMemory.muteUntil = 0L }
 
     private fun song(id: String, ms: Long = 180_000, album: String? = "al1", lyrics: String? = null) =
         MusicTrack(id = id, title = "Song $id", artist = "Kite", artistId = "ar1", albumId = album, album = album?.let { "Tidelands" }, durationMs = ms, lyrics = lyrics)

@@ -108,6 +108,7 @@ import tv.roxy.tv.ui.Searched
 import tv.roxy.tv.ui.searched
 import tv.roxy.tv.ui.whyLine
 import tv.roxy.tv.ui.playItem
+import tv.roxy.tv.ui.readsAhead
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
 
@@ -588,7 +589,7 @@ private fun GenreFilterSheet(genres: List<String>, chosen: Set<String>, countWit
  */
 @Composable
 private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, /** Said in the place of the year: why a search found it ("Also called ..."). */ note: String? = null, onClick: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().tile(onClick).testTag("browse-tile")) {
+    Column(modifier = Modifier.fillMaxWidth().readsAhead(item).tile(onClick).testTag("browse-tile")) {
         Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)) {
             RoxyImage(api.imageUrl(item, "poster", posterPx), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 12)
             DownloadCorner(item, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))

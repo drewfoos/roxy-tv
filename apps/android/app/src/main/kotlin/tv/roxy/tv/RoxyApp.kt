@@ -64,6 +64,22 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** Items the lists have shown, so a detail page can draw its header before its own fetch lands. */
     val items = ItemCache()
 
+    /** Pictures fetched before the page that draws them asks (ui/PicturesAhead.kt). */
+    internal val picturesAhead by lazy { tv.roxy.tv.ui.PicturesAhead(this) }
+
+    /** The films' pages, read before they are opened (ui/FilmPages.kt). */
+    val filmPages by lazy {
+        val onTv = isTelevision(this)
+        fun density() = resources.displayMetrics.let { androidx.compose.ui.unit.Density(it.density) }
+        tv.roxy.tv.ui.FilmPages(
+            api, items, scope,
+            pictures = { if (onTv) tv.roxy.tv.ui.tv.tvFilmPictures(api, it, density()) else tv.roxy.tv.ui.phone.phoneFilmPictures(api, it, resources.displayMetrics) },
+            posters = { if (onTv) tv.roxy.tv.ui.tv.tvFilmPosters(api, it, density()) else emptyList() },
+            toDisk = picturesAhead::toDisk, toMemory = picturesAhead::toMemory,
+            profile = { prefs.session.value.profileId },
+        )
+    }
+
     /** What a play request just read about its file, for the player it opens (see FetchedSources). */
     val fetchedSources = tv.roxy.tv.data.FetchedSources()
 
@@ -378,10 +394,14 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { api.http }))
                 // An image is the same image at each of the server's addresses: one copy on disk.
+                add(coil3.intercept.Interceptor { chain -> picturesAhead.waitFor(chain.request); chain.proceed() })
                 add(coil3.intercept.Interceptor { chain -> chain.withRequest(withServerImageKey(chain.request, api::imageCacheKey)).proceed() })
             }
             // The fade-in is one animation per card as thumbnails land: a phone shrugs, a TV's processor stutters.
             .crossfade(!isTelevision(this))
+            .eventListener(object : coil3.EventListener() {
+                override fun onSuccess(request: coil3.request.ImageRequest, result: coil3.request.SuccessResult) { if (!tv.roxy.tv.ui.PicturesAhead.isAhead(request)) tv.roxy.tv.ui.FilmClock.picture(request.data.toString()) }
+            })
             // Kept in the system's folder for temporary files, which on a device is this app's own; on a computer
             // it is everybody's and stays: a unit test found the pictures of the runs before it (PictureLoaderPerAppTest).
             .apply { if (underUnitTest()) diskCache(DiskCache.Builder().directory(File(cacheDir, "pictures")).build()) }

@@ -91,6 +91,15 @@ private object LibraryCache {
     const val FRESH_MS = 5 * 60_000L
     @Volatile var items: List<Item>? = null
     @Volatile var at = 0L
+    /** What Browse's grid showed last, and of which category: a page come back to has its cards in the first frame, and the remote its card. */
+    @Volatile var shown: Pair<String, List<Item>>? = null
+    private var whose = ""
+
+    /** Kept for [who] (a server and a profile on it): another's library and watched marks are not shown for these minutes. */
+    fun of(who: String): LibraryCache {
+        if (who != whose) { whose = who; items = null; at = 0; shown = null }
+        return this
+    }
 }
 
 /** The library for Browse and Search: the titles, the error when they could not be read, and a way to ask again. */
@@ -110,7 +119,7 @@ private fun rememberLibrary(): Library {
     val app = RoxyApp.get(LocalContext.current)
     // The page's own scope: leaving the page cancels the fetch instead of finishing it into nothing.
     val scope = rememberCoroutineScope()
-    var items by remember { mutableStateOf(LibraryCache.items) }
+    var items by remember { mutableStateOf(LibraryCache.of(app.prefs.session.value.let { "${it.serverId.ifEmpty { it.serverUrl }}/${it.profileId}" }).items) }
     var error by remember { mutableStateOf<String?>(null) }
     fun fetch() = scope.launch {
         runCatching { app.api.allItems(type = "series,movie", recursive = true, sort = "title").items }
@@ -139,7 +148,13 @@ fun TvBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
     var selected by rememberSaveable { mutableStateOf("new") }
     RegisterPageEntry { memory.restore("cat/$selected") }
     val cats = remember(all) { categories(all.orEmpty()) }
-    val gridState = rememberLazyGridState()
+    // What the grid shows, and of which category. Sorting and filtering happen off the main
+    // thread; the grid keeps the last result meanwhile.
+    var shown by remember { mutableStateOf(LibraryCache.shown?.takeIf { it.first == selected } ?: ("" to emptyList())) }
+    // A category's list is a list of its own, begun at its top with its first card there; the one
+    // come back to from a title is where it was left. (One state for all of them was sent to its
+    // top when the category changed, a moment before its cards did: it ended a row or more down.)
+    val gridState = rememberSaveable(shown.first, saver = LazyGridState.Saver) { LazyGridState() }
     val lastCard = remember { arrayOfNulls<String>(1) }
     // Right from a category: the card last focused in the grid when it is still on screen,
     // else the first card on screen. A fixed "first card" was a dead end once the grid had
@@ -149,12 +164,11 @@ fun TvBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
         val k = lastCard[0]?.takeIf { it in onScreen } ?: onScreen.firstOrNull() ?: "browse/first"
         return memory.requester(k)
     }
-    // Sorting and filtering happen off the main thread; the grid keeps the last result meanwhile.
-    var shown by remember { mutableStateOf<List<Item>>(emptyList()) }
     LaunchedEffect(all, selected) {
         val source = all ?: return@LaunchedEffect
         val cat = cats.firstOrNull { it.key == selected } ?: cats.first()
-        shown = withContext(Dispatchers.Default) { cat.pick(source) }
+        shown = cat.key to withContext(Dispatchers.Default) { cat.pick(source) }
+        LibraryCache.shown = shown
     }
     Column(modifier = Modifier.fillMaxSize()) {
         PageTitle("Browse")
@@ -169,7 +183,7 @@ fun TvBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit) {
                     )
                 }
             }
-            PosterGrid(shown, memory, key = "browse", resetKey = selected, onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, state = gridState, lastCard = lastCard,
+            PosterGrid(shown.second, memory, key = "browse", onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, state = gridState, lastCard = lastCard,
                 // Left from the grid's first column: the selected category (the two lists do
                 // not find each other on their own on this TV; focus was simply dropped).
                 leftTarget = { memory.requester("cat/$selected") })
@@ -260,7 +274,7 @@ private const val EPISODE_SPAN = 2
 @Composable
 private fun PosterGrid(
     items: List<Item>, memory: FocusMemory, key: String, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit,
-    startPadding: androidx.compose.ui.unit.Dp = 20.dp, resetKey: Any? = null,
+    startPadding: androidx.compose.ui.unit.Dp = 20.dp,
     state: LazyGridState = rememberLazyGridState(), lastCard: Array<String?>? = null,
     leftTarget: (() -> androidx.compose.ui.focus.FocusRequester)? = null,
     columns: Int = BrowseColumns, cardWidth: androidx.compose.ui.unit.Dp = TvDims.BrowseCardWidth, captionHeight: androidx.compose.ui.unit.Dp = TvDims.BrowseCaption,
@@ -271,9 +285,6 @@ private fun PosterGrid(
     episodes: List<Item> = emptyList(), onOpenEpisode: (Item) -> Unit = {},
 ) {
     val app = RoxyApp.get(LocalContext.current)
-    // A new category starts at the top (a lazy grid otherwise keeps the old first card in
-    // view by key, which can be anywhere in the new order).
-    LaunchedEffect(resetKey) { if (resetKey != null) state.scrollToItem(0) }
     // Hold OK on a poster: its menu (TvTitleMenu).
     var titleMenuFor by remember { mutableStateOf<Item?>(null) }
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { if (t.isMovie) onOpenMovie(t) else onOpenSeries(t) }) }

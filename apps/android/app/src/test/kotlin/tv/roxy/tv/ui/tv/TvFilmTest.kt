@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -68,8 +69,12 @@ class TvFilmTest {
     private var there by mutableStateOf(true)
     /** Something ahead of the page the remote could go to, as the rail is in the app. */
     private var rail = false
+    /** In the app's own frame round every page ([TvShell]). */
+    private var shell = false
     private val done = mutableListOf<String>()
     private var left = 0
+
+    @After fun stop() { FocusMemory.muteUntil = 0L }
 
     private fun page() {
         compose.activity.onBackPressedDispatcher.addCallback(compose.activity, object : androidx.activity.OnBackPressedCallback(true) { override fun handleOnBackPressed() { left++ } })
@@ -78,13 +83,15 @@ class TvFilmTest {
                 if (rail) Box(Modifier.size(1.dp).focusable())
                 // (As the navigation keeps a page that another one covers.)
                 val holder = rememberSaveableStateHolder()
-                if (there) holder.SaveableStateProvider("film") {
+                val around: @androidx.compose.runtime.Composable (@androidx.compose.runtime.Composable () -> Unit) -> Unit =
+                    if (shell) { page -> TvShell(current = null, onSelect = {}, onSwitchProfile = {}) { page() } } else { page -> page() }
+                if (there) holder.SaveableStateProvider("film") { around {
                     TvFilmPage(
                         movie, app.api, sides,
                         onPlay = { done += "play" }, onStartOver = { done += "restart" }, onWatchlist = { done += "watchlist" }, onMenu = { done += "more" },
                         onOpen = { done += "open:" + (it.item?.title ?: it.found?.title) }, onHold = { done += "hold:" + it.title }, onPlayExtra = { done += "extra:" + it.id },
                     )
-                }
+                } }
             }
         }
         settle()
@@ -214,4 +221,13 @@ class TvFilmTest {
     }
 
     private fun top(text: String) = compose.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().first().positionInRoot.y
+
+    /** The first Back only took the highlight off the button, and it took a second to leave. */
+    @Test fun oneBackLeavesThePageInTheAppsOwnFrame() {
+        shell = true
+        page()
+        assertEquals("Play", on())
+        back()
+        assertEquals("the page is left at the first Back", 1, left)
+    }
 }

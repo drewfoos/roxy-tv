@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -73,10 +74,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.FilmPage
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.ItemDetails
 import tv.roxy.tv.api.RoxyApi
+import tv.roxy.tv.api.tmdbSized
 import tv.roxy.tv.ui.Alike
+import tv.roxy.tv.ui.PictureAsk
+import tv.roxy.tv.ui.alikeOf
 import tv.roxy.tv.ui.castLine
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
@@ -88,6 +93,7 @@ import tv.roxy.tv.ui.detail.MovieViewModel
 import tv.roxy.tv.ui.extraKind
 import tv.roxy.tv.ui.filmLeft
 import tv.roxy.tv.ui.filmLength
+import tv.roxy.tv.ui.filmPages
 import tv.roxy.tv.ui.filmPicture
 import tv.roxy.tv.ui.filmPlayLabel
 import tv.roxy.tv.ui.filmYear
@@ -117,6 +123,30 @@ private val FilmTop = 466.dp
 /** A row with the remote on it stands this far down the page: as much as is left free over it, so nothing cut shows above it. */
 private val FilmRowPin = 28.dp
 private val FilmCopy = 470.dp
+/** The film's picture at the right, and the box its logo stands in. */
+private val FilmPictureWidth = 780.dp
+private val FilmLogoWidth = 280.dp
+private val FilmLogoHeight = 118.dp
+
+private fun filmPictureUrl(api: RoxyApi, movie: Item, widthPx: Int) = api.imageUrl(movie, "backdrop", widthPx) ?: api.imageUrl(movie, "thumb", widthPx)
+private fun alikePoster(api: RoxyApi, a: Alike, widthPx: Int) = a.item?.let { api.imageUrl(it, "poster", widthPx) } ?: tmdbSized(a.found?.poster, widthPx)
+
+/** The pictures [TvFilmPage] opens with, as it asks for them ([FilmPages] fetches them before it does). */
+internal fun tvFilmPictures(api: RoxyApi, movie: Item, density: Density): List<PictureAsk> = with(density) {
+    val width = FilmPictureWidth.roundToPx()
+    listOfNotNull(
+        filmPictureUrl(api, movie, width)?.let { PictureAsk(it, width, width * 9 / 16) },
+        api.imageUrl(movie, "logo", FilmLogoWidth.roundToPx(), FilmLogoHeight.roundToPx())?.let { PictureAsk(it, FilmLogoWidth.roundToPx(), FilmLogoHeight.roundToPx(), fills = false) },
+    )
+}
+
+/** The posters under it that show when it opens. */
+internal fun tvFilmPosters(api: RoxyApi, page: FilmPage, density: Density): List<PictureAsk> = with(density) {
+    val width = TvDims.PosterCardWidth.roundToPx()
+    alikeOf(page.partOf, page.similar.orEmpty()).take(POSTERS_SHOWN).mapNotNull { a -> alikePoster(api, a, width)?.let { PictureAsk(it, width, width * 3 / 2) } }
+}
+private const val POSTERS_SHOWN = 7
+
 private const val PLAY = "film/play"
 private const val RESTART = "film/restart"
 private const val ABOUT = "about/all"
@@ -126,7 +156,7 @@ private const val ABOUT = "about/all"
 fun TvMovie(movieId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, initial = app.items[movieId]) }
+    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, app.filmPages, initial = app.items[movieId]) }
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -145,18 +175,18 @@ fun TvMovie(movieId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit
     fun open(t: Item) = if (t.isMovie) onOpenMovie(t) else onOpenSeries(t)
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { open(t) }) }
 
+    tv.roxy.tv.ui.FilmMarks(movieId, words = movie.overview != null || !state.loading, cast = state.sides.detailsKnown, row = state.sides.alike != null)
     TvFilmPage(
         movie, app.api, sides = state.sides,
         onPlay = { play(movie) }, onStartOver = { play(movie, fromStart = true) },
         onWatchlist = { scope.launch { app.setWatchlist(movie.id, movie.userData?.isFavorite != true) } },
         onMenu = { menu = true }, onPlayExtra = { play(it) }, onHold = { titleMenuFor = it },
         onOpen = { a ->
+            val here = a.here
             val found = a.found
             when {
-                a.item != null -> open(a.item)
-                found == null -> {}
-                found.libraryItemId != null -> open(Item(id = found.libraryItemId, type = if (found.isMovie) "movie" else "series", title = found.title))
-                else -> onOpenDiscover(found.type, found.tmdbId)
+                here != null -> open(here)
+                found != null -> onOpenDiscover(found.type, found.tmdbId)
             }
         },
     )
@@ -276,9 +306,8 @@ private fun FilmPicture(movie: Item, api: RoxyApi, gone: () -> Float) {
             if (out > 0f) drawRect(RoxyColors.background, alpha = out)
         },
     ) {
-        val width = 780.dp
-        Box(modifier = Modifier.align(Alignment.TopEnd).width(width).aspectRatio(16f / 9f)) {
-            RoxyImage(api.imageUrl(movie, "backdrop", widthPx(width)) ?: api.imageUrl(movie, "thumb", widthPx(width)), "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+        Box(modifier = Modifier.align(Alignment.TopEnd).width(FilmPictureWidth).aspectRatio(16f / 9f).testTag("film-picture")) {
+            RoxyImage(filmPictureUrl(api, movie, widthPx(FilmPictureWidth)), "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
             val ground = RoxyColors.background
             // (The words end 0.44 of the way across it.)
             Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(0.72f).background(Brush.horizontalGradient(0f to ground, 0.3f to ground.copy(alpha = 0.9f), 0.62f to ground.copy(alpha = 0.66f), 1f to Color.Transparent)))
@@ -295,8 +324,8 @@ private fun FilmHead(
 ) {
     Column(modifier = Modifier.fillMaxWidth().height(FilmTop).padding(start = FilmSide, bottom = FilmRowPin), verticalArrangement = Arrangement.Bottom) {
         Box(modifier = Modifier.weight(1f, fill = false).heightIn(max = 130.dp).widthIn(max = FilmCopy), contentAlignment = Alignment.BottomStart) {
-            val logo = api.imageUrl(movie, "logo", widthPx(420.dp))
-            if (logo != null) AsyncImage(model = logo, contentDescription = movie.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(280.dp).height(118.dp))
+            val logo = api.imageUrl(movie, "logo", widthPx(FilmLogoWidth), widthPx(FilmLogoHeight))
+            if (logo != null) AsyncImage(model = logo, contentDescription = movie.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(FilmLogoWidth).height(FilmLogoHeight))
             else Text(movie.title, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, style = TvShadowed)
         }
         Spacer(Modifier.height(14.dp))
@@ -393,9 +422,12 @@ private fun FilmRow(
 private fun AlikeCard(a: Alike, api: RoxyApi, modifier: Modifier, onFocused: () -> Unit, onOpen: (Alike) -> Unit, onHold: (Item) -> Unit) {
     val item = a.item
     val found = a.found
+    // (A film the library has is read while the remote stands on it, whichever card it has.)
+    val pages = filmPages()
     if (item != null) PosterCard(item, api, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = { onOpen(a) }, modifier = modifier, onFocused = onFocused, onLongClick = { onHold(item) })
     else if (found != null) UrlPosterCard(
-        title = found.title, url = found.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = modifier, onFocused = onFocused,
+        title = found.title, url = found.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = modifier,
+        onFocused = { pages?.rest(a.here); onFocused() },
         note = if (found.inLibrary) null else "Not in library", onClick = { onOpen(a) },
     )
 }

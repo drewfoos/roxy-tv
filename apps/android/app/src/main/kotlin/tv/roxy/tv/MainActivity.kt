@@ -636,7 +636,7 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         nav.navigate(p.route) { popUpTo(nav.graph.findStartDestination().id) { inclusive = false }; launchSingleTop = true }
     }
     val openSeries = { it: Item -> nav.navigate(Route.Series(it.id, it.title)) }
-    val openMovie = { it: Item -> nav.navigate(Route.Movie(it.id, it.title)) }
+    val openMovie = { it: Item -> tv.roxy.tv.ui.FilmClock.open(it.id, app.scope); app.filmPages.opening(it); nav.navigate(Route.Movie(it.id, it.title)) }
     val openDiscover = { type: String, tmdbId: Int -> nav.navigate(Route.DiscoverDetail(type, tmdbId)) }
     // The player's "Go to Details": the page under the player is usually that title's
     // already (it was played from there), and then closing the player was enough.

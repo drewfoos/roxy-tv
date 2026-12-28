@@ -135,8 +135,11 @@ fun TvShell(current: RailPage?, onSelect: (RailPage) -> Unit, onSwitchProfile: (
                 modifier = Modifier
                     .fillMaxSize()
                     // While the rail is open the page cannot take focus, so Up / Down on the
-                    // rail never land on a page element that happens to be nearer.
-                    .focusProperties { canFocus = !railOpen || closing }
+                    // rail never land on a page element that happens to be nearer. (Never set to
+                    // true: that is said of whatever is under this box, over what it says of
+                    // itself, and a list that could take the focus took it from its card at
+                    // the first Back: a page with no rail needed two to be left.)
+                    .focusProperties { if (railOpen && !closing) canFocus = false }
                     .onFocusChanged { pageFocused.value = it.hasFocus }
                     .onPreviewKeyEvent { ev ->
                         // Left with nowhere to go inside the page opens the rail.

@@ -107,6 +107,7 @@ import tv.roxy.tv.ui.detail.rowNumber
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
+import kotlin.math.roundToInt
 
 /**
  * Netflix's phone title page: 16:9 backdrop, title and meta, full-width Play, My List,
@@ -680,7 +681,7 @@ private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints
  */
 @Composable
 fun TitleInfo(item: Item, api: RoxyApi, badge: String?, seasons: Int = 0, extra: String? = null, pending: Boolean = false, onMoreDetails: (() -> Unit)? = null) {
-    TitleLogoColumn(logo = api.imageUrl(item, "logo", widthPx(320.dp)), title = item.title) {
+    TitleLogoColumn(logo = titleLogo(api, item), title = item.title) {
         // Opened with only a name to go by (a link, a suggestion's card) and not read yet:
         // the lines' places are held, so they do not appear from nothing under the logo.
         if (titleInfoPending(item, pending)) {
@@ -723,6 +724,21 @@ fun TitleInfo(item: Item, api: RoxyApi, badge: String?, seasons: Int = 0, extra:
     }
 }
 
+/** The box a title page's logo stands in: this much of the page's width, and this high. */
+private const val LOGO_ACROSS = 0.7f
+private val LogoTall = 84.dp
+
+/** That box on this [screen], in px. */
+internal fun titleLogoBox(screen: android.util.DisplayMetrics): Pair<Int, Int> =
+    ((screen.widthPixels - 2 * PhonePad.value * screen.density) * LOGO_ACROSS).roundToInt() to (LogoTall.value * screen.density).roundToInt()
+
+/** A library title's logo as its page asks for it: no larger than it is drawn. */
+@Composable
+internal fun titleLogo(api: RoxyApi, item: Item): String? {
+    val (w, h) = titleLogoBox(androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics)
+    return api.imageUrl(item, "logo", w, h)
+}
+
 /**
  * The logo (or name) on the banner's faded foot with the audio badge under it, then
  * [content] on solid black. Shared by the library and Discover title pages.
@@ -740,7 +756,7 @@ fun TitleLogoColumn(logo: String?, title: String, badge: String? = null, content
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (logo != null) {
-                AsyncImage(model = logo, contentDescription = title, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth(0.7f).heightIn(max = 84.dp))
+                AsyncImage(model = logo, contentDescription = title, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth(LOGO_ACROSS).heightIn(max = LogoTall).testTag("title-logo"))
             } else {
                 Text(title, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, textAlign = TextAlign.Center)
             }

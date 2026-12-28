@@ -48,8 +48,12 @@ class PhoneFilmTest {
     @Volatile private var similar = 200
     /** The film belongs to no series. */
     @Volatile private var alone = false
-    private val server = RecordingServer { r ->
-        when (r.path) {
+    private val server: RecordingServer = RecordingServer { r -> answer(r.path) }
+    private fun answer(path: String): Pair<Int, String> =
+        when (path) {
+            // (All of it in one answer, made of the same parts; what is like it by itself when that is to fail.)
+            "/v1/items/m1/page" -> 200 to """{"item":${answer("/v1/items/m1").second},"partOf":${if (alone) "[]" else """[{"id":"s1","type":"series","title":"The Show"}]"""},
+                "similar":${if (similar == 200) answer("/v1/items/m1/similar").second.removePrefix("{\"items\":").removeSuffix("}") else "null"},"extras":${extras.removePrefix("{\"items\":").removeSuffix("}")},"details":${answer("/v1/items/m1/details").second}}"""
             "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1"}"""
             "/v1/items/m1" -> 200 to """{"id":"m1","type":"movie","title":"The Film","year":2016,"runtimeMs":7800000,"overview":"What it is about.","genres":["Drama"],"officialRating":"PG-13",
                 "userData":{"positionMs":$at,"played":false},"mediaSources":[{"id":"src","size":2147483648,"durationMs":7800000}]}"""
@@ -59,7 +63,6 @@ class PhoneFilmTest {
             "/v1/items/m1/details" -> 200 to """{"item":{"id":"m1","type":"movie","title":"The Film"},"directors":["A Director"],"cast":[{"name":"An Actor"}]}"""
             else -> 200 to "{}"
         }
-    }
     private val opened = mutableListOf<String>()
 
     @Before fun signIn() { movieSides.clear(); runBlocking { app.prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "p1")) } }

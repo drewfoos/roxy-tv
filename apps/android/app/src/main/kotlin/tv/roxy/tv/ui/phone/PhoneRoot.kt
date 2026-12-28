@@ -326,7 +326,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // The tapped item goes into the cache first, so the page can paint its header from it
     // while it slides in.
     fun openSeries(item: Item) { app.items.put(item); nav.navigate(Route.Series(item.id, item.title)) }
-    fun openMovie(item: Item) { app.items.put(item); nav.navigate(Route.Movie(item.id, item.title)) }
+    fun openMovie(item: Item) { tv.roxy.tv.ui.FilmClock.open(item.id, app.scope); app.filmPages.opening(item); nav.navigate(Route.Movie(item.id, item.title)) }
     // Every play on the phone (hero, Resume pill, downloads, episode rows, "Play on" from
     // another device) lands in the player.
     fun openEpisode(item: Item, fromStart: Boolean = false, startMs: Long? = null) {
