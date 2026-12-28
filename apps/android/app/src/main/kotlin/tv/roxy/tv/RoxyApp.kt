@@ -5,6 +5,8 @@ import android.content.Context
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -379,6 +381,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             }
             // The fade-in is one animation per card as thumbnails land: a phone shrugs, a TV's processor stutters.
             .crossfade(!isTelevision(this))
+            // Kept in the system's folder for temporary files, which on a device is this app's own; on a computer
+            // it is everybody's and stays: a unit test found the pictures of the runs before it (PictureLoaderPerAppTest).
+            .apply { if (underUnitTest()) diskCache(DiskCache.Builder().directory(File(cacheDir, "pictures")).build()) }
             .build()
 
     companion object {

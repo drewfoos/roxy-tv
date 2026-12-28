@@ -64,7 +64,13 @@ class PlayerRefusalTest {
     private fun sessionOf(a: PlayerActivity): PlayerSession =
         PlayerActivity::class.java.getDeclaredField("session").apply { isAccessible = true }.get(a) as PlayerSession
 
-    private fun step(ms: Long = 250) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); Thread.sleep(6) }
+    /** The player's clock goes on by [ms], and stands while the server answers: an answer takes real time, on a busy machine more than a step has. */
+    private fun step(ms: Long = 250) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); Thread.sleep(6); answered() }
+
+    private fun answered(done: () -> Boolean = { !server.answering }) {
+        val until = System.nanoTime() + 5_000_000_000
+        while (!done() && System.nanoTime() < until) { Thread.sleep(2); shadowOf(Looper.getMainLooper()).idle() }
+    }
 
     private class Run(val s: PlayerSession, val lib: MPVLib, val osd: MutableList<String>)
 
@@ -81,13 +87,14 @@ class PlayerRefusalTest {
         return Run(s, lib, mutableListOf())
     }
 
-    /** Steps for [seconds] of the player's clock, noting each line it put up. */
-    private fun Run.pass(seconds: Double, until: () -> Boolean = { false }) {
+    /** Steps for [seconds] of the player's clock, noting each line it put up; [until] may still wait for an answer after them. */
+    private fun Run.pass(seconds: Double, until: (() -> Boolean)? = null) {
         val t0 = SystemClock.uptimeMillis()
-        while (SystemClock.uptimeMillis() - t0 < seconds * 1000 && !until()) {
+        while (SystemClock.uptimeMillis() - t0 < seconds * 1000 && until?.invoke() != true) {
             step()
             s.osd?.let { if (osd.lastOrNull() != it) osd += it }
         }
+        until?.let { answered(it) }
     }
 
     private fun startReports() = server.seen.filter { it.path == "/v1/diagnostics/start" }.map { it.body }

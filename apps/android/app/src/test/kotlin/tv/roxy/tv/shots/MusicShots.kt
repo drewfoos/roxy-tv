@@ -500,7 +500,7 @@ class MusicShots {
         }
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<tv.roxy.tv.RoxyApp>()
         kotlinx.coroutines.runBlocking { app.prefs.saveSession(tv.roxy.tv.data.Session(serverUrl = "http://127.0.0.1:${server.address.port}", token = "t", profileId = "p1")) }
-        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).diskCache { null }.components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
         try {
             // (Pictures are fetched and decoded on threads of their own; the page's clock is held, for the ring that turns.)
             draw { repeat(25) { Thread.sleep(80); compose.mainClock.advanceTimeBy(50); compose.waitForIdle() } }

@@ -21,27 +21,35 @@ class RecordingServer(
     }
 
     val seen = CopyOnWriteArrayList<Seen>()
+    private val underWay = java.util.concurrent.atomic.AtomicInteger()
+    /** Something was asked and is not answered yet: a test whose clock runs by itself holds it meanwhile. */
+    val answering: Boolean get() = underWay.get() > 0
     /** Many at once, as Roxy answers: one at a time, an answer that waits held up every request that came after it. */
     private val threads = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
-            val s = Seen(
-                ex.requestMethod, ex.requestURI.path, ex.requestURI.query.orEmpty(),
-                ex.requestHeaders.entries.associate { (k, v) -> k.lowercase() to v.joinToString(",") },
-                ex.requestBody.readBytes().decodeToString(),
-            )
-            seen += s
-            val (code, body) = answer(s)
-            if (code == 0) { ex.close(); return@createContext }
-            val bytes = body.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            answerHeaders(s).forEach { (k, v) -> ex.responseHeaders.add(k, v) }
-            ex.sendResponseHeaders(code, bytes.size.toLong().takeIf { it > 0 } ?: -1)
-            if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) }
-            ex.close()
+            underWay.incrementAndGet()
+            try { answerTo(ex) } finally { underWay.decrementAndGet() }
         }
         executor = threads
         start()
+    }
+
+    private fun answerTo(ex: com.sun.net.httpserver.HttpExchange) {
+        val s = Seen(
+            ex.requestMethod, ex.requestURI.path, ex.requestURI.query.orEmpty(),
+            ex.requestHeaders.entries.associate { (k, v) -> k.lowercase() to v.joinToString(",") },
+            ex.requestBody.readBytes().decodeToString(),
+        )
+        seen += s
+        val (code, body) = answer(s)
+        if (code == 0) { ex.close(); return }
+        val bytes = body.toByteArray()
+        ex.responseHeaders.add("Content-Type", "application/json")
+        answerHeaders(s).forEach { (k, v) -> ex.responseHeaders.add(k, v) }
+        ex.sendResponseHeaders(code, bytes.size.toLong().takeIf { it > 0 } ?: -1)
+        if (bytes.isNotEmpty()) ex.responseBody.use { it.write(bytes) }
+        ex.close()
     }
 
     val url: String get() = "http://127.0.0.1:${server.address.port}"

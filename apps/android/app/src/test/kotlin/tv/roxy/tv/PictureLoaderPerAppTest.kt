@@ -23,9 +23,13 @@ import tv.roxy.tv.data.Session
  * The loader of pictures is one a process, and it fetches through the app it was made for. A
  * device has one app a process; the unit tests have one a test, and every test's pictures went
  * through the app of whichever test had loaded one first, with that app's sign-in and its idea
- * of whether the server is there. Each app has a loader of its own. (Tests that wait for a
- * picture to be asked for, as `DiscoverImageSizeTest` and `PhoneBannerTest`, failed now and then
- * in a whole run in December 2026: this is the likely cause, not a proven one.)
+ * of whether the server is there. Each app has a loader of its own, and pictures of its own on
+ * disk. Tests that wait for a picture to be asked for (`SeriesImageSizeTest`, `PhoneBannerTest`)
+ * failed now and then in a whole run in December 2026: the loader keeps its pictures in the
+ * system's folder for temporary files, which on a computer outlives the test and the run, under
+ * their address; a stand-in server gets a port at random, and with a port that had been used
+ * before, the picture was on disk already and nobody asked for it (63 of 800 rounds, with the
+ * folder of a week's runs).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -56,5 +60,10 @@ class PictureLoaderPerAppTest {
         val asked = s.seen.filter { it.path.endsWith("/images/poster") }
         assertTrue("the picture was asked for", asked.isNotEmpty())
         assertTrue("with this app's own sign-in", asked.all { it.header("authorization") == "Bearer t2" })
+    }
+
+    @Test fun c_picturesAreKeptInTheAppsOwnFolder() {
+        val kept = SingletonImageLoader.get(app).diskCache!!.directory.toFile()
+        assertTrue("kept in $kept, where the next test finds them", kept.startsWith(app.cacheDir))
     }
 }

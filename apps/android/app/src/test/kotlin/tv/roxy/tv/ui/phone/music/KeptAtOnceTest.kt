@@ -76,7 +76,7 @@ class KeptAtOnceTest {
         runBlocking { app.prefs.saveSession(Session(serverUrl = server.url, token = "t", profileId = "p1", serverId = "srv-1")) }
         // Robolectric has no ImageDecoder: the plain bitmap decoder reads the pictures, through the app's own client.
         coil3.SingletonImageLoader.setUnsafe(
-            coil3.ImageLoader.Builder(app).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build(),
+            coil3.ImageLoader.Builder(app).diskCache { null }.components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build(),
         )
     }
 

@@ -302,7 +302,7 @@ class DownloadsShots {
         val f = app.downloads.javaClass.getDeclaredField("_index").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST") val flow = f.get(app.downloads) as kotlinx.coroutines.flow.MutableStateFlow<DownloadIndex>
         flow.value = flow.value.copy(titles = flow.value.titles.mapValues { (id, t) -> t.copy(item = t.item.copy(images = mapOf("poster" to "/img/p$id", "backdrop" to "/img/b$id"))) })
-        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).diskCache { null }.components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
         try {
             shell(music) { tv.roxy.tv.ui.phone.PhoneDownloadedTitle("kono", onBack = {}, onOpenFull = {}) }
             repeat(30) { Thread.sleep(80); compose.mainClock.advanceTimeBy(50); compose.waitForIdle() }
@@ -322,7 +322,7 @@ class DownloadsShots {
         val f = app.downloads.javaClass.getDeclaredField("_index").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST") val flow = f.get(app.downloads) as kotlinx.coroutines.flow.MutableStateFlow<DownloadIndex>
         flow.value = flow.value.copy(titles = flow.value.titles.mapValues { (id, t) -> t.copy(item = t.item.copy(images = mapOf("poster" to "/img/p$id"))) })
-        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
+        coil3.SingletonImageLoader.setUnsafe(coil3.ImageLoader.Builder(app).diskCache { null }.components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http })); add(coil3.decode.BitmapFactoryDecoder.Factory()) }.build())
         try {
             shell(true) { tv.roxy.tv.ui.phone.PhoneDownloads(onBack = {}, onOpenTitle = {}, onBrowse = {}) }
             repeat(30) { Thread.sleep(80); compose.mainClock.advanceTimeBy(50); compose.waitForIdle() }

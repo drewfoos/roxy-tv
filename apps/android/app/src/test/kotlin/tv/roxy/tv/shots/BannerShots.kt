@@ -98,7 +98,7 @@ class BannerShots {
         // BitmapFactory here, through the app's own HTTP client.
         @OptIn(coil3.annotation.DelicateCoilApi::class)
         coil3.SingletonImageLoader.setUnsafe(
-            coil3.ImageLoader.Builder(app).components {
+            coil3.ImageLoader.Builder(app).diskCache { null }.components {
                 add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { app.api.http }))
                 add(coil3.decode.BitmapFactoryDecoder.Factory())
             }.build(),
