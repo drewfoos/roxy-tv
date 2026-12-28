@@ -211,7 +211,7 @@ class PlayerSession(
         const val END_WAIT_MS = 8_000L
         private const val PROGRESS_INTERVAL_MS = 10_000L
         /** Seconds the next-episode card counts down before it plays (Netflix uses about this). */
-        private const val NEXT_COUNTDOWN_S = 10
+        private const val NEXT_COUNTDOWN_S = 15
         /** Waits between reconnect attempts after the stream drops (then it waits for the server). */
         private val RECONNECT_DELAYS_MS = longArrayOf(0, 2_000, 4_000, 8_000, 15_000, 30_000)
         /** A stream asked for again has this long to open before the player says it is still waiting (see watchReload). */
@@ -551,6 +551,8 @@ class PlayerSession(
     private var endWaitJob: Job? = null
     var nextCard by mutableStateOf<NextCard?>(null); private set
     private var nextCardDismissed = false
+    /** Where the segment begins whose Skip the viewer put away (see [putSkipAway]), while the video is inside it. */
+    private var skipPutAway: Double? = null
     private var countdownJob: Job? = null
     // The age rating card: what it says, and whether it is up (a few seconds per title).
     private var advisory: Advisory? = null
@@ -1091,6 +1093,14 @@ class PlayerSession(
 
     /** The place on the bar is being looked for (see [scrub]). */
     val scrubbing: Boolean get() = scrubTarget != null
+    /** The television's player: the screen is its own, and a remote works it. */
+    private val onTv: Boolean get() = host.fullscreen == null
+
+    /** What Back does now (see [tv.roxy.tv.player.backStep]). */
+    internal val backStep: BackStep get() = backStep(
+        sheet, controlsVisible, refused = refused != null, scrubbing = scrubbing, cardUp = nextCard != null,
+        skipUp = !ui.autoSkip && nextCard == null && ui.offeredSegment(position.positionSec) != null,
+    )
 
     /**
      * Flash the title's age rating and content descriptors for a few seconds once it
@@ -1730,7 +1740,7 @@ class PlayerSession(
                 val s = req.item.mediaSources.firstOrNull { it.id == req.sourceId }
                 if (s != null && fontsApartWanted(s.container, s.attachments.size, local = false)) app.scope.launch { app.fonts.fetchAhead(req.sourceId) }
             }
-            if (nextCard != null) { if (n == null) { countdownJob?.cancel(); nextCard = null } else nextCard = cardOf(n, nextCard?.secondsLeft) }
+            if (nextCard != null) { if (n == null) { countdownJob?.cancel(); nextCard = null } else nextCard = nextCard?.let { up -> cardOf(n, up.secondsLeft).copy(of = up.of) } }
         }
         refreshUi(forceGlue = true)
         if (nextWanted != null) {
@@ -2288,13 +2298,20 @@ class PlayerSession(
         }
     }
 
-    /** Put the card up; with autoplay the countdown runs (pausing while the video is paused) and then plays. */
-    private fun showNextCard(req: PlayRequest) {
-        nextCard = cardOf(req, if (autoplay) NEXT_COUNTDOWN_S else null)
+    /**
+     * Put the card up; with autoplay the countdown runs (pausing while the video is paused)
+     * and then plays: [NEXT_COUNTDOWN_S], or what is left of the video where that is less (its
+     * last moments were cut off by a count that did not look). On the TV it has the screen to
+     * itself: the controls make way for it.
+     */
+    private fun showNextCard(req: PlayRequest, leftSec: Double) {
+        val count = kotlin.math.ceil(leftSec).toInt().coerceIn(1, NEXT_COUNTDOWN_S)
+        nextCard = cardOf(req, if (autoplay) count else null).copy(of = count)
+        if (onTv && sheet == Sheet.None && !scrubbing) hideControls()
         if (!autoplay) return
         countdownJob?.cancel()
         countdownJob = scope.launch {
-            for (s in NEXT_COUNTDOWN_S - 1 downTo 0) {
+            for (s in count - 1 downTo 0) {
                 delay(1000)
                 while (ui.paused && !destroyed) delay(250)
                 nextCard = nextCard?.copy(secondsLeft = s) ?: return@launch
@@ -2313,7 +2330,24 @@ class PlayerSession(
         )
     }
 
-    fun dismissNextCard() { countdownJob?.cancel(); nextCard = null; nextCardDismissed = true }
+    /** "Watch credits" (and Back on the TV): the card is gone, and Skip does not take its place. */
+    fun dismissNextCard() {
+        countdownJob?.cancel(); nextCard = null; nextCardDismissed = true
+        putSkipAway()
+        // (Paused under the card, the controls are there now to go on with.)
+        if (onTv && !ui.paused && sheet == Sheet.None) hideControls()
+        // The video is over, and stood on its last picture for the card alone.
+        if (life.ended) atFileEnd()
+    }
+
+    /** The viewer is on "Watch credits", thinking about it: nothing counts down under them. */
+    fun holdNextCard() { countdownJob?.cancel(); nextCard?.let { if (it.secondsLeft != null) nextCard = it.copy(secondsLeft = null) } }
+
+    /** Back over a Skip button that stands there by itself: away with it. It is there again with the controls. */
+    fun putSkipAway() {
+        skipPutAway = ui.activeSegment(position.positionSec)?.startSec
+        ui = ui.copy(skipPutAway = skipPutAway)
+    }
 
     /**
      * The subtitle track showing, as its offset is kept (see [Offsets.subtitleKey]): a file
@@ -2405,6 +2439,7 @@ class PlayerSession(
             autoSkip = autoSkip,
             autoplay = autoplay,
             skipWindowSec = skipWindowSec,
+            skipPutAway = skipPutAway,
             subtitleTracks = tracks.filter { it.type == "sub" },
             audioTracks = tracks.filter { it.type == "audio" },
             currentSid = player.currentTrackId("sub"),
@@ -2421,6 +2456,8 @@ class PlayerSession(
             // An added subtitle file has no id before the load: a reload opens on none and is given it again.
             itemTracks = TrackIds(if (player.sidecarIndex(ui.currentSid) != null) 0 else ui.currentSid, ui.currentAid.takeIf { it > 0 })
         }
+        // The segment is behind (or a seek away): its Skip may offer itself the next time.
+        skipPutAway?.let { at -> if (timePos != null && ui.activeSegment(position.positionSec)?.startSec != at) skipPutAway = null }
         if (wasPaused != ui.paused) host.playingChanged(!ui.paused)
         // The system's now-playing state: on changes, and every few seconds to keep it honest.
         val now = android.os.SystemClock.elapsedRealtime()
@@ -2463,7 +2500,7 @@ class PlayerSession(
                 NextCardStep.StopCountdown -> { countdownJob?.cancel(); nextCard = nextCard?.copy(secondsLeft = null) }
                 NextCardStep.Keep -> {}
             }
-            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !ui.paused && !host.inPip && position.positionSec >= triggerAt) showNextCard(n)
+            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !ui.paused && !host.inPip && position.positionSec >= triggerAt) showNextCard(n, ui.durationSec - position.positionSec)
         }
     }
 

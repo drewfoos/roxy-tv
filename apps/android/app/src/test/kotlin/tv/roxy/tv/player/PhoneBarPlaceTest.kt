@@ -65,7 +65,7 @@ class PhoneBarPlaceTest {
             Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) { // (a picture: white icons do not show on a white window)
                 Box(if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                     PlayerControls(state = state, position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
-                    if (card) NextEpisodeCard(NextCard("S01E02  Next", null, 8), onPlayNow = {}, onDismiss = {}, compact = !full, pageHost = true)
+                    if (card) NextEpisodeCard(NextCard("S01E02  Next", null, 8), onPlayNow = {}, onDismiss = {}, compact = !full)
                 }
             }
         }

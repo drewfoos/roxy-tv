@@ -175,14 +175,21 @@ fun PlayerSurface(
             onBar = session.onBar,
         )
         val scrubbing by remember(session) { derivedStateOf { session.position.scrubSec != null } }
+        if (session.ui.fullscreen == null) TvNextEpisode(
+            card,
+            onPlayNow = { session.playNext() },
+            onDismiss = { session.dismissNextCard() },
+            onHold = { session.holdNextCard() },
+            away = scrubbing, sheetOpen = session.sheet != Sheet.None,
+        )
         // Not over the phone's settings, which fill the player: it is there again when they close.
-        if (card != null && !(session.ui.fullscreen != null && session.sheet != Sheet.None)) {
+        else if (card != null && session.sheet == Sheet.None) {
             NextEpisodeCard(
                 card = card,
                 onPlayNow = { session.playNext() },
                 onDismiss = { session.dismissNextCard() },
                 away = scrubbing,
-                compact = session.ui.fullscreen == false, pageHost = session.ui.fullscreen != null, sheetOpen = session.sheet != Sheet.None,
+                compact = session.ui.fullscreen == false,
             )
         }
         session.osd?.let { text ->

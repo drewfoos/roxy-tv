@@ -237,7 +237,10 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   intro / outro (at the segment's start), auto-skip, next-episode queue, and a seek bar
   with a picture of the place: a finger slides the dot along from where the video is and
   never makes it jump to the finger; on a television Left and Right look for a place over
-  the video standing still, OK goes there and Back leaves the video where it was.
+  the video standing still, OK goes there and Back leaves the video where it was. There,
+  Skip and the next episode's card stand in the bottom right corner, one at a time and
+  never on the controls: the card counts down on its own "Play now", going to "Watch
+  credits" stops the count, and Back puts either away without leaving the video.
 - Tracks and timing: subtitles in the profile's language first, and never another language
   turned on by itself (dialogue before SDH, styled before plain); "Audio sync" per sound
   output and "Subtitle timing" per title, kept on the device.

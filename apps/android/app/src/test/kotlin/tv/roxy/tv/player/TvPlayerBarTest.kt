@@ -59,10 +59,10 @@ class TvPlayerBarTest {
         compose.onNodeWithText("Go to Details").assertIsDisplayed()
     }
 
-    // The bar sat 108 dp up (a fifth of the screen under it), so Skip had to sit a third of
-    // the way up to clear it and dropped to the corner when the controls hid. Now the bar is
-    // low, and Skip has one place: just above the bar's end, controls showing or not.
-    @Test fun skipHasOnePlaceAboveALowBar() {
+    // Skip had one place, just above where the bar is, whether the bar was there or not: for all
+    // but a few seconds it floated in the picture over nothing. It stands in the corner, and
+    // goes up over the bar's end while the bar is there. One right edge for all of it.
+    @Test fun skipStandsInTheCornerAndGoesUpForTheBar() {
         var visible by mutableStateOf(true)
         val state = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
@@ -71,7 +71,9 @@ class TvPlayerBarTest {
                 PlayerControls(state = state, position = { PlayerPosition(95.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
             }
         }
-        val screen = compose.onRoot().getUnclippedBoundsInRoot().bottom
+        compose.waitForIdle()
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val screen = root.bottom
         val time = compose.onNodeWithText("1:35").getUnclippedBoundsInRoot()
         val left = compose.onNodeWithText("22:06").getUnclippedBoundsInRoot()
         val shown = compose.onNodeWithTag("tv-skip").getUnclippedBoundsInRoot()
@@ -82,7 +84,9 @@ class TvPlayerBarTest {
         visible = false
         compose.waitForIdle()
         val hidden = compose.onNodeWithTag("tv-skip").getUnclippedBoundsInRoot()
-        assertEquals("does not move when the controls hide", shown, hidden)
+        assertEquals("the same right edge", shown.right.value, hidden.right.value, 0.5f)
+        assertEquals("in the corner: as far from the foot", 48f, (screen - hidden.bottom).value, 0.5f)
+        assertEquals("as from the side", 48f, (root.right - hidden.right).value, 0.5f)
     }
 
     // Seen in a drawn shot: with the controls showing, the focused (white) Skip button came
@@ -105,27 +109,32 @@ class TvPlayerBarTest {
         assertEquals("the focused button is white, not shaded: $c", androidx.compose.ui.graphics.Color.White, c)
     }
 
-    // The next-episode card moved between two heights as the controls came and went, and
-    // sat further right than Skip. It has Skip's place, whatever the controls do.
-    @Test fun nextCardHasSkipsPlace() {
-        var visible by mutableStateOf(true)
+    // The next episode's card floated in the middle of the picture's right half, above where the
+    // bar would be. It stands in Skip's corner, and the controls are not there with it.
+    @Test fun theNextCardStandsInTheCornerAlone() {
         val state = PlayerUiState(title = "T", subtitle = "S  S01E14", durationSec = 1421.0, fullscreen = null,
             segments = listOf(tv.roxy.tv.api.MediaSegment("intro", 90_000, 180_000)))
-        var card by mutableStateOf(false)
+        var card by mutableStateOf<NextCard?>(null)
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = state.copy(nextCardShown = card), position = { PlayerPosition(95.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
-                if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = {}, onDismiss = {})
+                PlayerControls(state = state.copy(nextCardShown = card != null), position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                TvNextEpisode(card, onPlayNow = {}, onDismiss = {})
             }
         }
-        val skip = compose.onNodeWithTag("tv-skip").getUnclippedBoundsInRoot()
-        card = true
+        compose.waitForIdle()
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        compose.onNodeWithTag("seek-bar").assertExists()
+        card = NextCard("S01E15  Next", null, 8)
         compose.waitForIdle()
         val shown = compose.onNodeWithTag("next-card").getUnclippedBoundsInRoot()
-        assertEquals("ends where Skip ends", skip.right.value, shown.right.value, 0.5f)
-        assertEquals("stands where Skip stands", skip.bottom.value, shown.bottom.value, 0.5f)
-        visible = false
+        assertEquals("the corner's side", 48f, (root.right - shown.right).value, 0.5f)
+        assertEquals("and foot", 48f, (root.bottom - shown.bottom).value, 0.5f)
+        assertTrue("it keeps to the lower part of the picture: ${shown.top}", shown.top > root.bottom * 0.58f)
+        compose.onNodeWithTag("seek-bar").assertDoesNotExist()
+        compose.onNodeWithTag("tv-skip").assertDoesNotExist()
+        card = null
         compose.waitForIdle()
-        assertEquals("does not move when the controls hide", shown, compose.onNodeWithTag("next-card").getUnclippedBoundsInRoot())
+        compose.onNodeWithTag("next-card").assertDoesNotExist()
+        compose.onNodeWithTag("seek-bar").assertExists()
     }
 }

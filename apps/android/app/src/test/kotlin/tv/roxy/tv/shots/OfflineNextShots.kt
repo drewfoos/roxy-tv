@@ -61,7 +61,7 @@ class OfflineNextShots {
     fun fullScreen() {
         compose.setContent {
             Box(Modifier.fillMaxSize().background(Color(0xFF223344))) {
-                NextEpisodeCard(card.copy(note = "3 episodes before it aren't on this phone"), onPlayNow = {}, onDismiss = {}, pageHost = true)
+                NextEpisodeCard(card.copy(note = "3 episodes before it aren't on this phone"), onPlayNow = {}, onDismiss = {})
             }
         }
         shot("next-card-passed-over-full")

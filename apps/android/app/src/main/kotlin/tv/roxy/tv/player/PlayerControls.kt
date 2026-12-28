@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -164,6 +165,8 @@ data class PlayerUiState(
     val autoplay: Boolean = true,
     /** Seconds the Skip button stays after a segment starts (0 = until it ends). */
     val skipWindowSec: Int = 20,
+    /** Where the segment begins whose Skip button was put away (Back on the TV); null for none. */
+    val skipPutAway: Double? = null,
     /** Hosted on a page: false = in its 16:9 box, true = filling the screen; null = the player owns the screen. */
     val fullscreen: Boolean? = null,
     /** The age rating card flashed at the start of a title (null = not showing). */
@@ -177,8 +180,15 @@ data class PlayerUiState(
     /** The skippable segment the playhead at [positionSec] is inside, if any. */
     fun activeSegment(positionSec: Double): MediaSegment? = segments.firstOrNull { positionSec >= it.startSec && positionSec < it.endSec - 1.0 }
 
-    /** [activeSegment] while the Skip button is still meant to show (Crunchyroll's: a short while after it starts). */
-    fun skippableSegment(positionSec: Double): MediaSegment? = activeSegment(positionSec)?.takeIf { skipWindowSec <= 0 || positionSec < it.startSec + skipWindowSec }
+    /** [activeSegment] while the Skip button stands there by itself: a short while after it starts, and not once it was put away. */
+    fun offeredSegment(positionSec: Double): MediaSegment? = activeSegment(positionSec)?.takeIf { it.startSec != skipPutAway && (skipWindowSec <= 0 || positionSec < it.startSec + skipWindowSec) }
+
+    /**
+     * What the Skip button would skip now. By itself it goes after a while; with the
+     * [controls] up it is there for as long as there is something to skip: gone for good, a
+     * viewer who looked for it a moment later could only wind through the opening by hand.
+     */
+    fun skippableSegment(positionSec: Double, controls: Boolean): MediaSegment? = if (controls) activeSegment(positionSec) else offeredSegment(positionSec)
 }
 
 /** What the controls ask the activity to do. */
@@ -315,15 +325,19 @@ fun PlayerControls(
         }
     }
     // Skip button lives outside the auto-hidden layer so it is there when you need it. On
-    // the TV it has one place, just above the bar's end, so it doesn't move when the bar
-    // comes and goes; it takes focus when it appears so OK skips.
+    // the TV it stands in the corner, and slides up over the bar's end while the bar is
+    // there; it takes focus when it appears so OK skips.
     val tv = !cr && !compact
     val skipFocus = remember { FocusRequester() }
     // The segment under the playhead changes a few times an episode, the playhead twice a
     // second: this composes again only when the segment does.
     val playhead = androidx.compose.runtime.rememberUpdatedState(position)
-    val segmentNow by remember(state.segments, state.skipWindowSec) {
-        androidx.compose.runtime.derivedStateOf { state.skippableSegment(playhead.value().positionSec) }
+    val segmentNow by remember(state.segments, state.skipWindowSec, state.skipPutAway, visible) {
+        androidx.compose.runtime.derivedStateOf { state.skippableSegment(playhead.value().positionSec, controls = visible) }
+    }
+    // Whether it stands there by itself, and so has the remote: brought back by the controls it leaves the remote where it is.
+    val offered by remember(state.segments, state.skipWindowSec, state.skipPutAway) {
+        androidx.compose.runtime.derivedStateOf { state.offeredSegment(playhead.value().positionSec)?.startSec }
     }
     // The chapter under the playhead, the same way: read by what shows it (its name beside the time, the menus).
     val chapterNow = remember(state.chapters) { androidx.compose.runtime.derivedStateOf { Chapters.at(state.chapters, playhead.value().positionSec) } }
@@ -331,35 +345,58 @@ fun PlayerControls(
     // The remote looks for a place on the bar: only the bar and its preview are up (YouTube's
     // way on a TV). What is away then is not drawn, but keeps its place and its focus rules.
     val scrubbing by remember { androidx.compose.runtime.derivedStateOf { playhead.value().scrubSec != null } }
-    LaunchedEffect(skipSeg?.type, skipSeg?.startSec) { if (tv && skipSeg != null && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
+    val skipHasRemote = tv && skipSeg != null && offered != null
+    // When it appears, when a list over it closes, and when the controls go and leave it standing.
+    LaunchedEffect(skipHasRemote, offered, sheet) { if (skipHasRemote && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
+    LaunchedEffect(visible) { if (!visible && skipHasRemote && sheet == Sheet.None) { withFrameNanos { }; runCatching { skipFocus.requestFocus() } } }
     // Skip going away with the focus on it (pressed, or the intro ended) took the focus with
     // it. Noted here, while composing, before the button is gone; see the effect below.
     val tvSkipUp = tv && skipSeg != null
     val skipFocused = remember { booleanArrayOf(false) }
     val skipLeftFocused = remember { booleanArrayOf(false) }
     if (!tvSkipUp && skipFocused[0]) { skipFocused[0] = false; skipLeftFocused[0] = true }
-    segmentNow?.let { seg ->
-        if (!state.autoSkip && !state.nextCardShown) {
-            if (tv) SkipButton(
-                seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
-                // Over the controls' shade, which is drawn after it (it came out grey, as if behind
-                // the bar); under an open menu.
-                modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f).awayIf(scrubbing).padding(end = TvTimesSide, bottom = TvSkipBottom)
-                    // Skip has the remote from the moment it is there: with nothing else up, Left and
-                    // Right are the bar's all the same.
-                    .onPreviewKeyEvent { ev -> (!visible && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)).also { if (it && ev.type == KeyEventType.KeyDown) actions.showBar() } },
-            )
-            else SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = if (cr) phoneBarClear(compact) else if (visible) 118.dp else 40.dp))
+    if (tv) {
+        // What it said last, for while it fades out.
+        val lastSkip = remember { mutableStateOf<MediaSegment?>(null) }
+        if (skipSeg != null) lastSkip.value = skipSeg
+        val up by animateDpAsState(if (visible) TvOverBar else TvCorner, tween(180), label = "skip")
+        AnimatedVisibility(
+            visible = skipSeg != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200)),
+            // Over the controls' shade, which is drawn after it (it came out grey, as if behind
+            // the bar); under an open menu.
+            modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f),
+        ) {
+            lastSkip.value?.let { seg ->
+                SkipButton(
+                    // The video goes on after the opening and nothing else: the controls came up
+                    // over its first seconds with every skip.
+                    seg.label, onClick = { actions.seekTo(seg.endSec); if (visible) onInteraction() }, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
+                    going = skipSeg == null,
+                    modifier = Modifier.fillMaxSize().awayIf(scrubbing).padding(end = TvCorner).padding(bottom = up)
+                        // Skip has the remote from the moment it is there: with nothing else up, Left and
+                        // Right are the bar's all the same.
+                        .onPreviewKeyEvent { ev -> (!visible && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)).also { if (it && ev.type == KeyEventType.KeyDown) actions.showBar() } },
+                )
+            }
         }
+    } else skipSeg?.let { seg ->
+        SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = phoneBarClear(compact)))
     }
     // The episode moved on with its chapters listed: an empty list, with nothing on it to press.
     LaunchedEffect(sheet, state.chapters.isEmpty()) { if (sheet == Sheet.Chapters && state.chapters.isEmpty()) onSheet(Sheet.None) }
     if (!visible) return
+    // The next episode's card has the TV's screen to itself: under the controls it lay on the
+    // bar, and over them the remote belonged to both. A list that is open stays, the card beside
+    // it. That the video stands still is said all the same.
+    if (tv && state.nextCardShown && sheet == Sheet.None && !scrubbing) {
+        if (state.paused) Box(Modifier.fillMaxSize()) { PausedMark(Modifier.align(Alignment.Center)) }
+        return
+    }
     val playFocus = remember { FocusRequester() }
     // The TV opens on the seek bar (YouTube / Netflix): Left/Right scrub the timeline, Down
     // reaches the buttons. A phone (touch, or a keyboard) starts on play/pause.
     val seekFocus = remember { FocusRequester() }
-    LaunchedEffect(visible, sheet) { if (sheet == Sheet.None && !(tv && (skipSeg != null || state.nextCardShown))) runCatching { (if (tv) seekFocus else playFocus).requestFocus() } }
+    LaunchedEffect(visible, sheet) { if (sheet == Sheet.None && !skipHasRemote) runCatching { (if (tv) seekFocus else playFocus).requestFocus() } }
     LaunchedEffect(onBar, scrubbing) { if (tv && (onBar || scrubbing) && sheet == Sheet.None) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } } }
     // The seek bar takes the focus Skip left with (OK did nothing until the controls hid, or
     // acted on whatever the system picked). Not when the next-episode card replaced Skip: the
@@ -369,20 +406,6 @@ fun PlayerControls(
         skipLeftFocused[0] = false
         if (sheet == Sheet.None && !state.nextCardShown) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
     }
-    // And the one the next episode's card left with ("Watch credits"): Android gave it to the
-    // first thing on the page, "Go to Details", and the next OK left the player. Not when it
-    // was on the controls already.
-    val cardUp = tv && state.nextCardShown
-    val cardWasUp = remember { booleanArrayOf(false) }
-    val controlsFocused = remember { booleanArrayOf(false) }
-    val cardLeftFocused = remember { booleanArrayOf(false) }
-    if (!cardUp && cardWasUp[0] && !controlsFocused[0]) cardLeftFocused[0] = true
-    cardWasUp[0] = cardUp
-    LaunchedEffect(cardUp) {
-        if (cardUp || !cardLeftFocused[0]) return@LaunchedEffect
-        cardLeftFocused[0] = false
-        if (sheet == Sheet.None && skipSeg == null) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
-    }
     // And the one Next left with (pressed, with the last episode after it).
     val nextFocused = remember { booleanArrayOf(false) }
     val nextLeftFocused = remember { booleanArrayOf(false) }
@@ -390,10 +413,10 @@ fun PlayerControls(
     LaunchedEffect(state.hasNext) {
         if (state.hasNext || !nextLeftFocused[0]) return@LaunchedEffect
         nextLeftFocused[0] = false
-        if (sheet == Sheet.None && skipSeg == null && !state.nextCardShown) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
+        if (sheet == Sheet.None && !skipHasRemote) { withFrameNanos { }; runCatching { seekFocus.requestFocus() } }
     }
 
-    Box(modifier = Modifier.fillMaxSize().onFocusChanged { controlsFocused[0] = it.hasFocus }) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth().height(if (compact) 70.dp else if (tv) 190.dp else 140.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(0f to Color(0xB3000000), 1f to Color.Transparent)))
         Box(modifier = Modifier.fillMaxWidth().height(if (compact) 100.dp else if (tv) 260.dp else 200.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xE6000000))))
 
@@ -478,10 +501,8 @@ fun PlayerControls(
         // app). Everything else (subtitles, audio, speed, quality, auto-skip) is under the
         // gear. Focus starts on the bar: Left/Right scrub (OK goes there), OK plays and pauses.
         else if (sheet == Sheet.None) {
-            if (state.paused && !scrubbing) Box(modifier = Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape).background(Bar), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvTimesSide, end = TvTimesSide, bottom = TvBarBottom).graphicsLayer()) {
+            if (state.paused && !scrubbing) PausedMark(Modifier.align(Alignment.Center))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = TvCorner, end = TvCorner, bottom = TvBarBottom).graphicsLayer()) {
                 ClockText({ position().positionSec }, fontSize = 17.sp)
                 SeekBar(state, length, position, trickplay, modifier = Modifier.weight(1f).padding(horizontal = 20.dp), onSeek = { actions.seekTo(it); onInteraction() }, actions = actions, onFocus = onInteraction, focusRequester = seekFocus, large = true)
                 if (length > 0) ClockText({ (length - position().positionSec).coerceAtLeast(0.0) }, fontSize = 17.sp)
@@ -590,6 +611,12 @@ fun PlayerControls(
     }
 }
 
+/** The TV's word for a video that stands still. */
+@Composable
+private fun PausedMark(modifier: Modifier) = Box(modifier = modifier.size(40.dp).clip(CircleShape).background(Bar), contentAlignment = Alignment.Center) {
+    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp).testTag("tv-paused"))
+}
+
 /**
  * The TV's top bar: the title box (the series, "E14 - Title", "Go to Details"; outlined in
  * the accent colour when focused, OK opens the show's page) and, at the right, settings
@@ -597,7 +624,7 @@ fun PlayerControls(
  */
 @Composable
 private fun TvTopBar(state: PlayerUiState, onDetails: () -> Unit, onSettings: () -> Unit, onNext: () -> Unit, onNextFocus: (Boolean) -> Unit, onFocus: () -> Unit, modifier: Modifier) {
-    Row(modifier = modifier.fillMaxWidth().padding(start = TvBarSide - 16.dp, end = TvBarSide, top = 24.dp), verticalAlignment = Alignment.Top) {
+    Row(modifier = modifier.fillMaxWidth().padding(start = TvBarSide - 16.dp, end = TvBarSide - 16.dp, top = 24.dp), verticalAlignment = Alignment.Top) {
         var focused by remember { mutableStateOf(false) }
         val (series, code) = splitSubtitle(state.subtitle)
         Column(
@@ -671,8 +698,12 @@ private val LocalCloseSheet = compositionLocalOf<() -> Unit> { {} }
 
 /** Netflix/YouTube-style "Skip intro" pill, bottom-right over the video. */
 @Composable
-private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, compact: Boolean = false, large: Boolean = false, align: Alignment = Alignment.BottomEnd, focusRequester: FocusRequester? = null, tag: String? = null, endOfRow: Boolean = false, onFocusChange: (Boolean) -> Unit = {}) {
+private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, compact: Boolean = false, large: Boolean = false, align: Alignment = Alignment.BottomEnd, focusRequester: FocusRequester? = null, tag: String? = null, endOfRow: Boolean = false, onFocusChange: (Boolean) -> Unit = {},
+    /** It fades out: a press on it is not one any more. */
+    going: Boolean = false,
+) {
     var focused by remember { mutableStateOf(false) }
+    val press = { if (!going) onClick() }
     Box(modifier = modifier, contentAlignment = align) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -681,18 +712,18 @@ private fun SkipButton(label: String, onClick: () -> Unit, modifier: Modifier, c
                 .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                 // Nothing is to its right: without this, Right found the top bar's Next episode
                 // icon far above it, and OK there ended the episode.
-                .then(if (endOfRow) Modifier.focusProperties { right = FocusRequester.Cancel } else Modifier)
+                .then(if (endOfRow) Modifier.focusProperties { right = FocusRequester.Cancel; canFocus = !going } else Modifier)
                 .onFocusChanged { focused = it.isFocused; onFocusChange(it.isFocused) }
                 .focusable()
-                .onOkPress { onClick() }
+                .onOkPress { press() }
                 .clip(RoundedCornerShape(4.dp))
                 .background(if (focused) Color.White else Color(0xE6202020))
                 .border(BorderStroke(1.dp, Color(0x99FFFFFF)), RoundedCornerShape(4.dp))
-                .tapClick(onClick)
-                .padding(horizontal = if (compact) 12.dp else if (large) 22.dp else 18.dp, vertical = if (compact) 6.dp else 12.dp),
+                .tapClick(press)
+                .padding(horizontal = if (compact) 12.dp else if (large) 20.dp else 18.dp, vertical = if (compact) 6.dp else if (large) 9.dp else 12.dp),
         ) {
-            Text(label, color = if (focused) Color.Black else Color.White, fontSize = if (compact) 12.sp else if (large) 19.sp else 15.sp, fontWeight = FontWeight.SemiBold)
-            Icon(Icons.Filled.SkipNext, contentDescription = null, tint = if (focused) Color.Black else Color.White, modifier = Modifier.padding(start = 4.dp).size(if (compact) 16.dp else if (large) 26.dp else 20.dp))
+            Text(label, color = if (focused) Color.Black else Color.White, fontSize = if (compact) 12.sp else if (large) 18.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Filled.SkipNext, contentDescription = null, tint = if (focused) Color.Black else Color.White, modifier = Modifier.padding(start = 4.dp).size(if (compact) 16.dp else if (large) 24.dp else 20.dp))
         }
     }
 }
@@ -980,16 +1011,18 @@ private val OverPicture = androidx.compose.ui.text.TextStyle(shadow = androidx.c
 /** Not drawn while [away], its place kept. */
 internal fun Modifier.awayIf(away: Boolean): Modifier = if (away) graphicsLayer { alpha = 0f } else this
 
-/** The TV player's side inset. */
-private val TvBarSide = 40.dp
-/**
- * The TV's bar sits low, the times 66 dp in. It was 108 dp up: Skip then had to sit a third
- * of the way up the picture to clear it, and dropped to the corner when the controls hid.
- */
+/** The TV player's side inset: everything on it begins and ends here, the bar, the title, Skip and the next episode's card. */
+private val TvBarSide = 48.dp
+/** The TV's bar sits low: 108 dp up, it pushed Skip a third of the way up the picture. */
 private val TvBarBottom = 52.dp
-/** Skip and the next-episode card: one place, just above the bar, ending where the bar's time ends. */
-internal val TvSkipBottom = 96.dp
-internal val TvTimesSide = 66.dp
+/**
+ * Skip and the next episode's card stand in the corner, this far from the screen's side and
+ * foot. They had one place just above the bar whether the bar was there or not, which left
+ * them floating in the picture over nothing for all but a few seconds.
+ */
+internal val TvCorner = 48.dp
+/** Skip while the bar is there: just above its end. */
+internal val TvOverBar = 96.dp
 /** How much of the screen's width the TV's lists take, at its right. */
 internal const val TvPanelShare = 0.375f
 

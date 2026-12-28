@@ -64,20 +64,24 @@ internal fun actsOverRefusal(keyCode: Int): Boolean = when (keyCode) {
 }
 
 /** What Back does in the player (see [backStep]). */
-internal enum class BackStep { SheetUp, CloseSheet, CancelScrub, HideControls, Leave }
+internal enum class BackStep { SheetUp, CloseSheet, CancelScrub, PutCardAway, HideControls, PutSkipAway, Leave }
 
 /**
  * Back goes up one level: a list (Audio, Subtitles...) back to Settings, Settings closed,
- * then a scrub given up (the video goes on from where it stood), then the controls away, and
- * only then out of the player. The Back key and the system's
+ * then a scrub given up (the video goes on from where it stood), then the next episode's card
+ * or the controls away (never both on the screen), then a Skip button that stands there by
+ * itself, and only then out of the player: "no, thanks" to the card or to Skip closed the
+ * video. The Back key and the system's
  * back callback both ask this, so they cannot disagree. Over a video that was [refused] the
  * controls are not drawn, whatever is counted as up: the first Back leaves.
  */
-internal fun backStep(sheet: Sheet, controlsVisible: Boolean, refused: Boolean = false, scrubbing: Boolean = false): BackStep = when {
+internal fun backStep(sheet: Sheet, controlsVisible: Boolean, refused: Boolean = false, scrubbing: Boolean = false, cardUp: Boolean = false, skipUp: Boolean = false): BackStep = when {
     refused -> BackStep.Leave
     sheet == Sheet.Settings -> BackStep.CloseSheet
     sheet != Sheet.None -> BackStep.SheetUp
     scrubbing -> BackStep.CancelScrub
+    cardUp -> BackStep.PutCardAway
     controlsVisible -> BackStep.HideControls
+    skipUp -> BackStep.PutSkipAway
     else -> BackStep.Leave
 }

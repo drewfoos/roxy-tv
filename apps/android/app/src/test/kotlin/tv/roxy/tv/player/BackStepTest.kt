@@ -33,6 +33,19 @@ class BackStepTest {
         assertEquals(BackStep.HideControls, backStep(Sheet.None, controlsVisible = true))
     }
 
+    // "No, thanks" to the next episode's card or to Skip closed the video.
+    @Test fun theCardAndSkipGoAwayBeforeThePlayerIsLeft() {
+        assertEquals(BackStep.PutCardAway, backStep(Sheet.None, controlsVisible = false, cardUp = true))
+        assertEquals(BackStep.PutSkipAway, backStep(Sheet.None, controlsVisible = false, skipUp = true))
+        // With the controls up Skip is one of them: they go first, and Skip with the next Back.
+        assertEquals(BackStep.HideControls, backStep(Sheet.None, controlsVisible = true, skipUp = true))
+        // A list lies over the card, and a scrub over both: each is left by itself.
+        assertEquals(BackStep.SheetUp, backStep(Sheet.Audio, controlsVisible = false, cardUp = true))
+        assertEquals(BackStep.CancelScrub, backStep(Sheet.None, controlsVisible = true, scrubbing = true, skipUp = true))
+        // Over a video that was refused neither is drawn: nothing to put away.
+        assertEquals(BackStep.Leave, backStep(Sheet.None, controlsVisible = false, refused = true, cardUp = true))
+    }
+
     @Test fun withNothingOpenBackLeavesThePlayer() {
         // The callback is disabled in this state, so the system's own Back runs.
         assertEquals(BackStep.Leave, backStep(Sheet.None, controlsVisible = false))

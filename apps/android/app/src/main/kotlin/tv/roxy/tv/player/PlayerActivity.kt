@@ -194,7 +194,7 @@ class PlayerActivity : ComponentActivity() {
         app = RoxyApp.get(this)
         onBackPressedDispatcher.addCallback(this, backCallback)
         lifecycleScope.launch {
-            snapshotFlow { shown.value?.let { backStep(it.sheet, it.controlsVisible, refused = it.refused != null) != BackStep.Leave } ?: false }
+            snapshotFlow { shown.value?.let { it.backStep != BackStep.Leave } ?: false }
                 .collect { backCallback.isEnabled = it }
         }
         restoredState = savedInstanceState
@@ -360,11 +360,13 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun handleBack(): Boolean {
         if (!::session.isInitialized) return false
-        when (backStep(session.sheet, session.controlsVisible, refused = session.refused != null, scrubbing = session.scrubbing)) {
+        when (session.backStep) {
             BackStep.SheetUp -> session.openSheet(sheetAbove(session.sheet))
             BackStep.CloseSheet -> session.openSheet(Sheet.None)
             BackStep.CancelScrub -> { session.cancelScrub(); session.showControls() }
+            BackStep.PutCardAway -> session.dismissNextCard()
             BackStep.HideControls -> session.hideControls()
+            BackStep.PutSkipAway -> session.putSkipAway()
             BackStep.Leave -> return false
         }
         return true

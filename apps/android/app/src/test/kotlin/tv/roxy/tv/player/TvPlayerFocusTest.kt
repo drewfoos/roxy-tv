@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -72,7 +73,7 @@ class TvPlayerFocusTest {
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
                 PlayerControls(state = intro.copy(nextCardShown = true), position = { PlayerPosition(95.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
-                NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits" })
+                TvNextEpisode(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits" })
             }
         }
         compose.waitForIdle()
@@ -102,7 +103,7 @@ class TvPlayerFocusTest {
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
                 PlayerControls(state = intro.copy(nextCardShown = card), position = { PlayerPosition(1400.0) }, visible = true, sheet = sheet, onSheet = { sheet = it }, onInteraction = {}, actions = actions)
-                if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits" }, sheetOpen = sheet != Sheet.None)
+                TvNextEpisode(if (card) NextCard("S01E15  Next", null, 8) else null, onPlayNow = { did += "play now" }, onDismiss = { did += "credits" }, sheetOpen = sheet != Sheet.None)
             }
         }
         compose.waitForIdle()
@@ -125,7 +126,7 @@ class TvPlayerFocusTest {
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
                 PlayerControls(state = intro.copy(nextCardShown = card), position = { PlayerPosition(1400.0) }, visible = true, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
-                if (card) NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = { did += "credits"; card = false })
+                TvNextEpisode(if (card) NextCard("S01E15  Next", null, 8) else null, onPlayNow = { did += "play now" }, onDismiss = { did += "credits"; card = false })
             }
         }
         compose.waitForIdle()
@@ -133,18 +134,21 @@ class TvPlayerFocusTest {
         assertEquals("OK after it is play/pause", listOf("credits", "pause"), did)
     }
 
-    // Play/Pause with the card up: the controls came and took the remote from it.
+    // Play/Pause with the card up: the controls came and took the remote from it. They stay
+    // away under it now; that the video stands still is said.
     @Test fun theControlsLeaveTheCardItsFocus() {
         var visible by mutableStateOf(false)
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
-                PlayerControls(state = intro.copy(nextCardShown = true), position = { PlayerPosition(1400.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
-                NextEpisodeCard(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = {})
+                PlayerControls(state = intro.copy(nextCardShown = true, paused = true), position = { PlayerPosition(1400.0) }, visible = visible, sheet = Sheet.None, onSheet = {}, onInteraction = {}, actions = actions)
+                TvNextEpisode(NextCard("S01E15  Next", null, 8), onPlayNow = { did += "play now" }, onDismiss = {})
             }
         }
         compose.waitForIdle()
         visible = true
         compose.waitForIdle()
+        compose.onNodeWithText("Go to Details").assertDoesNotExist()
+        compose.onNodeWithTag("tv-paused", useUnmergedTree = true).assertIsDisplayed()
         press(listOf(Key.DirectionCenter))
         assertEquals(listOf("play now"), did)
     }

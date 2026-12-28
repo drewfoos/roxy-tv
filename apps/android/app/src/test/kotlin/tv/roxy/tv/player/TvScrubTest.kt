@@ -163,7 +163,6 @@ class TvScrubTest {
     @Test fun theNextEpisodeWaitsWhileAPlaceIsLookedFor() {
         val s = screen(PlayerSettings(nextCard = true)).tv(start = 1345)
         assertTrue(s.until(15_000) { s.shows("next-card") })
-        s.key(KeyEvent.KEYCODE_BACK); s.pass(200)
         s.key(KeyEvent.KEYCODE_MEDIA_REWIND)
         val left = s.session.nextCard?.secondsLeft
         s.pass(15_000)

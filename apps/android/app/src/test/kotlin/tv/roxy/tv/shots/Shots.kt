@@ -31,6 +31,11 @@ import org.robolectric.annotation.GraphicsMode
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.UserData
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onParent
+import androidx.compose.ui.test.requestFocus
+import tv.roxy.tv.player.NextCard
+import tv.roxy.tv.player.TvNextEpisode
 import tv.roxy.tv.player.PlayerActions
 import tv.roxy.tv.player.PlayerControls
 import tv.roxy.tv.player.PlayerPosition
@@ -274,7 +279,7 @@ class Shots {
         shot(name)
     }
 
-    // The Skip button with the controls showing and hidden: the same place, just above the bar.
+    // The Skip button in its corner, and over the bar's end while the controls are there.
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     fun tvSkipShown() = tvSkip("tv-skip-controls", true)
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
@@ -288,6 +293,26 @@ class Shots {
             }
         }
         compose.waitForIdle()
+        shot(name)
+    }
+
+    // The next episode's card on the TV: counting, waiting on "Watch credits", paused, and beside an open list.
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvNextCounting() = tvNext("tv-next-counting", NextCard("S01E15  The Hunting Grounds and What Was Buried Under Them", null, 6))
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvNextCredits() = tvNext("tv-next-credits", NextCard("S01E15  Raw Fish", null, null), credits = true, paused = true)
+    @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
+    fun tvNextBesideAList() = tvNext("tv-next-list", NextCard("S01E15  Raw Fish", null, 12, note = "S1 E14 isn't here"), sheet = Sheet.Audio)
+    private fun tvNext(name: String, card: NextCard, credits: Boolean = false, paused: Boolean = false, sheet: Sheet = Sheet.None) {
+        val state = PlayerUiState(title = "The End of the World", subtitle = "Sword Art Online  S01E14", durationSec = 1421.0, paused = paused, hasNext = true, fullscreen = null, nextCardShown = true)
+        compose.setContent {
+            Box(Modifier.fillMaxSize().background(Color(0xFF6A5A4A))) {
+                PlayerControls(state = state, position = { PlayerPosition(1340.0) }, visible = true, sheet = sheet, onSheet = {}, onInteraction = {}, actions = noActions)
+                TvNextEpisode(card, onPlayNow = {}, onDismiss = {}, sheetOpen = sheet != Sheet.None)
+            }
+        }
+        compose.waitForIdle()
+        if (credits) { compose.onNodeWithText("Watch credits", useUnmergedTree = true).onParent().requestFocus(); compose.waitForIdle() }
         shot(name)
     }
 

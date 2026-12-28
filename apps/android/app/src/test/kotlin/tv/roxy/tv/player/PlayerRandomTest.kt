@@ -60,7 +60,14 @@ class PlayerRandomTest {
         fun holds() {
             if (s.gone || s.session.destroyed) return
             if (s.shows("player-refused")) must(!s.shows("seek-bar")) { "the panel and the controls together" }
-            must(!(s.shows("tv-skip") && s.shows("next-card"))) { "Skip and the card together" }
+            // (One fades out while the other comes.)
+            if (s.shows("tv-skip") && s.shows("next-card")) { s.pass(300); must(!(s.shows("tv-skip") && s.shows("next-card"))) { "Skip and the card together" } }
+            if (tv && s.shows("next-card") && s.session.sheet == Sheet.None && !s.session.scrubbing) must(!s.shows("seek-bar")) { "the card on the bar" }
+            if (tv && s.session.sheet == Sheet.None && !s.shows("seek-bar") && (s.shows("tv-skip") || s.shows("next-card"))) {
+                // It stands there by itself: the remote is on it (or it is on its way out).
+                if (s.focus() == null) s.pass(350)
+                if (!s.shows("seek-bar") && (s.shows("tv-skip") || s.shows("next-card"))) must(s.focus() != null) { "Skip or the card, and the remote is nowhere" }
+            }
             must(!(s.shows("buffering") && (s.shows("Pause") || s.shows("Play")))) { "the spinner and Pause together" }
             if (fingerAt == null && s.session.position.scrubSec == null) { s.pass(LOOK_MS); if (s.session.position.scrubSec == null) must(!s.shows("seek-preview")) { "a preview left behind" } }
             if (s.session.scrubbing) must(s.shows("seek-bar") && s.lib.getPropertyBoolean("pause") == true) { "a place is looked for, and the video plays or the bar is away" }
@@ -75,9 +82,11 @@ class PlayerRandomTest {
         fun bar() = s.node("seek-bar")?.boundsInRoot
 
         fun back() {
-            fun seen() = listOf(s.gone, s.session.sheet, s.shows("seek-bar"), s.shows("player-refused"), s.session.scrubbing)
+            fun seen() = listOf(s.gone, s.session.sheet, s.shows("seek-bar"), s.shows("player-refused"), s.session.scrubbing, s.shows("tv-skip"), s.shows("next-card"))
             val before = seen()
-            s.key(KeyEvent.KEYCODE_BACK); s.pass(200)
+            val stays = s.session.sheet != Sheet.None || s.session.scrubbing || s.shows("seek-bar") || s.shows("next-card") || (s.shows("tv-skip") && s.focus() != null)
+            s.key(KeyEvent.KEYCODE_BACK); s.pass(350)
+            must(!stays || !s.gone) { "Back left the player with something to put away: $before" }
             must(seen() != before) { "Back did nothing: $before" }
         }
 
@@ -121,7 +130,7 @@ class PlayerRandomTest {
         }
 
         /** Back would leave the player now: the run goes on without it. */
-        fun onlyLeavesNow() = s.session.refused != null || (s.session.sheet == Sheet.None && !s.shows("seek-bar"))
+        fun onlyLeavesNow() = s.session.refused != null || (s.session.sheet == Sheet.None && !s.shows("seek-bar") && !s.shows("tv-skip") && !s.shows("next-card"))
 
         fun phoneStep() {
             when (random.nextInt(13)) {
