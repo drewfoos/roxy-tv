@@ -1,4 +1,4 @@
-"""Roxy's libass (run.sh subhash): libass/0001-0011 against the 0.17.5 release.
+"""Roxy's libass (run.sh subhash): libass/0001-0012 against the 0.17.5 release.
 
 usage: libass-check.py <work folder>
 
@@ -14,7 +14,7 @@ that it holds when events are rendered on several threads at once, 0004 a font's
 taken again by the thread that holds it, 0005 the blur with NEON on 32-bit ARM, 0006 a font's lock
 destroyed once, 0007 more of what may be kept for finished lines, 0008 letters drawn with NEON on
 32-bit ARM, 0009 its blurs in fewer passes and less memory, 0010 events that stand still not
-rendered again, 0011 nothing made that nobody sees.
+rendered again, 0011 nothing made that nobody sees, 0012 libass's own fixes since 0001.
 
 Checks:
   1. On 32-bit ARM (the TV's processor, where a 64-bit division is a call into the compiler's
@@ -57,10 +57,17 @@ Checks:
      first moment, though nothing of it shows yet: mpv renders that moment ahead of time. (Left out as
      what nobody sees, the first picture of a line that fades in had its whole blur to do, and at the
      TV's speed came a picture late: Call of the Night S01E02, 18:11.)
+ 14. libass/0012: an underline goes on in one piece under a letter another font had to stand in for
+     (a font made here, with an underline of its own far lower and three times as thick).
+ 15. libass/0012: a drawing is drawn with no font to be had.
+ 16. libass/0012: made-up scripts, and one with numbers far past what a whole number holds in every
+     place one can stand, rendered by a libass built with the compiler's own checks (memory, and
+     arithmetic that has no meaning in C): they say nothing.
 Exit status 0 = all passed.
 """
 import os
 import re
+import struct
 import subprocess
 import sys
 
@@ -194,6 +201,62 @@ def wide(path):
     """A blurred line some fifteen times as wide as the screen, of which the middle shows."""
     with open(path, "w", encoding="utf-8") as f:
         f.write(HEAD + "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\q2\\an5\\pos(640,360)\\blur4\\fs300}%s\n" % ("wide " * 26))
+
+
+def another_underline(folder):
+    """A folder of two fonts: DejaVu Serif, and DejaVu Sans with an underline much lower and thicker."""
+    os.makedirs(folder, exist_ok=True)
+    at = "/usr/share/fonts/truetype/dejavu/"
+    with open(at + "DejaVuSerif.ttf", "rb") as f, open(os.path.join(folder, "serif.ttf"), "wb") as g:
+        g.write(f.read())
+    with open(at + "DejaVuSans.ttf", "rb") as f:
+        font = bytearray(f.read())
+    for k in range(struct.unpack(">H", font[4:6])[0]):
+        tag, _, offset, _ = struct.unpack(">4sIII", font[12 + 16 * k:28 + 16 * k])
+        if tag == b"post":
+            font[offset + 8:offset + 12] = struct.pack(">hh", -500, 270)
+    with open(os.path.join(folder, "sans.ttf"), "wb") as f:
+        f.write(font)
+    conf = os.path.join(folder, "fonts.conf")
+    with open(conf, "w", encoding="utf-8") as f:
+        f.write('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig><dir>%s</dir>'
+                "<cachedir>%s/cache</cachedir></fontconfig>" % (folder, folder))
+    return conf
+
+
+def huge(path):
+    """Numbers far past 32 bits (and past what a double's whole part may be turned into) wherever one can stand."""
+    n = "99999999999999999999"
+    texts = ["{\\k%s}a{\\kf%s}b{\\ko%s}c" % (n, n, n), "{\\kf2147483647\\fsp2147483647}karaoke{\\kf2147483647}{\\k-2147483648}far",
+             "{\\b2147483647}weight{\\b-2147483648}none", "{\\pos(%s,-%s)}away" % (n, n), "{\\fsp%s}space out" % n,
+             "{\\fax%s\\fay%s}sheared" % (n, n), "{\\frz%s\\frx%s\\org(%s,%s)}turned" % (n, n, n, n), "{\\pbo%s\\p1}m 0 0 l %s 0 %s %s{\\p0}x" % (n, n, n, n),
+             "{\\bord%s\\shad%s\\blur%s\\be%s}wide" % (n, n, n, n), "{\\fs%s}large" % n, "{\\fscx%s\\fscy%s}large" % (n, n),
+             "{\\move(%s,0,-%s,%s,0,%s)}moves" % (n, n, n, n), "{\\u1\\s1\\fay2147483647}line \u2603 through"]
+    effects = ["", "Banner;%s;0;%s" % (n, n), "Banner;-2147483648;1;0", "Scroll up;%s;-%s;%s" % (n, n, n), "Scroll down;0;0;2147483647",
+               "Banner;0.0000000001", "Scroll up;0;100;-2147483648"]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(HEAD + "".join("Dialogue: 0,0:00:0%d.00,0:00:0%d.40,Default,,0,0,0,%s,%s\n" % (k // 2 % 9, k // 2 % 9, effects[k % len(effects)], text)
+                               for k, text in enumerate(texts * 3)))
+
+
+def watched(which):
+    """libass-random and libass-check against that folder's libass, all of it built with the compiler's checks."""
+    src = os.path.join(W, which)
+    b, prefix = os.path.join(src, "build-watched"), os.path.join(W, "prefix-watched-" + which)
+    flags = "-fsanitize=address,undefined -fno-omit-frame-pointer"
+    made = sh("cd %s && meson setup %s --buildtype=debugoptimized --default-library=static --prefix=%s -Dasm=disabled -Db_lundef=false "
+              "-Db_sanitize=address,undefined -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled && "
+              "ninja -C %s install" % (src, b, prefix, b))
+    if made.returncode:
+        raise RuntimeError("libass (%s, watched) did not build: %s" % (which, (made.stdout + made.stderr)[-600:]))
+    pkg = "$(PKG_CONFIG_PATH=%s/lib/x86_64-linux-gnu/pkgconfig pkg-config --cflags --libs --static libass) -lm" % prefix
+    exes = [os.path.join(W, "watched-" + n) for n in ("random", "check")]
+    made = sh("gcc -g -O1 -D_GNU_SOURCE %s -o %s /h/libass-random.c %s && gcc -g -O1 -D_GNU_SOURCE %s %s "
+              "-Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy,--wrap=ass_gaussian_blur,--wrap=ass_shaper_shape,--wrap=ass_aligned_alloc "
+              "-o %s /h/libass-check.c -I%s/libass -I%s %s" % (flags, exes[0], pkg, flags, signature(src), exes[1], src, b, pkg))
+    if made.returncode:
+        raise RuntimeError("the watched checks did not build: %s" % made.stderr[-600:])
+    return exes
 
 
 def random_scripts(which, prefix):
@@ -419,6 +482,41 @@ def main():
     said, (frames, images, _, _, most) = work("wide", wide)
     result("of a line many times as wide as the screen only what shows is put together",
            images > 0 and most < 2 * 1280 * 720, said)
+
+    under = os.path.join(W, "underline.ass")
+    with open(under, "w", encoding="utf-8") as f:
+        # (aleph and shin: letters that stand on the line, and that DejaVu Serif has not)
+        f.write(HEAD.replace("Style: Default,DejaVu Sans,", "Style: Default,DejaVu Serif,") +
+                "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an5\\pos(640,300)\\fs96\\u1\\bord0\\shad0}nn \u05d0\u05e9 nn\n")
+    r = sh("%s line %s 1280 720" % (after, under), env=dict(os.environ, FONTCONFIG_FILE=another_underline(os.path.join(W, "two-fonts"))))
+    m = re.search(r"(\d+) columns, (\d+) with no ink; the lowest ink at rows (\d+) to (\d+)", r.stdout)
+    result("an underline goes on in one piece under letters of a font that stands in",
+           m is not None and int(m.group(1)) > 200 and m.group(2) == "0" and m.group(3) == m.group(4), r.stdout.strip() or r.stderr[-200:])
+
+    drawn = os.path.join(W, "drawing.ass")
+    with open(drawn, "w", encoding="utf-8") as f:
+        f.write(HEAD + "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an7\\pos(100,100)\\p1}m 0 0 l 200 0 200 200 0 200\n")
+    r = sh("%s nofont %s 1280 720 24" % (after, drawn))
+    m = re.search(r"(\d+) images", r.stdout)
+    result("a drawing is drawn with no font to be had", r.returncode == 0 and m is not None and int(m.group(1)) >= 48, r.stdout.strip() or r.stderr[-200:])
+
+    name = "the compiler's checks of memory and arithmetic find nothing"
+    try:
+        chance, frames_of = watched("libass")
+        far = os.path.join(W, "huge.ass")
+        huge(far)
+        env = dict(os.environ, ASAN_OPTIONS="detect_leaks=1", UBSAN_OPTIONS="print_stacktrace=0")
+        said, drawn_in_all = [], 0
+        for what in ("%s frames %s 640 360 10 1" % (frames_of, far), "%s frames %s 640 360 10 4" % (frames_of, far),
+                     "%s nofont %s 640 360 10" % (frames_of, far), "%s 201 6 3 20" % chance, "%s 301 4 3 20 4" % chance):
+            r = sh(what, env=env, timeout=1200)
+            bad = [s for s in r.stderr.splitlines() if "runtime error" in s or "ERROR: " in s]
+            if r.returncode or bad:
+                said.append("%s ended with %d: %s" % (" ".join(what.split()[1:]), r.returncode, " | ".join(bad[:3]) or r.stderr[-200:]))
+            drawn_in_all += len(r.stdout.splitlines())
+        result(name, not said and drawn_in_all > 500, "; ".join(said)[:900] or "%d lines of pictures, nothing found" % drawn_in_all)
+    except (RuntimeError, subprocess.TimeoutExpired) as e:
+        result(name, False, str(e)[-600:])
 
     print("all passed" if not failures else "FAILED")
     return 1 if failures else 0

@@ -25,6 +25,9 @@
 //   libass-check work <script.ass> <w> <h> <fps>
 //                          what rendering a script takes: how many events were laid out, how many
 //                          bitmaps blurred, and the largest piece of memory asked for at once
+//   libass-check line <script.ass> <w> <h>
+//                          the first frame of a script of one underlined text: how low its ink
+//                          reaches in each column, from its first to its last
 #include "config.h"
 #include "ass_compat.h"
 
@@ -410,8 +413,52 @@ static int work_mode(const char *script, int w, int h, double fps)
     return 0;
 }
 
+// ---- an underline
+
+static int line_mode(const char *script, int w, int h)
+{
+    ASS_Library *lib = ass_library_init();
+    ass_set_message_cb(lib, quiet, NULL);
+    ASS_Renderer *r = renderer(lib, 1);
+    ass_set_frame_size(r, w, h);
+    ass_set_storage_size(r, w, h);
+    ass_set_fonts(r, NULL, "sans-serif", ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
+    ASS_Track *t = ass_read_file(lib, (char *)script, NULL);
+    int *lowest = malloc(w * sizeof(*lowest));
+    if (!t || !lowest)
+        return 2;
+    for (int x = 0; x < w; x++)
+        lowest[x] = -1;
+    for (ASS_Image *i = ass_render_frame(r, t, 0, NULL); i; i = i->next)
+        for (int y = 0; y < i->h; y++)
+            for (int x = 0; x < i->w; x++)
+                if (i->bitmap[y * i->stride + x] >= 128 && i->dst_x + x >= 0 && i->dst_x + x < w)
+                    lowest[i->dst_x + x] = FFMAX(lowest[i->dst_x + x], i->dst_y + y);
+    int first = 0, last = w - 1, from = INT_MAX, to = -1, bare = 0;
+    while (first < w && lowest[first] < 0)
+        first++;
+    while (last > first && lowest[last] < 0)
+        last--;
+    for (int x = first; x <= last; x++) {
+        if (lowest[x] < 0) {
+            bare++;
+            continue;
+        }
+        from = FFMIN(from, lowest[x]);
+        to = FFMAX(to, lowest[x]);
+    }
+    printf("%d columns, %d with no ink; the lowest ink at rows %d to %d\n", last - first + 1, bare, from, to);
+    free(lowest);
+    ass_free_track(t);
+    ass_renderer_done(r);
+    ass_library_done(lib);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[1], "line"))
+        return line_mode(argv[2], atoi(argv[3]), atoi(argv[4]));
     if (argc == 2 && !strcmp(argv[1], "numbers"))
         return numbers_mode();
     if (argc == 6 && !strcmp(argv[1], "work"))
@@ -426,6 +473,6 @@ int main(int argc, char **argv)
         return scroll_mode(argv[2], atoi(argv[3]), atoi(argv[4]), atof(argv[5]), atoi(argv[6]));
     fprintf(stderr, "usage: libass-check numbers | frames <script.ass> <w> <h> <fps> [threads] | "
                     "range <script.ass> <w> <h> <fps> <threads> | nofont <script.ass> <w> <h> <fps> | "
-                    "scroll <script.ass> <w> <h> <fps> <MB> | work <script.ass> <w> <h> <fps>\n");
+                    "scroll <script.ass> <w> <h> <fps> <MB> | work <script.ass> <w> <h> <fps> | line <script.ass> <w> <h>\n");
     return 2;
 }

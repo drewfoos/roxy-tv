@@ -458,11 +458,20 @@ class LibmpvPatchTest {
             abis.filter { bytes("jni/$it/libmpv.so").has("times only what the screen shows of a large line was made") })
     }
 
+    // libass/0012 (2026-12-28): libass's own twenty fixes since 0001. The one that shows: an
+    // underline goes on in one piece under a letter another font stood in for. Checked by
+    // run.sh subhash (14 to 16).
+    @Test fun libassIsAsNewAsItsOwnFixes() {
+        assertEquals("libmpv.so names the commit", abis,
+            abis.filter { bytes("jni/$it/libmpv.so").has("With libass's own fixes up to 09cf8a21") })
+    }
+
     // mpv hands libass's own "verbose" lines on as "trace" ones, which the app's log never has: a
     // patch's words meant for it are said as information (p18's about NEON could not be read there).
     @Test fun whatThePatchedLibassSaysReachesTheVerboseLog() {
         for (name in listOf("0005-blur-with-neon-on-32-bit-arm.patch", "0007-more-room-for-finished-lines.patch",
-            "0010-events-that-stand-still-are-kept.patch", "0011-nothing-made-that-nobody-sees.patch")) {
+            "0010-events-that-stand-still-are-kept.patch", "0011-nothing-made-that-nobody-sees.patch",
+            "0012-upstreams-fixes-up-to-09cf8a21.patch")) {
             val said = File("../tools/libmpv-patches/libass/$name").readLines().filter { it.startsWith("+") && "ass_msg(" in it }
             assertTrue(name, said.isNotEmpty() && said.all { "MSGL_INFO" in it })
         }
@@ -562,6 +571,7 @@ class LibmpvPatchTest {
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
             "0007-more-room-for-finished-lines.patch", "0008-letters-drawn-with-neon-on-32-bit-arm.patch",
             "0009-blurs-in-fewer-passes-on-32-bit-arm.patch", "0010-events-that-stand-still-are-kept.patch",
-            "0011-nothing-made-that-nobody-sees.patch", "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
+            "0011-nothing-made-that-nobody-sees.patch", "0012-upstreams-fixes-up-to-09cf8a21.patch",
+            "0016-tls-verify-on-android.patch", "0003-tls-mbedtls-the-systems-certificates.patch"), patches)
     }
 }

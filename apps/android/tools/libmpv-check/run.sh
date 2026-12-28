@@ -50,7 +50,7 @@
 #                                          GPU's texture limit is drawn so; the GPU's texture
 #                                          for a large frame is let go at a new file
 #                                          (subs-flat-check.py)
-#   tools/libmpv-check/run.sh subhash      libass/0001-0011 against the 0.17.5 release: on 32-bit
+#   tools/libmpv-check/run.sh subhash      libass/0001-0012 against the 0.17.5 release: on 32-bit
 #                                          ARM (the NDK's compiler) the cache asks for no 64-bit
 #                                          division and the tag reader for no strtoll(); numbers
 #                                          are read and a script is rendered as 0.17.5 does, on
@@ -64,8 +64,10 @@
 #                                          all a player may do to them between the pictures, are
 #                                          rendered as without 0008-0011 (libass-random.c); lines
 #                                          that stand are laid out once, and what nobody sees is
-#                                          not made, but what begins to appear is
-#                                          (libass-check.py, libass-check.c,
+#                                          not made, but what begins to appear is; an underline
+#                                          under letters of two fonts is one piece, a drawing
+#                                          needs no font, and the compiler's checks of memory
+#                                          and sums find nothing (libass-check.py, libass-check.c,
 #                                          libass-blur-check.c)
 #   tools/libmpv-check/run.sh wrapper      wrapper.patch: the JNI wrapper's event thread against a
 #                                          stand-in JNIEnv that keeps JNI's rule for exceptions
@@ -289,7 +291,7 @@ if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subhash ]; then
-  echo "== libass/0001-0011: upstream since 0.17.5, the threads, the static range per event, the font lock, 32-bit ARM, what is kept, what is not made"
+  echo "== libass/0001-0012: upstream since 0.17.5, the threads, the static range per event, the font lock, 32-bit ARM, what is kept, what is not made"
   # (Docker's filter of system calls refuses the question Android's C library asks the kernel at a
   # program's start, "personality", as qemu-arm hands it on: off for this container, which has no
   # network and no privileges.)

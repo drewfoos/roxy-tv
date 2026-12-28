@@ -1,0 +1,668 @@
+libass's own fixes since 0001 (Roxy; see build-libmpv.md).
+
+Twenty commits of libass's master, 580dbad to 09cf8a21 (2026-12-27; the one left out is about its
+testing alone), put on top of 0001 to 0011 by hand where those had changed the same lines:
+
+- an underline or a line through a word goes on in one piece under a letter that another font
+  had to stand in for: it takes its place and its thickness from the style's own font. It
+  jumped, or got thicker, under each such letter. This is the only change to a picture.
+- a drawing is drawn although no font at all can be had.
+- memory: the list of brackets grew by another list's size (written past its end once the
+  setting was turned on late), a list's size counted before its memory was there, a name let go
+  twice, a font read short said to be whole.
+- numbers past what a whole number holds (karaoke, Banner and Scroll, a font's weight, places)
+  wrap or stop at an end as written, not as the compiler likes. Three sums of that kind that
+  master still has (a karaoke word's start, a drawing's baseline, a picture's far edges) are
+  written so here too; what they give is what they gave.
+
+What libass says when a renderer is made names the commit it is as new as.
+
+diff --git a/libass/ass_coretext.c b/libass/ass_coretext.c
+index afb7325..da8bf07 100644
+--- a/libass/ass_coretext.c
++++ b/libass/ass_coretext.c
+@@ -57,9 +57,18 @@ static char *cfstr2buf(CFStringRef string)
+     } else {
+         size_t len = CFStringGetLength(string);
+         CFIndex buf_len = CFStringGetMaximumSizeForEncoding(len, encoding);
++        if (buf_len < 0)
++            return NULL;
++        // CFStringGetMaximumSizeForEncoding excludes the terminating NUL,
++        // which must still fit into the buffer given to CFStringGetCString
++        buf_len++;
+         char *buf = malloc(buf_len);
+-        if (buf)
+-            CFStringGetCString(string, buf, buf_len, encoding);
++        if (!buf)
++            return NULL;
++        if (!CFStringGetCString(string, buf, buf_len, encoding)) {
++            free(buf);
++            return NULL;
++        }
+         return buf;
+     }
+ }
+diff --git a/libass/ass_directwrite.c b/libass/ass_directwrite.c
+index 6d92767..9006c7e 100644
+--- a/libass/ass_directwrite.c
++++ b/libass/ass_directwrite.c
+@@ -143,6 +143,7 @@ static HRESULT STDMETHODCALLTYPE FallbackLogTextRenderer_DrawGlyphRun(
+ 
+     hr = IDWriteFontCollection_GetFontFromFontFace(font_coll, glyphRun->fontFace,
+                                                    font);
++    IDWriteFontCollection_Release(font_coll);
+     if (FAILED(hr))
+         return E_FAIL;
+ 
+@@ -313,6 +314,7 @@ static bool init_font_private_stream(FontPrivate *priv)
+     }
+ 
+     hr = IDWriteFontFileLoader_CreateStreamFromKey(loader, refKey, keySize, &stream);
++    IDWriteFontFileLoader_Release(loader);
+     if (FAILED(hr) || !stream) {
+         IDWriteFontFile_Release(file);
+         return false;
+diff --git a/libass/ass_font.c b/libass/ass_font.c
+index 1f05342..4f40e39 100644
+--- a/libass/ass_font.c
++++ b/libass/ass_font.c
+@@ -442,8 +442,10 @@ read_stream_font(FT_Stream stream, unsigned long offset, unsigned char *buffer,
+ {
+     ASS_FontStream *font = (ASS_FontStream *)stream->descriptor.pointer;
+ 
+-    font->func(font->priv, buffer, offset, count);
+-    return count;
++    // FreeType passes count == 0 to seek; zero signals success there
++    if (!count)
++        return 0;
++    return font->func(font->priv, buffer, offset, count);
+ }
+ 
+ static void
+@@ -959,9 +961,9 @@ void ass_font_unlock(ASS_Font *font)
+  * \brief Convert glyph into ASS_Outline according to decoration flags
+  **/
+ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
+-                           FT_Face face, unsigned flags)
++                           FT_Face face, FT_Face primary_face, unsigned flags)
+ {
+-    int32_t y_scale = face->size->metrics.y_scale;
++    int32_t y_scale = primary_face->size->metrics.y_scale;
+     int32_t adv = face->glyph->advance.x;
+     if (flags & DECO_ROTATE)
+         adv = d16_to_d6(face->glyph->linearVertAdvance);
+@@ -970,7 +972,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
+     int n_lines = 0;
+     int32_t line_y[2][2];
+     if (adv > 0 && (flags & DECO_UNDERLINE)) {
+-        TT_Postscript *ps = FT_Get_Sfnt_Table(face, ft_sfnt_post);
++        TT_Postscript *ps = FT_Get_Sfnt_Table(primary_face, ft_sfnt_post);
+         if (ps && ps->underlinePosition <= 0 && ps->underlineThickness > 0) {
+             int64_t pos  = ((int64_t) ps->underlinePosition  * y_scale + 0x8000) >> 16;
+             int64_t size = ((int64_t) ps->underlineThickness * y_scale + 0x8000) >> 16;
+@@ -983,7 +985,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
+         }
+     }
+     if (adv > 0 && (flags & DECO_STRIKETHROUGH)) {
+-        TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
++        TT_OS2 *os2 = FT_Get_Sfnt_Table(primary_face, FT_SFNT_OS2);
+         if (os2 && os2->yStrikeoutPosition >= 0 && os2->yStrikeoutSize > 0) {
+             int64_t pos  = ((int64_t) os2->yStrikeoutPosition * y_scale + 0x8000) >> 16;
+             int64_t size = ((int64_t) os2->yStrikeoutSize     * y_scale + 0x8000) >> 16;
+@@ -1015,7 +1017,7 @@ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
+         TT_OS2 *os2 = FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+         int64_t desc = 0;
+         if (os2) {
+-            desc = ((int64_t) os2->sTypoDescender * y_scale + 0x8000) >> 16;
++            desc = ((int64_t) os2->sTypoDescender * face->size->metrics.y_scale + 0x8000) >> 16;
+             if (llabs(desc) > 2 * OUTLINE_MAX)
+                 goto fail;
+         }
+diff --git a/libass/ass_font.h b/libass/ass_font.h
+index 9dad56d..49c18e4 100644
+--- a/libass/ass_font.h
++++ b/libass/ass_font.h
+@@ -95,7 +95,7 @@ void ass_font_lock(ASS_Font *font);
+ void ass_font_unlock(ASS_Font *font);
+ 
+ bool ass_get_glyph_outline(ASS_Outline *outline, int32_t *advance,
+-                           FT_Face face, unsigned flags);
++                           FT_Face face, FT_Face primary_face, unsigned flags);
+ 
+ FT_Face ass_face_open(ASS_Library *lib, FT_Library ftlib, const char *path,
+                       const char *postscript_name, int index);
+diff --git a/libass/ass_fontselect.c b/libass/ass_fontselect.c
+index b688a0c..c69db3d 100644
+--- a/libass/ass_fontselect.c
++++ b/libass/ass_fontselect.c
+@@ -350,6 +350,7 @@ error:
+ 
+     info->families = info->fullnames = NULL;
+     info->n_family = info->n_fullname = 0;
++    info->postscript_name = NULL;
+ 
+     return false;
+ }
+@@ -453,9 +454,12 @@ ass_font_provider_add_font(ASS_FontProvider *provider,
+ 
+     // check size
+     if (selector->n_font >= selector->alloc_font) {
+-        selector->alloc_font = FFMAX(1, 2 * selector->alloc_font);
+-        selector->font_infos = realloc(selector->font_infos,
+-                selector->alloc_font * sizeof(ASS_FontInfo));
++        if (selector->alloc_font > INT_MAX / 2)
++            goto error;
++        int alloc_font = FFMAX(1, 2 * selector->alloc_font);
++        if (!ASS_REALLOC_ARRAY(selector->font_infos, alloc_font))
++            goto error;
++        selector->alloc_font = alloc_font;
+     }
+ 
+     // copy over metadata
+diff --git a/libass/ass_parse.c b/libass/ass_parse.c
+index eb917e9..39219fc 100644
+--- a/libass/ass_parse.c
++++ b/libass/ass_parse.c
+@@ -102,7 +102,8 @@ void ass_update_font(RenderContext *state)
+         val = 700;               // bold
+     else if (val <= 0)
+         val = 400;               // normal
+-    desc.bold = val;
++    // Allow weights beyond the 16-bit OS/2 range for faux bold, but avoid overflow.
++    desc.bold = FFMIN(val, 100000);
+ 
+     val = state->italic;
+     if (val == 1)
+@@ -114,17 +115,6 @@ void ass_update_font(RenderContext *state)
+     state->font = ass_font_new(state, &desc);
+ }
+ 
+-/**
+- * \brief Convert double to int32_t without UB
+- * on out-of-range values; match x86 behavior
+- */
+-static inline int32_t dtoi32(double val)
+-{
+-    if (ass_isnan(val) || val <= INT32_MIN || val >= INT32_MAX + 1LL)
+-        return INT32_MIN;
+-    return val;
+-}
+-
+ static double calc_anim(double new, double old, double pwr)
+ {
+    return (1 - pwr) * old + new * pwr;
+@@ -993,7 +983,7 @@ void ass_apply_transition_effects(RenderContext *state)
+         // but must temporarily convert to storage-relative and truncate and take the
+         // maxuimum there, before converting back.
+         double scale_x = ((double) layout_res.x) / render_priv->track->PlayResX;
+-        delay = ((int) FFMAX(delay / scale_x, 1)) * scale_x;
++        delay = dtoi32(FFMAX(delay / scale_x, 1)) * scale_x;
+         state->scroll_shift =
+             (render_priv->time - event->Start) / delay;
+         ass_event_moves(state);
+@@ -1024,7 +1014,7 @@ void ass_apply_transition_effects(RenderContext *state)
+         delay = v[2];
+         // See explanation for Banner
+         double scale_y = ((double) layout_res.y) / render_priv->track->PlayResY;
+-        delay = ((int) FFMAX(delay / scale_y, 1)) * scale_y;
++        delay = dtoi32(FFMAX(delay / scale_y, 1)) * scale_y;
+         state->scroll_shift =
+             (render_priv->time - event->Start) / delay;
+         ass_event_moves(state);
+@@ -1094,7 +1084,7 @@ void ass_process_karaoke_effects(RenderContext *state)
+         if (start->reset_effect)
+             timing = 0;
+ 
+-        long long tm_start = timing + start->effect_skip_timing;
++        long long tm_start = (int32_t) ((uint32_t) timing + (uint32_t) start->effect_skip_timing);
+         long long tm_end = tm_start + start->effect_timing;
+         timing = !has_reset * tm_end + skip_timing;
+         skip_timing = 0;
+@@ -1118,7 +1108,7 @@ void ass_process_karaoke_effects(RenderContext *state)
+                 --last_visible;
+ 
+             int x_start = first_visible->pos.x;
+-            int x_end = last_visible->pos.x + last_visible->advance.x;
++            int x_end = last_visible->pos.x + (uint32_t) last_visible->advance.x;
+             double dt = (double) (tm_current - tm_start) / (tm_end - tm_start);
+             double frz = fmod(start->frz, 360);
+             if (frz > 90 && frz < 270) {
+@@ -1130,12 +1120,12 @@ void ass_process_karaoke_effects(RenderContext *state)
+                     info->c[1] = tmp;
+                 }
+             }
+-            x = x_start + ass_lrint((x_end - x_start) * dt);
++            x = x_start + (uint32_t) ass_lrint(((double) x_end - x_start) * dt);
+         }
+ 
+         for (GlyphInfo *info = start; info < end; info++) {
+             info->effect_type = effect_type;
+-            info->effect_timing = x - info->pos.x;
++            info->effect_timing = x - (uint32_t) info->pos.x;
+         }
+     }
+ }
+diff --git a/libass/ass_render.c b/libass/ass_render.c
+index 90765b3..7239c5d 100644
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -123,6 +123,7 @@ ASS_Renderer *ass_renderer_init(ASS_Library *library)
+ 
+     ass_msg(library, MSGL_INFO, "libass API version: 0x%X", LIBASS_VERSION);
+     ass_msg(library, MSGL_INFO, "libass source: %s", CONFIG_SOURCEVERSION);
++    ass_msg(library, MSGL_INFO, "With libass's own fixes up to 09cf8a21");
+ 
+     error = FT_Init_FreeType(&ft);
+     if (error) {
+@@ -311,7 +312,7 @@ void ass_renderer_done(ASS_Renderer *render_priv)
+  */
+ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
+                                  int bitmap_h, int stride, int dst_x,
+-                                 int dst_y, uint32_t color,
++                                 int dst_y, uint32_t color, unsigned type,
+                                  CompositeHashValue *source)
+ {
+     ASS_ImagePriv *img = malloc(sizeof(ASS_ImagePriv));
+@@ -329,6 +330,7 @@ static ASS_Image *my_draw_bitmap(unsigned char *bitmap, int bitmap_w,
+     img->result.dst_x = dst_x;
+     img->result.dst_y = dst_y;
+     img->result.cache_id = source ? source->id : 0;
++    img->result.type = type;
+ 
+     img->source = source;
+     ass_cache_inc_ref(source);
+@@ -493,9 +495,8 @@ static ASS_Image **render_glyph_i(RenderContext *state,
+             if (lbrk > r[j].x1) lbrk = r[j].x1;
+             img = my_draw_bitmap(bm->buffer + r[j].y0 * bm->stride + r[j].x0,
+                                  lbrk - r[j].x0, r[j].y1 - r[j].y0, bm->stride,
+-                                 dst_x + r[j].x0, dst_y + r[j].y0, color, source);
++                                 dst_x + r[j].x0, dst_y + r[j].y0, color, type, source);
+             if (!img) break;
+-            img->type = type;
+             *tail = img;
+             tail = &img->next;
+         }
+@@ -503,9 +504,8 @@ static ASS_Image **render_glyph_i(RenderContext *state,
+             if (lbrk < r[j].x0) lbrk = r[j].x0;
+             img = my_draw_bitmap(bm->buffer + r[j].y0 * bm->stride + lbrk,
+                                  r[j].x1 - lbrk, r[j].y1 - r[j].y0, bm->stride,
+-                                 dst_x + lbrk, dst_y + r[j].y0, color2, source);
++                                 dst_x + lbrk, dst_y + r[j].y0, color2, type, source);
+             if (!img) break;
+-            img->type = type;
+             *tail = img;
+             tail = &img->next;
+         }
+@@ -580,9 +580,8 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
+             brk = b_x1;
+         img = my_draw_bitmap(bm->buffer + bm->stride * b_y0 + b_x0,
+                              brk - b_x0, b_y1 - b_y0, bm->stride,
+-                             dst_x + b_x0, dst_y + b_y0, color, source);
++                             dst_x + b_x0, dst_y + b_y0, color, type, source);
+         if (!img) return tail;
+-        img->type = type;
+         *tail = img;
+         tail = &img->next;
+     }
+@@ -591,9 +590,8 @@ render_glyph(RenderContext *state, Bitmap *bm, int dst_x, int dst_y,
+             brk = b_x0;
+         img = my_draw_bitmap(bm->buffer + bm->stride * b_y0 + brk,
+                              b_x1 - brk, b_y1 - b_y0, bm->stride,
+-                             dst_x + brk, dst_y + b_y0, color2, source);
++                             dst_x + brk, dst_y + b_y0, color2, type, source);
+         if (!img) return tail;
+-        img->type = type;
+         *tail = img;
+         tail = &img->next;
+     }
+@@ -1298,8 +1296,8 @@ get_outline_glyph(RenderContext *state, GlyphInfo *info)
+         double w = scale_base > 0 ? (1.0 / scale_base) : 0;
+         scale.x = info->scale_x * w * state->screen_scale_x / priv->par_scale_x;
+         scale.y = info->scale_y * w * state->screen_scale_y;
+-        desc = 64 * info->drawing_pbo;
+-        asc = val->asc - desc;
++        desc = lshiftwrapi(info->drawing_pbo, 6);
++        asc = (int32_t) ((uint32_t) val->asc - (uint32_t) desc);
+ 
+         offset.y = -asc * scale.y;
+     } else {
+@@ -1352,15 +1350,19 @@ size_t ass_outline_construct(void *key, void *value, void *priv)
+         {
+             GlyphHashKey *k = &outline_key->u.glyph;
+             ass_font_lock(k->font);
+-            ass_face_set_size(k->font->faces[k->face_index], k->size);
++            FT_Face face = k->font->faces[k->face_index];
++            FT_Face primary_face = k->font->faces[0];
++            // Keep underlines and strikethroughs continuous across fallback glyphs.
++            if (face != primary_face && (k->flags & (DECO_UNDERLINE | DECO_STRIKETHROUGH)))
++                ass_face_set_size(primary_face, k->size);
++            ass_face_set_size(face, k->size);
+             if (!ass_font_get_glyph(k->font, k->face_index, k->glyph_index,
+                                     render_priv->settings.hinting)) {
+                 ass_font_unlock(k->font);
+                 return 1;
+             }
+             if (!ass_get_glyph_outline(&v->outline[0], &v->advance,
+-                                       k->font->faces[k->face_index],
+-                                       k->flags)) {
++                                       face, primary_face, k->flags)) {
+                 ass_font_unlock(k->font);
+                 return 1;
+             }
+@@ -1479,7 +1481,7 @@ static void calc_transform_matrix(RenderContext *state,
+ 
+     double scale_x = dist * render_priv->par_scale_x;
+     double offs_x = info->pos.x - info->shift.x * render_priv->par_scale_x;
+-    double offs_y = info->pos.y - info->shift.y;
++    double offs_y = (double) info->pos.y - info->shift.y;
+     for (int i = 0; i < 3; i++) {
+         m[0][i] = z4[i] * offs_x + x4[i] * scale_x;
+         m[1][i] = z4[i] * offs_y + y3[i] * dist;
+@@ -1542,8 +1544,8 @@ get_bitmap_glyph(RenderContext *state, GlyphInfo *info,
+                 render_priv->par_scale_x,
+             64 * info->border_y * state->border_scale_y,
+         };
+-        double width = info->hspacing_scaled + info->advance.x;
+-        double height = info->asc + info->desc;
++        double width = (double) info->hspacing_scaled + info->advance.x;
++        double height = (double) info->asc + info->desc;
+ 
+         ASS_DVector orig_scale;
+         orig_scale.x = info->scale_x * info->scale_fix;
+@@ -1863,8 +1865,8 @@ wrap_lines_naive(RenderContext *state, double max_text_width, char *unibrks)
+     for (int i = 0; i < text_info->length; ++i) {
+         GlyphInfo *cur = text_info->glyphs + i;
+         int break_at = -1;
+-        double s_offset = d6_to_double(s1->bbox.x_min + s1->pos.x);
+-        double len = d6_to_double(cur->bbox.x_max + cur->pos.x) - s_offset;
++        double s_offset = d6_to_double(s1->bbox.x_min) + d6_to_double(s1->pos.x);
++        double len = d6_to_double(cur->bbox.x_max) + d6_to_double(cur->pos.x) - s_offset;
+ 
+         if (FORCEBREAK(cur->symbol, i)) {
+             break_type = 2;
+@@ -1890,8 +1892,9 @@ wrap_lines_naive(RenderContext *state, double max_text_width, char *unibrks)
+                 // Try to raise the maximum number of lines
+                 bool success = false;
+                 if (text_info->max_lines <= INT_MAX / 2) {
+-                    text_info->max_lines *= 2;
+-                    success = ASS_REALLOC_ARRAY(text_info->lines, text_info->max_lines);
++                    success = ASS_REALLOC_ARRAY(text_info->lines, 2 * text_info->max_lines);
++                    if (success)
++                        text_info->max_lines *= 2;
+                 }
+                 // If realloc fails it's screwed and due to error-info not propagating (FIXME),
+                 // the best we can do is to avoid UB by discarding the previous break
+@@ -1972,18 +1975,14 @@ wrap_lines_rebalance(RenderContext *state, double max_text_width, char *unibrks)
+ 
+                     GlyphInfo *e2 = rewind_trailing_spaces(s2, s3);
+ 
+-                    l1 = d6_to_double(
+-                        (e1_old->bbox.x_max + e1_old->pos.x) -
+-                        (s1->bbox.x_min + s1->pos.x));
+-                    l2 = d6_to_double(
+-                        (e2->bbox.x_max + e2->pos.x) -
+-                        (s2->bbox.x_min + s2->pos.x));
+-                    l1_new = d6_to_double(
+-                        (e1->bbox.x_max + e1->pos.x) -
+-                        (s1->bbox.x_min + s1->pos.x));
+-                    l2_new = d6_to_double(
+-                        (e2->bbox.x_max + e2->pos.x) -
+-                        (w->bbox.x_min + w->pos.x));
++                    l1 = d6_to_double(e1_old->bbox.x_max) + d6_to_double(e1_old->pos.x) -
++                         d6_to_double(s1->bbox.x_min) - d6_to_double(s1->pos.x);
++                    l2 = d6_to_double(e2->bbox.x_max) + d6_to_double(e2->pos.x) -
++                         d6_to_double(s2->bbox.x_min) - d6_to_double(s2->pos.x);
++                    l1_new = d6_to_double(e1->bbox.x_max) + d6_to_double(e1->pos.x) -
++                             d6_to_double(s1->bbox.x_min) - d6_to_double(s1->pos.x);
++                    l2_new = d6_to_double(e2->bbox.x_max) + d6_to_double(e2->pos.x) -
++                             d6_to_double(w->bbox.x_min) - d6_to_double(w->pos.x);
+ 
+                     if (DIFF(l1_new, l2_new) < DIFF(l1, l2)) {
+                         w->linebreak = 1;
+@@ -2206,7 +2205,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
+             break;
+ 
+         // face could have been changed in get_next_char
+-        if (!state->font)
++        if (!state->font && !drawing_text.str)
+             goto fail;
+ 
+         if (text_info->length >= text_info->max_glyphs) {
+@@ -2260,7 +2259,7 @@ static bool parse_events(RenderContext *state, ASS_Event *event)
+         info->bold = state->bold;
+         info->italic = state->italic;
+         info->flags = state->flags;
+-        if (info->font->desc.vertical && code >= VERTICAL_LOWER_BOUND)
++        if (info->font && info->font->desc.vertical && code >= VERTICAL_LOWER_BOUND)
+             info->flags |= DECO_ROTATE;
+         info->frx = state->frx;
+         info->fry = state->fry;
+@@ -2320,7 +2319,7 @@ static void retrieve_glyphs(RenderContext *state)
+         }
+ 
+         // add horizontal letter spacing
+-        info->cluster_advance.x += info->hspacing_scaled;
++        info->cluster_advance.x += (uint32_t) info->hspacing_scaled;
+     }
+ }
+ 
+@@ -2335,14 +2334,14 @@ static void preliminary_layout(RenderContext *state)
+             info->pos.x = cluster_pen.x;
+             info->pos.y = cluster_pen.y;
+ 
+-            cluster_pen.x += info->advance.x;
+-            cluster_pen.y += info->advance.y;
++            cluster_pen.x += (uint32_t) info->advance.x;
++            cluster_pen.y += (uint32_t) info->advance.y;
+ 
+             info = info->next;
+         } while (info);
+         info = state->text_info.glyphs + i;
+-        pen.x += info->cluster_advance.x;
+-        pen.y += info->cluster_advance.y;
++        pen.x += (uint32_t) info->cluster_advance.x;
++        pen.y += (uint32_t) info->cluster_advance.y;
+     }
+ }
+ 
+@@ -2366,21 +2365,21 @@ static void reorder_text(RenderContext *state)
+         GlyphInfo *info = text_info->glyphs + cmap[i];
+         if (text_info->glyphs[i].linebreak) {
+             pen.x = 0;
+-            pen.y += double_to_d6(text_info->lines[lineno-1].desc);
+-            pen.y += double_to_d6(text_info->lines[lineno].asc);
+-            pen.y += double_to_d6(render_priv->settings.line_spacing);
++            pen.y += (uint32_t) double_to_d6(text_info->lines[lineno-1].desc);
++            pen.y += (uint32_t) double_to_d6(text_info->lines[lineno].asc);
++            pen.y += (uint32_t) double_to_d6(render_priv->settings.line_spacing);
+             lineno++;
+         }
+         if (info->skip)
+             continue;
+         ASS_Vector cluster_pen = pen;
+-        pen.x += info->cluster_advance.x;
+-        pen.y += info->cluster_advance.y;
++        pen.x += (uint32_t) info->cluster_advance.x;
++        pen.y += (uint32_t) info->cluster_advance.y;
+         while (info) {
+-            info->pos.x = info->offset.x + cluster_pen.x;
+-            info->pos.y = info->offset.y + cluster_pen.y;
+-            cluster_pen.x += info->advance.x;
+-            cluster_pen.y += info->advance.y;
++            info->pos.x = info->offset.x + (uint32_t) cluster_pen.x;
++            info->pos.y = info->offset.y + (uint32_t) cluster_pen.y;
++            cluster_pen.x += (uint32_t) info->advance.x;
++            cluster_pen.y += (uint32_t) info->advance.y;
+             info = info->next;
+         }
+     }
+@@ -2406,8 +2405,8 @@ static void apply_baseline_shear(RenderContext *state)
+             continue;
+         double fay = info->fay / info->scale_x * info->scale_y;
+         for (GlyphInfo *cur = info; cur; cur = cur->next) {
+-            cur->pos.y += shear + fay * cur->offset.x;
+-            shear += fay * cur->advance.x;
++            cur->pos.y = dtoi32(cur->pos.y + (shear + fay * cur->offset.x));
++            shear = dtoi32(shear + fay * cur->advance.x);
+         }
+     }
+ }
+@@ -2469,7 +2468,7 @@ static void align_lines(RenderContext *state, double max_text_width)
+             for (j = last_break + 1; j < i; ++j) {
+                 GlyphInfo *info = glyphs + j;
+                 while (info) {
+-                    info->pos.x += double_to_d6(shift);
++                    info->pos.x += (uint32_t) double_to_d6(shift);
+                     info = info->next;
+                 }
+             }
+@@ -2502,10 +2501,10 @@ static void calculate_rotation_params(RenderContext *state, ASS_DRect *bbox,
+     for (int i = 0; i < text_info->length; i++) {
+         GlyphInfo *info = text_info->glyphs + i;
+         while (info) {
+-            info->shift.x = info->pos.x + double_to_d6(device_x - center.x +
++            info->shift.x = (uint32_t) info->pos.x + double_to_d6(device_x - center.x +
+                     info->shadow_x * state->border_scale_x /
+                     render_priv->par_scale_x);
+-            info->shift.y = info->pos.y + double_to_d6(device_y - center.y +
++            info->shift.y = (uint32_t) info->pos.y + double_to_d6(device_y - center.y +
+                     info->shadow_y * state->border_scale_y);
+             info = info->next;
+         }
+@@ -2833,7 +2832,7 @@ static void render_and_combine_glyphs(RenderContext *state,
+ 
+             ASS_Vector pos, pos_o;
+             info->pos.x = double_to_d6(device_x + d6_to_double(info->pos.x) * render_priv->par_scale_x);
+-            info->pos.y = double_to_d6(device_y) + info->pos.y;
++            info->pos.y = double_to_d6(device_y) + (uint32_t) info->pos.y;
+             if (no_fill && !(flags & FILTER_NONZERO_SHADOW) &&
+                 (!(flags & FILTER_NONZERO_BORDER) || (flags & FILTER_UNSEEN_BORDER)))
+                 continue;           // nothing of the run is seen
+@@ -3128,7 +3127,7 @@ static void add_background(RenderContext *state, EventImages *event_images)
+     uint32_t clr = state->c[3];
+     ass_apply_fade(&clr, state->fade);
+     ASS_Image *img = my_draw_bitmap(nbuffer, w, h, w, left, top,
+-                                    clr, NULL);
++                                    clr, IMAGE_TYPE_SHADOW, NULL);
+     if (img) {
+         img->next = event_images->imgs;
+         event_images->imgs = img;
+@@ -3779,9 +3778,9 @@ fix_collisions(ASS_Renderer *render_priv, EventImages *imgs, int cnt)
+             int shift;
+             Rect s;
+             s.y0 = imgs[i].top;
+-            s.y1 = imgs[i].top + imgs[i].height;
++            s.y1 = (int32_t) ((uint32_t) imgs[i].top + (uint32_t) imgs[i].height);
+             s.x0 = imgs[i].left;
+-            s.x1 = imgs[i].left + imgs[i].width;
++            s.x1 = (int32_t) ((uint32_t) imgs[i].left + (uint32_t) imgs[i].width);
+             shift = fit_rect(&s, used, &cnt_used, imgs[i].shift_direction);
+             if (shift)
+                 shift_event(render_priv, imgs + i, shift);
+@@ -4206,10 +4205,15 @@ ASS_Image *ass_render_frame(ASS_Renderer *priv, ASS_Track *track,
+         last_start = FFMAX(last_start, start);
+         first_end = FFMIN(first_end, end);
+         if (cnt >= priv->eimg_size) {
+-            priv->eimg_size += 100;
+-            priv->eimg =
+-                realloc(priv->eimg,
+-                        priv->eimg_size * sizeof(EventImages));
++            int eimg_size = FFMAX(100, 2 * priv->eimg_size);
++            if (priv->eimg_size > INT_MAX / 2 ||
++                !ASS_REALLOC_ARRAY(priv->eimg, eimg_size)) {
++                // Those there is no room for are left out, of this frame only.
++                last_start = now;
++                first_end = now + 1;
++                break;
++            }
++            priv->eimg_size = eimg_size;
+         }
+         priv->eimg[cnt++] = (EventImages){
+             .event = event,
+diff --git a/libass/ass_shaper.c b/libass/ass_shaper.c
+index ca7667b..b562ebd 100644
+--- a/libass/ass_shaper.c
++++ b/libass/ass_shaper.c
+@@ -49,7 +49,7 @@ struct ass_shaper {
+     ASS_ShapingLevel shaping_level;
+ 
+     // FriBidi log2vis
+-    int n_codepoints, n_pars;
++    size_t n_codepoints, n_pars;
+     FriBidiChar *event_text; // just a reference, owned by text_info
+     FriBidiCharType *ctypes;
+     FriBidiLevel *emblevels;
+@@ -79,6 +79,7 @@ struct ass_shaper {
+ 
+ #ifdef USE_FRIBIDI_EX_API
+     FriBidiBracketType *btypes;
++    size_t n_btypes;
+     bool bidi_brackets;
+ #endif
+ 
+@@ -118,15 +119,22 @@ static bool check_codepoint_allocations(ASS_Shaper *shaper, size_t new_size)
+ {
+     if (new_size > shaper->n_codepoints) {
+         if (!ASS_REALLOC_ARRAY(shaper->ctypes, new_size) ||
+-#ifdef USE_FRIBIDI_EX_API
+-            (shaper->bidi_brackets && !ASS_REALLOC_ARRAY(shaper->btypes, new_size)) ||
+-#endif
+             !ASS_REALLOC_ARRAY(shaper->emblevels, new_size) ||
+             !ASS_REALLOC_ARRAY(shaper->cmap, new_size) ||
+             !ASS_REALLOC_ARRAY(shaper->joins, new_size))
+             return false;
+         shaper->n_codepoints = new_size;
+     }
++#ifdef USE_FRIBIDI_EX_API
++    // btypes is only grown while bracket matching is enabled, so it must
++    // track its own size: n_codepoints can have advanced past it during
++    // frames rendered with the feature off.
++    if (shaper->bidi_brackets && new_size > shaper->n_btypes) {
++        if (!ASS_REALLOC_ARRAY(shaper->btypes, new_size))
++            return false;
++        shaper->n_btypes = new_size;
++    }
++#endif
+     return true;
+ }
+ 
+@@ -991,6 +999,8 @@ static void shape_fribidi(ASS_Shaper *shaper, GlyphInfo *glyphs, size_t len)
+     // update indexes
+     for (i = 0; i < len; i++) {
+         GlyphInfo *info = glyphs + i;
++        if (!info->font)
++            continue;
+         info->symbol = shaper->event_text[i];
+         info->glyph_index = ass_font_get_char_index(info->font, info->face_index,
+                                                     shaper->event_text[i]);
+@@ -1189,7 +1199,7 @@ bool ass_shaper_shape(ASS_Shaper *shaper, TextInfo *text_info)
+             text_info->length, shaper->ctypes);
+ 
+     int n_pars = 1;
+-    for (i = 0; i < text_info->length - 1; i++)
++    for (i = 0; i < text_info->length - 1 && i < SIZE_MAX; i++)
+         if (shaper->ctypes[i] == FRIBIDI_TYPE_BS)
+             n_pars++;
+ 
+diff --git a/libass/ass_utils.h b/libass/ass_utils.h
+index bedc2be..cb675cf 100644
+--- a/libass/ass_utils.h
++++ b/libass/ass_utils.h
+@@ -218,6 +218,17 @@ static inline long ass_lrint(double x)
+     #define ass_isnan isnan
+ #endif
+ 
++/**
++ * \brief Convert double to int32_t without UB
++ * on out-of-range values; match x86 behavior
++ */
++static inline int32_t dtoi32(double val)
++{
++    if (ass_isnan(val) || val <= INT32_MIN || val >= INT32_MAX + 1LL)
++        return INT32_MIN;
++    return val;
++}
++
+ static inline int d6_to_int(int x)
+ {
+     return (x + 32) >> 6;
