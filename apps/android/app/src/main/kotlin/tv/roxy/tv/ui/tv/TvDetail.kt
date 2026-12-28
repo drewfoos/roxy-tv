@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -93,7 +92,6 @@ import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
-import tv.roxy.tv.ui.detail.MovieViewModel
 import tv.roxy.tv.ui.detail.SeriesViewModel
 import tv.roxy.tv.ui.phone.OnUserDataChanged
 import tv.roxy.tv.ui.phone.audioBadge
@@ -108,7 +106,7 @@ import tv.roxy.tv.ui.components.retryEachFrame
 /*
  * Title pages, as Crunchyroll's TV app lays them out: full-bleed key art with the logo,
  * facts and synopsis over its dark left side, text actions under them, a tab strip at the
- * bottom edge. Moving focus below the strip folds the art away so the strip sits at the
+ * bottom edge (a film's page is another: TvFilm.kt). Moving focus below the strip folds the art away so the strip sits at the
  * top and the episodes (season picker left, list right) fill the screen; Up brings it back.
  */
 
@@ -208,51 +206,6 @@ internal fun tvSeriesPlayLabel(state: tv.roxy.tv.ui.detail.SeriesUiState, next: 
  * keep their places (it used to appear in the middle and push "More like this" along).
  */
 internal fun titleTabs(first: String, extras: Boolean): List<String> = listOf(first, "Details", "More like this") + if (extras) listOf("Extras") else emptyList()
-
-/** Movie: the film itself under its tab, details, and the series it belongs to plus similar titles. */
-@Composable
-fun TvMovie(movieId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit = { _, _ -> }) {
-    val context = LocalContext.current
-    val app = RoxyApp.get(context)
-    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, initial = app.items[movieId]) }
-    val state by vm.state.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
-    OnUserDataChanged { vm.load() }
-
-    val movie = state.movie
-    if (movie == null) {
-        if (state.loading) Box(Modifier.fillMaxSize()) else tv.roxy.tv.ui.components.LoadError(state.error ?: "Not found", onRetry = { vm.load() })
-        return
-    }
-    fun play(fromStart: Boolean = false) = scope.launch { playItem(context, movie, fromStart).onFailure { Timber.w(it, "play failed") } }
-
-    val started = (movie.userData?.positionMs ?: 0L) > 0
-    val actions = buildList {
-        add(watchlistAction(app, movie, scope))
-        add(TitleAction(key = "play", label = continueLabel(movie), icon = Icons.Outlined.PlayArrow, trailing = minutesLabel(movie)?.takeIf { it.endsWith("left") }, enabled = movie.isPlayable, onClick = { play() }))
-        if (started) add(TitleAction(key = "restart", label = "Start over", icon = Icons.Filled.Replay, onClick = { play(fromStart = true) }))
-    }
-    var tab by rememberSaveable(movieId) { mutableStateOf(0) }
-    val tabs = titleTabs("Movie", extras = state.extras.isNotEmpty())
-    TitlePage(title = movie, play = movie, api = app.api, actions = actions, tabs = tabs, tab = tab.coerceIn(0, tabs.lastIndex), onTab = { tab = it }) { first ->
-        when (tabs[tab.coerceIn(0, tabs.lastIndex)]) {
-            "Movie" -> Row(modifier = Modifier.fillMaxSize()) {
-                // No seasons on a movie: the film takes the seasons' place at the left, under its tab.
-                Spacer(Modifier.width(PageStart - TvDims.FocusBorder))
-                Column(modifier = Modifier.padding(top = 27.dp)) {
-                    var menu by remember { mutableStateOf(false) }
-                    if (menu) TvItemMenu(movie, onPlayFromStart = { play(fromStart = true) }, onDismiss = { menu = false })
-                    EpisodeRow(movie, app.api, index = 0, onClick = { play() }, onLongClick = { if (movie.isPlayable) menu = true }, modifier = Modifier.focusRequester(first))
-                    if (movie.isPlayable) Text("Hold OK for options", color = TvSubtle, fontSize = 14.sp, modifier = Modifier.padding(start = TvDims.FocusBorder, top = 10.dp))
-                }
-            }
-            "Details" -> DetailsTab(movie, app.api, first)
-            "Extras" -> ExtrasTab(state.extras, app.api, first)
-            else -> MoreLikeThisTab(movie, app.api, related = state.partOf, onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, onOpenDiscover = onOpenDiscover, first = first)
-        }
-    }
-}
 
 /** A title's trailers, featurettes and other extras, one row each; OK plays one. */
 @Composable

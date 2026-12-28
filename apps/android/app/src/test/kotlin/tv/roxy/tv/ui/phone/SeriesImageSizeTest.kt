@@ -15,9 +15,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
-import tv.roxy.tv.api.RelatedEntry
 import tv.roxy.tv.api.serverWidth
 import tv.roxy.tv.data.Session
+import tv.roxy.tv.ui.Alike
 import tv.roxy.tv.ui.theme.RoxyTheme
 import java.util.Collections
 
@@ -83,8 +83,8 @@ class SeriesImageSizeTest {
     }
 
     @Test fun moreLikeThisPosters() {
-        val row = (1..2).map { i -> RelatedEntry(relation = "sequel", provider = "anilist", providerId = "$i", title = "Related $i", inLibrary = true, item = Item(id = "r$i", type = "series", title = "Related $i", images = images("r$i", "poster"))) }
-        compose.setContent { RoxyTheme { RelatedGridRow(row, app.api, onOpen = {}) } }
+        val row = (1..2).map { i -> Alike(item = Item(id = "r$i", type = "series", title = "Related $i", images = images("r$i", "poster"))) }
+        compose.setContent { RoxyTheme { AlikeRow(row, app.api, onOpen = {}) } }
         waitFor(2)
         val requests = synchronized(asked) { asked.toList() }
         val wrong = requests.filter { it.width != serverWidth(drawnWidth("Related " + it.item.removePrefix("r"))) }

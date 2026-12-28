@@ -61,6 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -198,7 +201,6 @@ fun DownloadButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modi
     val index by app.downloads.index.collectAsStateWithLifecycle()
     val entry = index.entries[item.id]
     var open by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.size(size + 12.dp).clickable(enabled = item.isPlayable || entry != null) { if (entry == null) onDownload() else open = true }, contentAlignment = Alignment.Center) {
         when (entry?.state) {
@@ -221,27 +223,35 @@ fun DownloadButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modi
                 Icon(glyph, contentDescription = null, tint = if (running || entry.state == DownloadState.Queued) ShowsColors.accent else RoxyColors.muted, modifier = Modifier.size(size * 0.5f))
             }
         }
-        PageMenu(expanded = open, onDismissRequest = { open = false }) {
-            when (entry?.state) {
-                DownloadState.Done -> {
-                    DropdownMenuItem(text = { Text(entry.sizeLine(), color = RoxyColors.muted, fontSize = 12.sp) }, onClick = { open = false }, enabled = false)
-                    DropdownMenuItem(text = { Text("Delete download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { open = false; confirmDelete = true })
-                }
-                DownloadState.Failed -> {
-                    DropdownMenuItem(text = { Text(entry.error ?: "Download failed", color = RoxyColors.error, fontSize = 12.sp) }, onClick = { open = false }, enabled = false)
-                    DropdownMenuItem(text = { Text("Retry", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = Color.White) }, onClick = { open = false; app.downloads.resume(item.id) })
-                    DropdownMenuItem(text = { Text("Delete", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { open = false; app.downloads.delete(item.id) })
-                }
-                DownloadState.Paused -> {
-                    DropdownMenuItem(text = { Text("Resume download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = Color.White) }, onClick = { open = false; app.downloads.resume(item.id) })
-                    DropdownMenuItem(text = { Text("Delete", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { open = false; app.downloads.delete(item.id) })
-                }
-                null -> {}
-                else -> {
-                    if (entry.state == DownloadState.WaitingForWifi) DropdownMenuItem(text = { Text("Waiting for Wi-Fi", color = RoxyColors.muted, fontSize = 12.sp) }, onClick = { open = false }, enabled = false)
-                    DropdownMenuItem(text = { Text("Pause download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Pause, null, tint = Color.White) }, onClick = { open = false; app.downloads.pause(item.id) })
-                    DropdownMenuItem(text = { Text("Cancel download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { open = false; app.downloads.delete(item.id) })
-                }
+        DownloadChoices(item, entry, open) { open = false }
+    }
+}
+
+/** What a press on a download begun offers (Pause, Resume, Retry, Delete), and the question before a finished one is deleted. */
+@Composable
+private fun DownloadChoices(item: Item, entry: DownloadEntry?, open: Boolean, onClose: () -> Unit) {
+    val app = RoxyApp.get(LocalContext.current)
+    var confirmDelete by remember { mutableStateOf(false) }
+    PageMenu(expanded = open, onDismissRequest = onClose) {
+        when (entry?.state) {
+            DownloadState.Done -> {
+                DropdownMenuItem(text = { Text(entry.sizeLine(), color = RoxyColors.muted, fontSize = 12.sp) }, onClick = onClose, enabled = false)
+                DropdownMenuItem(text = { Text("Delete download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { onClose(); confirmDelete = true })
+            }
+            DownloadState.Failed -> {
+                DropdownMenuItem(text = { Text(entry.error ?: "Download failed", color = RoxyColors.error, fontSize = 12.sp) }, onClick = onClose, enabled = false)
+                DropdownMenuItem(text = { Text("Retry", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = Color.White) }, onClick = { onClose(); app.downloads.resume(item.id) })
+                DropdownMenuItem(text = { Text("Delete", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { onClose(); app.downloads.delete(item.id) })
+            }
+            DownloadState.Paused -> {
+                DropdownMenuItem(text = { Text("Resume download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, null, tint = Color.White) }, onClick = { onClose(); app.downloads.resume(item.id) })
+                DropdownMenuItem(text = { Text("Delete", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { onClose(); app.downloads.delete(item.id) })
+            }
+            null -> {}
+            else -> {
+                if (entry.state == DownloadState.WaitingForWifi) DropdownMenuItem(text = { Text("Waiting for Wi-Fi", color = RoxyColors.muted, fontSize = 12.sp) }, onClick = onClose, enabled = false)
+                DropdownMenuItem(text = { Text("Pause download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Pause, null, tint = Color.White) }, onClick = { onClose(); app.downloads.pause(item.id) })
+                DropdownMenuItem(text = { Text("Cancel download", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color.White) }, onClick = { onClose(); app.downloads.delete(item.id) })
             }
         }
     }
@@ -254,6 +264,46 @@ fun DownloadButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modi
             onDismiss = { confirmDelete = false },
         )
     }
+}
+
+/** A film's Download across its page, as large as its Play: what it says is where the download stands, and a line along its foot how far it is. */
+@Composable
+internal fun DownloadWideButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modifier) {
+    val app = RoxyApp.get(LocalContext.current)
+    val index by app.downloads.index.collectAsStateWithLifecycle()
+    val entry = index.entries[item.id]
+    val accent = ShowsColors.accent
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(FilmButtonHeight).clip(RoundedCornerShape(FilmButtonCorner)).background(ChipGrey)
+                .drawBehind { entry?.takeIf { !it.isDone && it.fraction > 0f }?.let { val line = 3.dp.toPx(); drawRect(accent, topLeft = Offset(0f, size.height - line), size = Size(size.width * it.fraction.coerceAtMost(1f), line)) } }
+                .clickable(enabled = item.isPlayable || entry != null) { if (entry == null) onDownload() else open = true }
+                .alpha(if (item.isPlayable || entry != null) 1f else 0.5f).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+        ) {
+            val (icon, tint) = when (entry?.state) {
+                null -> Icons.Outlined.Download to Color.White
+                DownloadState.Done -> Icons.Filled.DownloadDone to accent
+                DownloadState.Failed -> Icons.Outlined.ErrorOutline to RoxyColors.error
+                DownloadState.Paused -> Icons.Filled.Pause to Color.White
+                DownloadState.WaitingForWifi -> Icons.Filled.Wifi to Color.White
+                DownloadState.Queued, DownloadState.Downloading -> Icons.Outlined.Download to accent
+            }
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(filmDownloadWords(item, entry), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DownloadChoices(item, entry, open) { open = false }
+    }
+}
+
+/** "Download  ·  2.1 GB" of a film not on the phone, else where its download stands. */
+internal fun filmDownloadWords(film: Item, entry: DownloadEntry?): String = when (entry?.state) {
+    null -> listOfNotNull("Download", film.primarySource?.size?.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString("  ·  ")
+    DownloadState.Done -> entry.sizeLine()
+    DownloadState.Failed -> "Download failed"
+    else -> entryLine(entry)
 }
 
 private fun DownloadEntry.sizeLine(): String = "Downloaded  ·  ${formatBytes(bytesTotal)}"

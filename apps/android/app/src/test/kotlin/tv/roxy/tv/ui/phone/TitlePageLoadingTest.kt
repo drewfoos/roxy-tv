@@ -13,7 +13,7 @@ import tv.roxy.tv.ui.detail.SeriesUiState
  * A title page opened from a card shows its header at once and reads the rest. What is not
  * read yet is a placeholder, never words that change a moment later: the series page said
  * "Episodes" and then "Season 1", "Play" and then "Start watching S01E01", and the film
- * page's "Part of" tab appeared between the other two.
+ * page's tabs moved along as its relations and extras were read.
  */
 class TitlePageLoadingTest {
     private val show = Item(id = "show", type = "series", title = "Show")
@@ -59,8 +59,11 @@ class TitlePageLoadingTest {
     }
 
     @Test fun theFilmPagesTabsDoNotDependOnWhatIsReadLater() {
-        // "Part of" used to be a third tab that appeared once the film's relations were read.
-        assertEquals(listOf("Movie", "More like this"), MovieTabs)
+        // What is known later (the extras) comes last; what the film belongs to is no tab at all.
+        val before = filmTabs(extras = false)
+        val after = filmTabs(extras = true)
+        assertEquals(listOf("More like this"), before)
+        assertEquals("a tab there already moved", before, after.take(before.size))
     }
 
     @Test fun aTitleOpenedByNameAloneHoldsItsLinesPlaces() {

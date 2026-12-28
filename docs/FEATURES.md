@@ -284,6 +284,10 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
 - Survives server restarts: downloads wait and resume by range, progress is queued and sent
   later. Updates install only when the APK is this app, signed with the same certificate,
   newer, and matches the sha256 the server published.
+- A film's page is a film's own, not a series' with one episode in it: its picture (upright on
+  the phone, beside the words on the television), what it is, Play and what is left of it,
+  Download on the phone, the story and who is in it, then what is like it and its extras; on
+  the television all that is known about it stands at the foot.
 - Browse on the phone: kinds as chips (All, Series, Movies), a filter of genres, sorts
   (Newest, A-Z, Year, Rating) over a poster grid.
 

@@ -379,6 +379,8 @@ fun PlayButton(
     icon: ImageVector = Icons.Filled.PlayArrow,
     height: Dp = 42.dp,
     pill: Boolean = false,
+    /** Its corners, when it is not a pill. */
+    corner: Dp = 4.dp,
     container: Color = Color.White,
     content: Color = Color.Black,
     /** Something the words depend on is being read: the loading circle stands alone in the button until it is known. */
@@ -386,7 +388,7 @@ fun PlayButton(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = modifier.height(height).clip(RoundedCornerShape(if (pill) height / 2 else 4.dp)).background(container).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        modifier = modifier.height(height).clip(RoundedCornerShape(if (pill) height / 2 else corner)).background(container).clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

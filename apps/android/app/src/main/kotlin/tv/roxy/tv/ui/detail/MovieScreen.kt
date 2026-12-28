@@ -6,10 +6,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import tv.roxy.tv.api.DiscoverItem
 import tv.roxy.tv.api.Item
+import tv.roxy.tv.api.ItemDetails
 import tv.roxy.tv.api.RoxyApi
+import tv.roxy.tv.ui.Alike
+import tv.roxy.tv.ui.alikeOf
 
-data class MovieUiState(val loading: Boolean = true, val error: String? = null, val movie: Item? = null, val partOf: List<Item> = emptyList(), val extras: List<Item> = emptyList())
+data class MovieUiState(val loading: Boolean = true, val error: String? = null, val movie: Item? = null, val sides: MovieSides = MovieSides())
 
 /**
  * What a title's page read last time, kept while the app runs (the last 40 titles): the
@@ -26,36 +30,58 @@ internal class PageMemory<T : Any>(private val keep: Int = 40) {
     @Synchronized fun clear() = map.clear()
 }
 
-/** A film's relations and extras as last read ([PageMemory]). */
-internal data class MovieSides(val partOf: List<Item> = emptyList(), val extras: List<Item> = emptyList())
+/**
+ * What stands on a film's page beside the film, each read by itself a moment after it: the
+ * series it belongs to, what is like it, its extras, who made it. Null: not known yet.
+ */
+data class MovieSides(
+    val partOf: List<Item>? = null,
+    val similar: List<DiscoverItem>? = null,
+    /** What is like it could not be read (its list then holds what the film belongs to alone). */
+    val similarFailed: Boolean = false,
+    val extras: List<Item> = emptyList(),
+    val details: ItemDetails? = null,
+    /** [details] were asked for and answered, or will not come: nothing holds a place for them any more. */
+    val detailsKnown: Boolean = false,
+) {
+    /** "More like this" in its order, or null until both its halves are known: no card of it moves along when the second comes. */
+    val alike: List<Alike>? by lazy { if (partOf == null || similar == null) null else alikeOf(partOf, similar) }
+}
+
+/** The sides as last read ([PageMemory]). */
 internal val movieSides = PageMemory<MovieSides>()
 
 class MovieViewModel(private val api: RoxyApi, private val movieId: String, initial: Item? = null) : ViewModel() {
-    private val _state = MutableStateFlow((movieSides.get(movieId) ?: MovieSides()).let { MovieUiState(movie = initial, partOf = it.partOf, extras = it.extras) })
+    private val _state = MutableStateFlow(MovieUiState(movie = initial, sides = movieSides.get(movieId) ?: MovieSides()))
     val state: StateFlow<MovieUiState> = _state
-    private var relatedLoaded = false
+
+    /** The sides this page has asked for (they are read once a page, not at every return from the player); one that failed is asked for again. */
+    private val asked = HashSet<String>()
 
     fun load() {
         viewModelScope.launch {
             runCatching { api.item(movieId) }
-                .onSuccess { _state.value = MovieUiState(loading = false, movie = it, partOf = _state.value.partOf, extras = _state.value.extras) }
+                .onSuccess { _state.value = _state.value.copy(loading = false, error = null, movie = it) }
                 .onFailure { t ->
                     Timber.e(t, "movie load failed")
                     // A failed reload keeps the page; only a first load shows the error.
-                    _state.value = if (_state.value.movie != null && !_state.value.loading) _state.value
-                    else MovieUiState(loading = false, error = tv.roxy.tv.data.friendlyError(t, "this movie"))
+                    if (_state.value.movie == null || _state.value.loading) _state.value = MovieUiState(loading = false, error = tv.roxy.tv.data.friendlyError(t, "this movie"), sides = _state.value.sides)
                 }
-            // The series this movie belongs to (AniList relations), if it is in the library:
-            // once per page, not on every return from the player.
-            if (relatedLoaded) return@launch
-            runCatching { api.related(movieId).partOf }
-                .onSuccess { p -> relatedLoaded = true; _state.value = _state.value.copy(partOf = p) }
-                .onFailure { Timber.w(it, "related load failed") }
+            side("related", { api.related(movieId).partOf }) { r -> copy(partOf = r.getOrNull() ?: partOf ?: emptyList()) }
+            side("similar", { api.similar(movieId) }) { r -> copy(similar = r.getOrNull() ?: similar ?: emptyList(), similarFailed = r.isFailure && similar.isNullOrEmpty()) }
             // Trailers, featurettes and the like (an older server has none to list).
-            runCatching { api.extras(movieId) }
-                .onSuccess { x -> _state.value = _state.value.copy(extras = x) }
-                .onFailure { Timber.w(it, "extras load failed") }
-            movieSides.put(movieId, MovieSides(_state.value.partOf, _state.value.extras))
+            side("extras", { api.extras(movieId) }) { r -> copy(extras = r.getOrNull() ?: extras) }
+            side("details", { api.itemDetails(movieId) }) { r -> copy(details = r.getOrNull() ?: details, detailsKnown = true) }
+        }
+    }
+
+    private fun <T> side(what: String, ask: suspend () -> T, put: MovieSides.(Result<T>) -> MovieSides) {
+        if (!asked.add(what)) return
+        viewModelScope.launch {
+            val answer = runCatching { ask() }.onFailure { Timber.w(it, "film: %s load failed", what); asked.remove(what) }
+            val sides = _state.value.sides.put(answer)
+            _state.value = _state.value.copy(sides = sides)
+            movieSides.put(movieId, sides)
         }
     }
 }

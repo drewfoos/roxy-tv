@@ -430,8 +430,8 @@ fun PosterCard(
 
 /** A poster card for a title known only by a picture URL (TMDB's similar titles); [note] is a small label over the art. */
 @Composable
-fun UrlPosterCard(title: String, url: String?, width: Dp, captionHeight: Dp, onClick: () -> Unit, modifier: Modifier = Modifier, dim: Boolean = false, note: String? = null) {
-    TvCard(onClick = onClick, modifier = modifier) {
+fun UrlPosterCard(title: String, url: String?, width: Dp, captionHeight: Dp, onClick: () -> Unit, modifier: Modifier = Modifier, dim: Boolean = false, note: String? = null, onFocused: (() -> Unit)? = null) {
+    TvCard(onClick = onClick, modifier = modifier, onFocused = onFocused) {
         Column(modifier = Modifier.width(width).alpha(if (dim) 0.55f else 1f)) {
             Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                 RoxyImage(url, title, modifier = Modifier.fillMaxSize())
@@ -474,7 +474,7 @@ fun ThumbCard(
     /** [secondLine] right under the title (Continue Watching, as Crunchyroll's), not at the caption's foot. */
     lineUnderTitle: Boolean = false,
 ) {
-    val imageType = if (item.isEpisode) "thumb" else "backdrop"
+    val imageType = if (item.isEpisode || item.type == "extra") "thumb" else "backdrop"
     val url = api.imageUrl(item, imageType, widthPx(width)) ?: api.imageUrl(item, "backdrop", widthPx(width)) ?: api.imageUrl(item, "poster", widthPx(width))
     TvCard(onClick = onClick, modifier = modifier, onFocused = onFocused, onLongClick = onLongClick) {
         Column(modifier = Modifier.width(width)) {

@@ -97,7 +97,6 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.DiscoverItem
 import tv.roxy.tv.api.DiscoverSeason
-import tv.roxy.tv.api.RelatedEntry
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
@@ -449,6 +448,8 @@ fun TitlePageScaffold(
     markAll: Boolean = true,
     /** After the admin picked new art: reload so the page shows it. */
     onArtChanged: () -> Unit = {},
+    /** False: the page has its buttons in itself (a film's), and nothing stands at its foot. */
+    bar: Boolean = true,
     content: @Composable (bottomInset: Dp) -> Unit,
 ) {
     val isAdmin = RoxyApp.get(LocalContext.current).prefs.session.collectAsStateWithLifecycle().value.isAdmin
@@ -478,7 +479,7 @@ fun TitlePageScaffold(
         }
     }
     Box(modifier = Modifier.fillMaxSize()) {
-        content(barHeight + navInset + 8.dp)
+        content((if (bar) barHeight else 0.dp) + navInset + 8.dp)
         // Crunchyroll's header: a plain white X at the left, Cast and the three-dot menu
         // at the right, over the banner's top fade; the strip turns solid once scrolled.
         // A short fade under the solid strip, so text slides under it instead of being cut.
@@ -519,7 +520,7 @@ fun TitlePageScaffold(
             }
         }
         // Sticky actions: the same pill + bookmark as the hero, on a dark pane over the list.
-        Box(
+        if (bar) Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to RoxyColors.background.copy(alpha = 0.96f), 1f to RoxyColors.background))
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
@@ -999,31 +1000,6 @@ private fun RequestSeasonRow(tmdbId: Int, season: Int, label: String) {
             )
             Text(error ?: when { on && status == "approval" -> "Waiting for an admin to approve"; on && status == "pending" -> "Waiting for Sonarr"; on && notOut != null -> "$notOut · Sonarr grabs it when it airs"; on -> "Sonarr is fetching it"; !enabled -> "Not in your library · requests need Sonarr"; notOut != null -> "$notOut · request it to get it when it airs"; else -> "Not in your library yet" }, fontSize = 12.sp, color = if (error != null) RoxyColors.error else RoxyColors.muted)
         }
-    }
-}
-
-/** One grid row (up to three) of the franchise's related titles. */
-@Composable
-internal fun RelatedGridRow(row: List<RelatedEntry>, api: RoxyApi, onOpen: (RelatedEntry) -> Unit) {
-    // The same card as Discover and the person page: poster (the provider's for a title
-    // the library lacks), the library tick, the name, then "OVA · 2016" on one line.
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        row.forEach { rel ->
-            val item = rel.item
-            Column(modifier = Modifier.weight(1f)) {
-                androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable { onOpen(rel) }) {
-                    // At the cell's own width (a row of two has wider cells than one of three): asked for
-                    // at twice a fixed 108 dp, a poster was sent at 640 px, 124 KB where 45 KB fills it.
-                    val url = if (rel.inLibrary && item != null) api.imageUrl(item, "poster", widthPx(maxWidth)) else rel.posterUrl
-                    if (url != null) AsyncImage(model = url, contentDescription = rel.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    else Text(rel.title, fontSize = 11.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center).padding(6.dp))
-                    StatusBadge(rel.inLibrary, null, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))
-                }
-                Text(rel.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-                Text(listOfNotNull(rel.label, rel.year?.toString()).joinToString("  ·  "), fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
