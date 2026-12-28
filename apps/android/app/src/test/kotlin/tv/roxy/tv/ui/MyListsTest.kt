@@ -112,10 +112,13 @@ class MyListsTest {
         shown.value = true
         compose.waitForIdle()
         assertTrue("the watchlist read before is on screen while the server is asked again", shows("A Saved Film"))
+        // Asked while its tab is still there: leaving a tab gives its request up, and on a slow
+        // machine that was before the request had gone out (11 of 250 rounds on one core).
+        compose.waitUntil(15_000) { watchlistAsked.get() >= 2 }
         compose.onNodeWithText("HISTORY").performClick()
         compose.waitForIdle()
         assertTrue("and so is the history", shows("Show 1"))
-        compose.waitUntil(15_000) { watchlistAsked.get() >= 2 && historyAsked.get() >= 2 }
+        compose.waitUntil(15_000) { historyAsked.get() >= 2 }
     }
 
     /** History read behind the Watchlist: written down once its answer is in. */
