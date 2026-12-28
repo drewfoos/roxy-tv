@@ -184,7 +184,8 @@ private val Context.roxyDataStore: DataStore<Preferences> by preferencesDataStor
 
 /**
  * The app's persisted state: session (server, token, user) and player settings.
- * Both are mirrored into StateFlows so RoxyApi and the player can read them synchronously.
+ * What the app goes by is in memory (StateFlows, so RoxyApi and the player read it at once);
+ * the file is read at the start and written after every change.
  */
 class Prefs(context: Context, private val scope: CoroutineScope) {
 
@@ -409,29 +410,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _musicThemeOver = MutableStateFlow(seed[KEY_MUSIC_THEME_OVER] ?: "none")
         _musicThemesAnnounced = MutableStateFlow(seed[KEY_MUSIC_THEMES_ANNOUNCED] ?: emptySet())
         _serverPins = MutableStateFlow(seed.toPins())
-        scope.launch {
-            ds.data.collect { p ->
-                _session.value = p.toSession()
-                _settings.value = p.toSettings()
-                _downloadsWifiOnly.value = p[KEY_DL_WIFI] ?: true
-                _cachedProfiles.value = p[KEY_PROFILES_CACHE]
-                _dismissedUpdate.value = p[KEY_DISMISSED_UPDATE] ?: 0
-                _toldUpdate.value = p[KEY_TOLD_UPDATE] ?: 0
-                _side.value = p[KEY_SIDE] ?: "video"
-                _hasMusic.value = p[KEY_HAS_MUSIC] ?: false
-                _musicLevelling.value = tv.roxy.tv.music.levellingMode(p[KEY_MUSIC_LEVELLING_MODE], p[KEY_MUSIC_LEVELLING])
-                _musicAutoplay.value = p[KEY_MUSIC_AUTOPLAY] ?: true
-                _musicMobileQuality.value = tv.roxy.tv.music.songQuality(p[KEY_MUSIC_MOBILE_QUALITY])
-                _musicBackdrop.value = p[KEY_MUSIC_BACKDROP] ?: BACKDROP_AT_FIRST
-                _musicBackdropMoves.value = p[KEY_MUSIC_BACKDROP_MOVES] ?: true
-                _musicHomeHidden.value = p[KEY_MUSIC_HOME_HIDDEN] ?: emptySet()
-                _musicVisualisers.value = p[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST
-                _musicThemeBehind.value = p[KEY_MUSIC_THEME_BEHIND] ?: "auto"
-                _musicThemeOver.value = p[KEY_MUSIC_THEME_OVER] ?: "none"
-                _musicThemesAnnounced.value = p[KEY_MUSIC_THEMES_ANNOUNCED] ?: emptySet()
-                _serverPins.value = p.toPins()
-            }
-        }
+        // And read once only: every change is made in memory and then written. The file's word
+        // used to be put back into memory after each write, and one that came between a change
+        // and its own write took the change back: the app was on the address, or in the
+        // sign-in, it had just left, until the write was done.
     }
 
     /**
@@ -439,8 +421,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
      * writers change what is in memory first, and many callers are screens that the change
      * itself takes away (choosing a profile, switching, signing out), which cancels them in
      * the middle of the write. A write dropped that way left the file with the old state:
-     * the next start came back signed in (or on the old profile), and before that the mirror
-     * above put the old state back into memory at the next write of anything.
+     * the next start came back signed in (or on the old profile).
      */
     private suspend fun write(change: (MutablePreferences) -> Unit) {
         withContext(NonCancellable) { ds.edit { change(it) } }
@@ -600,8 +581,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         // Whether there is music is the server's: the next sign-in may be to one with none.
         _hasMusic.value = false
         // Everything of the session but the address, so the file says what memory says: keys
-        // left behind (admin, the avatar's version and key, setup) came back into memory with
-        // the mirror, on a session with no login.
+        // left behind (admin, the avatar's version and key, setup) came back at the next start,
+        // on a session with no login.
         write {
             it.remove(KEY_TOKEN)
             if (keepUser.isEmpty()) it.remove(KEY_USER) else it[KEY_USER] = keepUser
