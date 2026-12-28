@@ -672,6 +672,26 @@ class PlayerSession(
 
     val actions: PlayerActions
 
+    // Everything the session keeps has its value before the start below, whatever part of this
+    // file it belongs to: on a TV the work begun there runs at once, inside the constructor,
+    // when nothing has to be waited for (the page that was pressed knew the file already). What
+    // stood further down had no value yet, and every play closed the app (TvPlayerKnownFactsTest).
+
+    private var duckJob: Job? = null
+    /** mpv's volume as this session last set it (full, or on its way down or up: see [Duck]). */
+    private var volume = Duck.FULL
+    private var statsJob: Job? = null
+    /** The words put up while a stream opens, until it plays. */
+    private var saidAsItOpens: String? = null
+    private var seekReportJob: Job? = null
+    private var reloadWatch: Job? = null
+
+    /** The way to the server, as what it carries is kept by: the kind of its address, and the network under it. (Asked of the app: the page's own context would be held by a closed session.) */
+    @androidx.annotation.VisibleForTesting internal var lineWay: () -> String = { "${StartTimeline.viaOf(app.api.baseUrl)} ${LineMemory.transport(app)}" }
+
+    /** What Auto can choose from for this file. */
+    private var autoAll: List<AutoQuality.Choice> = emptyList()
+
     init {
         autoSkip = settings.autoSkip
         autoplay = settings.autoplay
@@ -960,18 +980,12 @@ class PlayerSession(
     /** The host is on screen again. */
     fun hostStarted() { onScreen.value = true; glue.cameBack() }
 
-    private var duckJob: Job? = null
-    /** mpv's volume as this session last set it (full, or on its way down or up: see [Duck]). */
-    private var volume = Duck.FULL
-
     /** The sound down under another app's short sound, or back up: as a ramp, from wherever it is (see [Duck]). */
     private fun duck(on: Boolean) {
         duckJob?.cancel()
         val steps = Duck.ramp(volume, if (on) Duck.LOW else Duck.FULL)
         duckJob = scope.launch { for (v in steps) { volume = v; player.setVolume(v); delay(Duck.STEP_MS) } }
     }
-
-    private var statsJob: Job? = null
 
     /**
      * The stats overlay's figures: asked of mpv by a thread that may wait for it (they are
@@ -1544,8 +1558,6 @@ class PlayerSession(
         refreshUi(forceGlue = true)
     }
 
-    private var saidAsItOpens: String? = null
-
     /** What plays was deleted from the phone. mpv has the file open and plays on; it cannot be opened again. */
     private val leftThePhone: Boolean get() = local && itemId?.let { app.downloads.localFile(it) == null } == true
 
@@ -2116,13 +2128,7 @@ class PlayerSession(
 
     // ---- Auto (see AutoQuality) ----
 
-    /** The way to the server, as what it carries is kept by: the kind of its address, and the network under it. (Asked of the app: the page's own context would be held by a closed session.) */
-    @androidx.annotation.VisibleForTesting internal var lineWay: () -> String = { "${StartTimeline.viaOf(app.api.baseUrl)} ${LineMemory.transport(app)}" }
-
     private fun measureAnew() { lineRate.begin(); lineNoted = 0 }
-
-    /** What Auto can choose from for this file. */
-    private var autoAll: List<AutoQuality.Choice> = emptyList()
 
     /** What Auto begins this file with, by what is known of the line ([standIn]: see [interlacedStandIn]). */
     private fun autoBegins(height: Int, kbps: Int, standIn: QualityOption?): AutoQuality.First {
@@ -2440,8 +2446,6 @@ class PlayerSession(
 
     // ---- seeking and quality ----
 
-    private var seekReportJob: Job? = null
-
     /**
      * Report the new position once the seeking settles (Jellyfin's clients do this too): a
      * skip ahead was only saved at the next 10 s tick, so leaving (or the app being killed)
@@ -2571,8 +2575,6 @@ class PlayerSession(
         }
         watchReload()
     }
-
-    private var reloadWatch: Job? = null
 
     /**
      * A stream that never loads (server busy: 503, or gone) must not leave the player stuck
