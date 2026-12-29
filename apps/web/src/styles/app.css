@@ -172,8 +172,8 @@ img { display: block; }
   .hero + .row { margin-top: 72px; }
 }
 @media (min-width: 800px) {
-  /* --hero-gap: above the buttons and, as seen, below them to the pills (the words' last line ends 4 px over its box). */
   .hero { --hero-pad: 32px; --hero-gap: 24px; padding: 16px var(--gutter) 0; }
+  /* --hero-gap: above the buttons and, as seen, below them to the pills (the words' last line ends 4 px over its box). */
   .hero__cards { aspect-ratio: 21 / 9; min-height: 300px; max-height: calc(100vh - 300px); border-radius: 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
   .hero__slide { border-radius: inherit; overflow: hidden; background: var(--surface); }
   /* The page's tint: from the top bar to a little under the card, gone before the first row. */

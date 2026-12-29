@@ -61,6 +61,9 @@ it('draws the wide art at its own shape, not as wide as the page', () => {
   expect(art).toMatch(/[ ;]height: 100%;/)
   expect(art).toMatch(/aspect-ratio: 16 \/ 9;/)
   expect(wide).toMatch(/\.hero \{[^}]*padding: 16px var\(--gutter\) 0;/)
+  // As much room under the buttons (to the pills) as above them: one measure for both.
+  expect(wide).toMatch(/\.hero__actions \{ margin-top: var\(--hero-gap\); \}/)
+  expect(wide).toMatch(/\.hero__grid \{[^}]*calc\(var\(--hero-pad\) \+ 8px \+ var\(--hero-gap\)/)
 })
 
 // A press anywhere on the card goes to the title; Play, the list button and the name stay
