@@ -33,13 +33,18 @@ const (
 	animeReadyEvery  = 24 * time.Hour         // what AniList says of a title on Discover
 	keptSweepEvery   = 24 * time.Hour
 	titlePicturesMax = 2000 // pictures (about 500 titles) copies are made of ahead
+	bannersFailMax   = 5    // banners TMDB did not send in a row: the rest wait for the next round
 )
+
+// discoverBanner is the vertical banner of a title of Discover's among the sizes asked for.
+const discoverBanner = "discover-hero"
 
 // pagesReady is what the background pass remembers from one round to the next.
 type pagesReady struct {
-	good  map[string]time.Time // by title: until when nothing is to be asked
-	swept time.Time            // when answers about titles that left were last dropped
-	logos map[string]bool      // titles whose logo was asked for again this run, whatever came of it
+	good  map[string]time.Time  // by title: until when nothing is to be asked
+	swept time.Time             // when answers about titles that left were last dropped
+	logos map[string]bool       // titles whose logo was asked for again this run, whatever came of it
+	front []discover.FrontTitle // the titles of Discover's front page, as last read
 }
 
 func (s *Server) startPagesReady(ctx context.Context) {
@@ -77,6 +82,7 @@ func (s *Server) makePagesReady(ctx context.Context, st *pagesReady, gap time.Du
 		}
 	}
 	s.makeTitlePictures(ctx, st)
+	s.makeDiscoverBanners(ctx, st.front, gap)
 }
 
 // makeAnswersReady is the part of a round that asks; false: the server is stopping.
@@ -120,6 +126,8 @@ func (s *Server) makeAnswersReady(ctx context.Context, st *pagesReady, gap time.
 		if err != nil {
 			slog.Warn("pages made ready: Discover's front page", "err", err)
 			all = false
+		} else {
+			st.front = front
 		}
 		for _, t := range front {
 			wanted[factsKey(t.Kind == "movie", t.TMDBID)] = true
@@ -288,6 +296,58 @@ func (s *Server) makeTitlePictures(ctx context.Context, st *pagesReady) {
 	}
 }
 
+// makeDiscoverBanners keeps the vertical banners of the front page's titles, at the widths
+// the phones of this house ask for (a house without one: none is read). Read from TMDB at
+// the press, a title's picture came half a second after its words.
+func (s *Server) makeDiscoverBanners(ctx context.Context, front []discover.FrontTitle, gap time.Duration) {
+	var widths []int
+	for _, a := range s.asked.sizes() {
+		if a.Type == discoverBanner {
+			widths = append(widths, a.W)
+		}
+	}
+	if len(widths) == 0 {
+		return
+	}
+	made, failed := 0, 0
+	for _, t := range front {
+		d, ok := s.discover.DetailAtHand(ctx, t.Kind, t.TMDBID)
+		if !ok || d.Hero == "" {
+			continue
+		}
+		path, _, err := s.discover.HeroPicture(ctx, t.Kind, t.TMDBID)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if failed++; failed >= bannersFailMax {
+				break
+			}
+			continue
+		}
+		failed = 0
+		before := made
+		for _, width := range widths {
+			variant := bannerCopy(path, width)
+			if variantFresh(variant, path) {
+				continue
+			}
+			if room.Check(s.cfg.CacheDir()) != nil {
+				return
+			}
+			if itemPictures.smaller(ctx, path, variant, width) {
+				made++
+			}
+		}
+		if made > before && !pause(ctx, gap) {
+			return
+		}
+	}
+	if made > 0 {
+		slog.Info("pages made ready: Discover's banners", "copies", made)
+	}
+}
+
 func pause(ctx context.Context, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
@@ -353,6 +413,14 @@ func (a *askedPictures) opened(id string) {
 		}
 	}
 	a.early = slices.DeleteFunc(a.early, func(e earlyPicture) bool { return e.id == id || now.Sub(e.p.At) > askedEarly })
+}
+
+// always: a picture only a title's page asks for was asked for, whichever title's.
+func (a *askedPictures) always(p askedPicture) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p.At = time.Now()
+	a.count(p)
 }
 
 // note: a picture of item id was asked for. Only a title's page counts, and the two may

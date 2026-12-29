@@ -21,6 +21,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/discover"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
+	"github.com/roxy-media/roxy/server/internal/room"
 	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
@@ -40,6 +41,8 @@ type filmWorld struct {
 	away    bool
 	front   string            // Discover's front page, where it is another one
 	hold    func(path string) // before TMDB answers
+	tmdb    string            // its address
+	posters map[string]string // a show's one poster, by TMDB's id: the language of its words ("null": none)
 }
 
 func newFilmWorld(t *testing.T) *filmWorld {
@@ -57,6 +60,7 @@ func newFilmWorld(t *testing.T) *filmWorld {
 		w.mu.Lock()
 		w.asked = append(w.asked, r.URL.Path)
 		away, front, hold := w.away, w.front, w.hold
+		words := w.posters[strings.TrimPrefix(r.URL.Path, "/tv/")]
 		w.mu.Unlock()
 		if hold != nil {
 			hold(r.URL.Path)
@@ -78,7 +82,11 @@ func newFilmWorld(t *testing.T) *filmWorld {
 			fmt.Fprint(rw, `{"results":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/tv/"):
 			id := strings.TrimPrefix(r.URL.Path, "/tv/")
-			fmt.Fprintf(rw, `{"id":%s,"name":"Show %s","tagline":"A line.","genres":[{"id":16}],"origin_country":["JP"],"original_language":"ja","number_of_seasons":2,
+			posters := ""
+			if words != "" {
+				posters = fmt.Sprintf(`{"aspect_ratio":0.667,"height":3000,"iso_639_1":%s,"file_path":"/p%s.jpg","vote_average":5.3,"vote_count":4,"width":2000}`, words, id)
+			}
+			fmt.Fprintf(rw, `{"images":{"backdrops":[],"logos":[],"posters":[`+posters+`]},"id":%s,"name":"Show %s","tagline":"A line.","genres":[{"id":16}],"origin_country":["JP"],"original_language":"ja","number_of_seasons":2,
 				"seasons":[{"season_number":1,"name":"Season 1","episode_count":2,"air_date":"2020-01-01"},{"season_number":2,"name":"Season 2","episode_count":3,"air_date":"2021-01-01"}],
 				"episode_groups":{"results":[]},"aggregate_credits":{"cast":[{"id":3,"name":"Lead","roles":[{"character":"Hero","episode_count":5}]}]}}`, id, id)
 		case strings.HasPrefix(r.URL.Path, "/movie/"):
@@ -88,6 +96,7 @@ func newFilmWorld(t *testing.T) *filmWorld {
 		}
 	}))
 	t.Cleanup(tmdb.Close)
+	w.tmdb = tmdb.URL
 	cfg := &config.Config{DataDir: data}
 	client := metadata.NewTMDBAt("k", tmdb.URL)
 	w.Server = w.server(cfg, client)
@@ -517,6 +526,80 @@ func TestTitlePicturesAreMadeAtTheSizesAskedFor(t *testing.T) {
 	again.load(ctx, w.st)
 	if got := again.sizes(); len(got) != 2 {
 		t.Fatalf("after another start: %v", got)
+	}
+}
+
+// The vertical banners of Discover's front page are there before anybody opens a title: at
+// the width a phone of this house asked for, read from TMDB once each, the title's own
+// words picking none where every poster carries some. Where no phone asks, none is read.
+func TestTheBannersOfDiscoversFrontPageAreMadeReady(t *testing.T) {
+	ctx := context.Background()
+	w := newFilmWorld(t)
+	itemPictures = newCoverResizer(2)
+	floor := room.Floor
+	room.Floor = 0
+	defer func() { room.Floor = floor }()
+	var row []string
+	for i := 1; i <= 4; i++ {
+		row = append(row, fmt.Sprintf(`{"id":%d,"media_type":"tv","name":"Show %d","poster_path":"/n.jpg"}`, 100+i, 100+i))
+	}
+	w.front = `{"results":[` + strings.Join(row, ",") + `]}`
+	w.posters = map[string]string{"101": "null", "102": "null", "103": `"en"`, "104": "null"}
+	pics := &picturesOf{picture: pngOf(t, 2000, 3000)}
+	w.Server = w.server(w.cfg, metadata.NewTMDBThrough("k", w.tmdb, pics))
+	w.router.Get("/v1/discover/{type}/{tmdbId}/images/hero", w.discoverHero)
+	kept := func(id int) (names []string) {
+		files, _ := filepath.Glob(filepath.Join(w.cfg.CacheDir(), "discover", fmt.Sprintf("tv-%d-*.jpg", id)))
+		for _, f := range files {
+			_, size, _ := strings.Cut(filepath.Base(f), ".")
+			names = append(names, size)
+		}
+		return names
+	}
+
+	st := &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}
+	w.makePagesReady(ctx, st, 0)
+	if n := pics.reads.Load(); n != 0 {
+		t.Fatalf("%d banners were read for a house without a phone", n)
+	}
+	if code, _ := w.get("/v1/discover/tv/101/images/hero?w=1080"); code != 200 {
+		t.Fatalf("the banner answered %d", code)
+	}
+	w.makePagesReady(ctx, st, 0)
+	for _, id := range []int{101, 102, 104} {
+		if got := kept(id); !slices.Equal(got, []string{"w1080.jpg"}) {
+			t.Errorf("title %d has the copies %v, want the width asked for", id, got)
+		}
+	}
+	if got := kept(103); len(got) != 0 || pics.reads.Load() != 3 {
+		t.Fatalf("%d pictures were read, the title with no banner has %v", pics.reads.Load(), got)
+	}
+	w.makePagesReady(ctx, st, 0)
+	if n := pics.reads.Load(); n != 3 {
+		t.Fatalf("read again: %d", n)
+	}
+}
+
+// With TMDB's pictures away a round does not try every title's.
+func TestBannersThatDoNotComeEndTheRound(t *testing.T) {
+	ctx := context.Background()
+	w := newFilmWorld(t)
+	floor := room.Floor
+	room.Floor = 0
+	defer func() { room.Floor = floor }()
+	var row []string
+	w.posters = map[string]string{}
+	for i := 1; i <= 20; i++ {
+		row = append(row, fmt.Sprintf(`{"id":%d,"media_type":"tv","name":"Show %d","poster_path":"/n.jpg"}`, 100+i, 100+i))
+		w.posters[fmt.Sprint(100+i)] = "null"
+	}
+	w.front = `{"results":[` + strings.Join(row, ",") + `]}`
+	pics := &picturesOf{picture: []byte("not a picture")}
+	w.Server = w.server(w.cfg, metadata.NewTMDBThrough("k", w.tmdb, pics))
+	w.Server.asked.always(askedPicture{Type: discoverBanner, W: 1080})
+	w.makePagesReady(ctx, &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
+	if n := pics.reads.Load(); n != bannersFailMax {
+		t.Fatalf("%d pictures were asked for, want %d", n, bannersFailMax)
 	}
 }
 

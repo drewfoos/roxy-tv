@@ -181,6 +181,9 @@ func (s *Server) discoverDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, forCaller(r.Context(), d))
 }
 
+// bannerCopy is where the copy of the banner at path is kept that is width wide.
+func bannerCopy(path string, width int) string { return fmt.Sprintf("%s.w%d.jpg", path, width) }
+
 // GET /v1/discover/{type}/{tmdbId}/images/hero[?w=<px>]: a title page's vertical banner
 // (the detail's "hero": TMDB's best poster with no words on it), from the server's own
 // copy of it, read from TMDB the first time (discover/hero.go). ?w= resizes, never
@@ -201,8 +204,10 @@ func (s *Server) discoverHero(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
-		variant := fmt.Sprintf("%s.w%d.jpg", path, snapWidth(width))
-		if variantFresh(variant, path) || itemPictures.smaller(r.Context(), path, variant, snapWidth(width)) {
+		width = snapWidth(width)
+		s.asked.always(askedPicture{Type: discoverBanner, W: width}) // (made ahead at this width from now on)
+		variant := bannerCopy(path, width)
+		if variantFresh(variant, path) || itemPictures.smaller(r.Context(), path, variant, width) {
 			path = variant
 		}
 	}
