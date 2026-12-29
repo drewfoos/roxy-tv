@@ -2,7 +2,8 @@
 # Deploy Roxy Server on pookiebox from the git checkout (~/roxy-src).
 #
 # The web app is built into server/internal/web/dist (git-ignored, embedded by go:embed),
-# the tests run, then ~/roxy's docker compose builds the image from this checkout. Live
+# the tests run, then ~/roxy's docker compose builds the image from this checkout (the one
+# the script is in, whichever the compose file names). Live
 # data stays in ~/roxy/config; nothing here writes to it. On the way:
 #   - Nobody may be watching or listening, before the build and again before the switch
 #     (an ffmpeg at normal priority in the container, or a connection to the server):
@@ -337,7 +338,7 @@ rollback() {
 }
 
 deploy() {
-  local week commit old new previous
+  local week commit old new previous from built=0
   nobody_there "deployed" || exit 3
 
   if [ "$pull" = 1 ]; then
@@ -380,8 +381,15 @@ deploy() {
   # old holes. Best effort: with the registry out of reach the copies at hand are used.
   # And Debian's security fixes with them, once a week (the Dockerfile's APT_REFRESH).
   week="$(date +%G-W%V)"
-  (cd "$live" && { docker compose build --pull --build-arg "APT_REFRESH=$week" --build-arg "ROXY_COMMIT=$commit" ||
-    docker compose build --build-arg "APT_REFRESH=$week" --build-arg "ROXY_COMMIT=$commit"; })
+  # The compose file names a checkout too. Run from another one, this tested the one and
+  # shipped the other, with whatever unfinished work lay in it.
+  from=$(mktemp "${TMPDIR:-/tmp}/roxy-build-from.XXXXXX")
+  printf 'services:\n  %s:\n    build:\n      context: "%s"\n' "$container" "$src" >"$from"
+  (cd "$live" && export COMPOSE_FILE="docker-compose.yml:$from" &&
+    { docker compose build --pull --build-arg "APT_REFRESH=$week" --build-arg "ROXY_COMMIT=$commit" ||
+      docker compose build --build-arg "APT_REFRESH=$week" --build-arg "ROXY_COMMIT=$commit"; }) || built=$?
+  rm -f -- "$from"
+  [ "$built" = 0 ] || exit "$built"
   new=$(image_id "$image:latest")
 
   if itest_takes_an_image; then

@@ -73,6 +73,7 @@ case "$1" in
   compose)
     case "$2" in
       build)
+        [ -n "${COMPOSE_FILE:-}" ] && sed 's/^/build file: /' "${COMPOSE_FILE##*:}" >>"$st/calls"
         id=$(cat "$st/new_id")
         echo "$id" >"$(tagfile roxy-server:latest)"
         for a in "$@"; do
@@ -235,6 +236,7 @@ run
 expect_rc 0
 before "docker tag $old roxy-server:previous" "docker compose build"
 called "ROXY_COMMIT=abc1234"
+called "context: \"$(cd "$(dirname "$deploy")/.." && pwd)\"" # what was tested is what is built, whatever the compose file names
 called "itest ./internal/api image=$new"
 called "itest ./internal/probe image=$new"
 called "--network none"
