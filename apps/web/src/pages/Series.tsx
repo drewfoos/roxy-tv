@@ -281,8 +281,8 @@ function SeasonSelect({ seasons, counts, index, onSelect }: { seasons: SeasonEnt
 
 /**
  * An episode's card: a 16:9 still with a play ring, or dimmed with a replay arrow and a
- * "Watched" pill, "23m left" and the progress bar; under it "1. Title" with the menu and
- * what happens in it. `away`: not on the phone's short list. Marking it watched from the menu redraws the card at once.
+ * "Watched" pill, "23m left" and the progress bar; under it "1. Title" with the menu, the
+ * languages it can be heard in ("Dub | Sub") and what happens in it. `away`: not on the phone's short list. Marking it watched from the menu redraws the card at once.
  */
 export function EpisodeCard({ ep: given, number, away = false }: { ep: Item; number?: number | null; away?: boolean }) {
   const [played, setPlayed] = useWatchedState(given)
@@ -311,7 +311,12 @@ export function EpisodeCard({ ep: given, number, away = false }: { ep: Item; num
         {!playable && <span className="badge badge--tl">{ep.availability === 'unaired' ? 'Not out yet' : 'Missing'}</span>}
         <ProgressBar item={ep} />
       </div>
-      <div className="ep__name">{n != null ? `${n}. ${ep.title}` : ep.title}</div>
+      <div className="ep__words">
+        {/* One line, so a row's cards line up; the whole name is told on resting there. */}
+        <div className="ep__name" title={ep.title}>{n != null ? `${n}. ${ep.title}` : ep.title}</div>
+        {/* This episode's own sound: a show can have a dub for some of its episodes only. */}
+        <div className="ep__lang">{audioBadge(ep)}</div>
+      </div>
       {ep.overview && <p className="ep__about">{ep.overview}</p>}
     </>
   )

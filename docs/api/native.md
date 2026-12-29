@@ -778,7 +778,9 @@ TMDB client has its own token bucket, so the app cannot hammer TMDB.
   → `{items, page, totalPages}` (TMDB discover; cached 5 min per query; `anime` =
   Animation + Japanese original language). `GET /v1/discover/genres?type=` → `{genres}`.
 - `GET /v1/discover/requests` → `{items}` (everyone's, newest first).
-- `POST /v1/discover/requests/retry` (admin) → resend pending requests now.
+- `POST /v1/discover/requests/retry` (admin) → resend pending and failed requests now.
+  A series TMDB has no TVDB id for is refused when it is asked for (Sonarr knows series by
+  that id only) and never resent by itself; this route does try one saved earlier.
 
 ### Season layout
 
@@ -958,6 +960,7 @@ The arr connection settings, saved on the server (settings key `arr`, migration 
 - `POST /v1/settings/arr/test` `{kind, url, apiKey}` → `{version, appName, rootFolders,
   qualityProfiles, tags}` so the app can offer dropdowns.
 - `DELETE /v1/discover/requests/{id}` → 204; the requester or an admin only.
+  Any request, whatever became of it. Sonarr / Radarr keep what they were sent.
 
 ### Music source settings (admin)
 

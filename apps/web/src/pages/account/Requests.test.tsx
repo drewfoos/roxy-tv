@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   requests: vi.fn(async (): Promise<{ requests: unknown[] }> => ({ requests: [] })),
   declineRequest: vi.fn(async (..._args: unknown[]) => undefined),
   approveRequest: vi.fn(async (..._args: unknown[]) => undefined),
+  deleteRequest: vi.fn(async (..._args: unknown[]) => undefined),
 }))
 vi.mock('../../api/client', () => ({ api, ApiError: class extends Error {} }))
 
@@ -106,5 +107,44 @@ describe('The list', () => {
     api.requests.mockRejectedValue(new Error('The server did not answer.'))
     await open()
     expect(notices()).toEqual(['The server did not answer.'])
+  })
+})
+
+// A request that failed or was declined stood for good: nothing on any page removed it.
+describe('Removing a request', () => {
+  const at = (status: string) => ({ ...waiting('A', 'First show'), status, error: status === 'failed' ? 'no id' : undefined })
+  const button = () => host.querySelector('.req__remove button') as HTMLButtonElement
+  // (The button does not take a double-click for its answer: the clock moves on in between.)
+  let clock = 0
+  const later = () => (clock += 5000)
+  beforeEach(() => {
+    clock = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each(['failed', 'declined', 'approval', 'pending', 'sent'])('is offered for one that is %s, and asks first', async (status) => {
+    api.requests.mockResolvedValue({ requests: [at(status)] })
+    await open()
+    await press(card('First show'), 'Remove')
+    expect(api.deleteRequest).not.toHaveBeenCalled()
+    expect(button().textContent).toBe('Tap again to remove')
+    expect(card('First show').textContent?.includes('Sonarr keeps')).toBe(status === 'sent')
+    later()
+    api.requests.mockResolvedValue({ requests: [] })
+    await press(card('First show'), 'Tap again to remove')
+    expect(api.deleteRequest).toHaveBeenCalledWith('A')
+    expect(host.querySelector('.req')).toBeNull()
+  })
+
+  it('says why when it could not be removed, and keeps it', async () => {
+    api.requests.mockResolvedValue({ requests: [at('failed')] })
+    api.deleteRequest.mockRejectedValueOnce(new Error('The server is busy.'))
+    await open()
+    await press(card('First show'), 'Remove')
+    later()
+    await press(card('First show'), 'Tap again to remove')
+    expect(notices().join()).toContain('The server is busy.')
+    expect(card('First show')).toBeTruthy()
   })
 })

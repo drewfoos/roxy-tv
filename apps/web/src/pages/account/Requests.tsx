@@ -6,7 +6,7 @@ import { Said } from '../../components/Connection'
 import { SizedImg } from '../../components/Cards'
 import type { MediaRequest } from '../../api/admin'
 import { useAsync } from '../../hooks/useAsync'
-import { ActionButton, Notice, PanelHead, TextInput, errorText, formatWhen } from '../../components/Form'
+import { ActionButton, ConfirmButton, Notice, PanelHead, TextInput, errorText, formatWhen } from '../../components/Form'
 import { Spinner } from '../../components/Skeleton'
 import { effectiveState, isActive } from '../../components/DiscoverBits'
 
@@ -59,12 +59,13 @@ function asked(r: MediaRequest): string {
     .join(', ')}`
 }
 
-/** Requests (admin): every Discover request, with approve / decline for the waiting ones. */
+/** Requests (admin): every Discover request, with approve / decline for the waiting ones, and a way to remove any. */
 export function RequestsPage() {
   const { data, error, loading, reload } = useAsync('requests-admin', () => api.requests())
   const [filter, setFilter] = useState<Filter>('all')
   const [declining, setDeclining] = useState<string | null>(null)
   const [reason, setReason] = useState('')
+  const [removing, setRemoving] = useState<string | null>(null) // (asked about last)
   const [err, setErr] = useState<string | null>(null)
   const all = data?.requests ?? []
   // Fresh every 10 s while something downloads, else every minute.
@@ -163,6 +164,11 @@ export function RequestsPage() {
                       </button>
                     </div>
                   ))}
+              </div>
+              <div className="req__remove">
+                {/* What Sonarr / Radarr have stays with them: said once it is asked. */}
+                <ConfirmButton label="Remove" confirm="Tap again to remove" working="Removing…" takesBack onArmed={() => setRemoving(r.id)} onConfirm={() => act(() => api.deleteRequest(r.id))} />
+                {removing === r.id && r.status === 'sent' && <p>{r.type === 'movie' ? 'Radarr' : 'Sonarr'} keeps the title and anything it is downloading.</p>}
               </div>
             </div>
           ))}

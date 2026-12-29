@@ -126,9 +126,17 @@ export function DiscoverTitle() {
   const search = (fn: () => Promise<unknown>) => act(fn, () => setBurst(true))
   // Roxy forgets the request; what Sonarr / Radarr already have stays with them.
   const withdraw = (id: string) => {
-    if (!window.confirm(`Remove this request from Roxy? ${arr} keeps the title and anything it is downloading; remove it there to stop it.`)) return
+    const kept = req?.status === 'sent' ? ` ${arr} keeps the title and anything it is downloading; remove it there to stop it.` : ''
+    if (!window.confirm(`Remove this request from Roxy?${kept}`)) return
     act(() => api.deleteRequest(id))
   }
+  // Whatever became of it (failed and declined ones stood for good), by who asked or an
+  // admin: the server names the asker to those two only.
+  const removeButton = req != null && (admin || !!req.userId) && (
+    <button className="btn btn--outline" disabled={busy} onClick={() => withdraw(req.id)}>
+      Remove request
+    </button>
+  )
   const plural = (n: number) => `${n} season${n === 1 ? '' : 's'}`
 
   const notSetUp = admin ? (
@@ -161,6 +169,7 @@ export function DiscoverTitle() {
         ) : (
           notSetUp
         )}
+        {removeButton}
       </>
     )
   } else if (reqLive && missing.length === 0) {
@@ -169,13 +178,16 @@ export function DiscoverTitle() {
         <span className="btn btn--grey dtitle__done">
           <IconCheck size={18} /> {req.status === 'approval' ? 'Waiting for approval' : 'Requested'}
         </span>
-        <button className="btn btn--outline" disabled={busy} onClick={() => withdraw(req.id)}>
-          Remove request
-        </button>
+        {removeButton}
       </>
     )
   } else if (!d.requestsEnabled) {
-    actions = notSetUp
+    actions = (
+      <>
+        {notSetUp}
+        {removeButton}
+      </>
+    )
   } else {
     const label = busy
       ? 'Requesting…'
@@ -185,9 +197,12 @@ export function DiscoverTitle() {
           ? requestWords(`Request ${missing.length} more season${missing.length === 1 ? '' : 's'}`, withFilms.length, pending)
           : requestWords('Request', withFilms.length, pending)
     actions = (
-      <button className="btn btn--brand" disabled={busy || pending} aria-busy={label == null} onClick={() => requestAll()}>
-        {label ?? <ButtonCircle />}
-      </button>
+      <>
+        <button className="btn btn--brand" disabled={busy || pending} aria-busy={label == null} onClick={() => requestAll()}>
+          {label ?? <ButtonCircle />}
+        </button>
+        {removeButton}
+      </>
     )
   }
 

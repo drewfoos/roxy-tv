@@ -141,32 +141,50 @@ func (s *Store) RequestsByTMDB(ctx context.Context) (map[string]Request, error) 
 	return out, nil
 }
 
+// requestLists is a request's seasons, episodes and films as they are kept.
+func requestLists(r *Request) (seasons, episodes any, films string) {
+	if len(r.Seasons) > 0 {
+		b, _ := json.Marshal(r.Seasons)
+		seasons = string(b)
+	}
+	if len(r.Episodes) > 0 {
+		b, _ := json.Marshal(r.Episodes)
+		episodes = string(b)
+	}
+	if r.FilmAuto || len(r.FilmSeasons) > 0 {
+		b, _ := json.Marshal(filmScope{Auto: r.FilmAuto, Seasons: r.FilmSeasons})
+		films = string(b)
+	}
+	return seasons, episodes, films
+}
+
+// UpsertRequest saves a request somebody makes: a new one, or more of the one there is.
 func (s *Store) UpsertRequest(ctx context.Context, r *Request) error {
 	now := Now()
 	if r.CreatedAt == "" {
 		r.CreatedAt = now
 	}
 	r.UpdatedAt = now
-	var seasons sql.NullString
-	if len(r.Seasons) > 0 {
-		b, _ := json.Marshal(r.Seasons)
-		seasons = sql.NullString{String: string(b), Valid: true}
-	}
-	var episodes sql.NullString
-	if len(r.Episodes) > 0 {
-		b, _ := json.Marshal(r.Episodes)
-		episodes = sql.NullString{String: string(b), Valid: true}
-	}
-	films := ""
-	if r.FilmAuto || len(r.FilmSeasons) > 0 {
-		b, _ := json.Marshal(filmScope{Auto: r.FilmAuto, Seasons: r.FilmSeasons})
-		films = string(b)
-	}
+	seasons, episodes, films := requestLists(r)
 	_, err := execSQL(ctx, s.db, `INSERT INTO requests (id, media_type, tmdb_id, title, year, poster_path, user_id, status, arr_id, error, created_at, updated_at, seasons, requested_by, episodes, film_scope)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(media_type, tmdb_id) DO UPDATE SET status = excluded.status, arr_id = excluded.arr_id, error = excluded.error, updated_at = excluded.updated_at, seasons = excluded.seasons, episodes = excluded.episodes, film_scope = excluded.film_scope`,
 		r.ID, r.MediaType, r.TMDBID, r.Title, nullInt(r.Year), nullStr(r.PosterPath), r.UserID, r.Status, nullInt(r.ArrID), nullStr(r.Error), r.CreatedAt, r.UpdatedAt, seasons, nullStr(r.UserName), episodes, films)
 	return err
+}
+
+// UpdateRequest saves what became of a request that was read before, and says whether it
+// is still there: one that was removed meanwhile (sending it takes seconds) stays removed.
+func (s *Store) UpdateRequest(ctx context.Context, r *Request) (bool, error) {
+	r.UpdatedAt = Now()
+	seasons, episodes, films := requestLists(r)
+	res, err := execSQL(ctx, s.db, `UPDATE requests SET status = ?, arr_id = ?, error = ?, updated_at = ?, seasons = ?, episodes = ?, film_scope = ? WHERE id = ?`,
+		r.Status, nullInt(r.ArrID), nullStr(r.Error), r.UpdatedAt, seasons, episodes, films, r.ID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) DeleteRequest(ctx context.Context, id string) error {

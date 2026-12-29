@@ -810,7 +810,7 @@ func (s *Service) requestFilm(ctx context.Context, series *store.Request, tmdbID
 	} else {
 		s.send(ctx, r, det)
 	}
-	if err := s.store.UpsertRequest(ctx, r); err != nil {
+	if _, err := s.store.UpdateRequest(ctx, r); err != nil {
 		slog.Warn("discover: saving story film request after sending (retried as pending)", "film", det.Title, "err", err)
 	}
 	s.radarrHas.put(strconv.Itoa(tmdbID), true)

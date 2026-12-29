@@ -963,6 +963,10 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .req__sub { font-size: 13px; color: #a0a0a0; }
 .req__status { font-size: 13px; color: #d8d8d8; margin-top: 2px; }
 .req__status--wait { color: var(--accent-light); font-weight: 600; }
+.req__remove { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; width: 170px; }
+.req__remove .btn { height: 34px; padding: 0 14px; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.req__remove p { margin: 0; font-size: 12px; line-height: 16px; text-align: right; color: var(--muted); }
+@media (max-width: 600px) { .req { flex-wrap: wrap; } .req__remove { flex: 1 0 100%; } .req__remove p { max-width: none; } }
 .req__decline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .req__decline .finput { flex: 1; min-width: 160px; height: 36px; }
 

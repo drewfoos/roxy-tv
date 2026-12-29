@@ -473,6 +473,10 @@ func TestACastThatFailedIsAskedForBehindThePage(t *testing.T) {
 func TestTitlePicturesAreMadeAtTheSizesAskedFor(t *testing.T) {
 	ctx := context.Background()
 	w := newFilmWorld(t)
+	// Pictures are made only while the disk has room: not a matter of the machine this runs on.
+	floor := room.Floor
+	room.Floor = 0
+	defer func() { room.Floor = floor }()
 	itemPictures = newCoverResizer(2)
 	picture := func(id, typ, name string, b []byte, width, height int) string {
 		t.Helper()

@@ -160,6 +160,8 @@ The full feature list, server and apps. The short version is in the [README](../
     grabs blocks the pack.
   - A show Sonarr has but does not monitor is treated as kept by hand: the request is
     refused rather than turning on downloads for the whole series.
+  - Any request can be removed by who asked or an admin, failed and declined ones too;
+    a series Sonarr cannot know (no TVDB id) is refused at once, with the reason.
   - A finished import shows up in seconds, from the webhook or from the request tracker
     noticing the new files.
   - With Prowlarr configured (`ROXY_PROWLARR_URL`, `ROXY_PROWLARR_API_KEY`), Roxy finds

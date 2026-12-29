@@ -193,6 +193,16 @@ describe("a series' page", () => {
     expect(api.titlePage).toHaveBeenCalledTimes(1)
   })
 
+  // "i dont know the language of the episode": only the show said it, for all of them at once.
+  it('says the languages of each episode, by its own sound', async () => {
+    const heard = (n: number, ...langs: string[]) => ep(2, n, { isAnime: true, mediaSources: [{ id: `f${n}`, streams: langs.map((language, index) => ({ index, type: 'audio', language })) }] as never })
+    const items = [heard(1, 'jpn', 'eng'), heard(2, 'jpn'), heard(3, 'eng'), heard(4, 'und')]
+    api.titlePage.mockResolvedValue(seriesPage({ episodes: { parent: 's2', items, total: 4 } }))
+    await open('/series/show')
+    expect(all('.ep__lang')).toEqual(['Dub | Sub', 'Sub', 'Dub', ''])
+    expect(host.querySelector('.ep__name')?.getAttribute('title')).toBe('Part 1')
+  })
+
   it('says which episode was begun, and how much is left of it', async () => {
     api.titlePage.mockResolvedValue(seriesPage({ next: ep(2, 3, { runtimeMs: 1_440_000, userData: { positionMs: 600_000, played: false } as Item['userData'] }) }))
     await open('/series/show')

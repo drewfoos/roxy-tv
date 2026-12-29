@@ -297,7 +297,7 @@ func (s *Service) SaveArrSettings(ctx context.Context, cfg ArrSettings) error {
 			r := &all[i]
 			if r.Status == "failed" {
 				r.Status, r.Error = "pending", ""
-				_ = s.store.UpsertRequest(ctx, r)
+				_, _ = s.store.UpdateRequest(ctx, r)
 			}
 		}
 	}
@@ -320,18 +320,36 @@ func (s *Service) TestArr(ctx context.Context, kind string, cfg arr.Config) (*ar
 	return c.Test(ctx)
 }
 
-// RetryPending sends every pending (or failed) request to its arr app; a no-op for
-// kinds without a configured server. Called after settings change and periodically.
-func (s *Service) RetryPending(ctx context.Context) {
-	all, err := s.store.ListRequests(ctx)
+// noTVDB is why a series cannot be sent: Sonarr knows series by their TVDB id only. Asking
+// again changes nothing, so it is refused when it is asked for, and a request that failed
+// for it is not sent again by itself (it was, every ten minutes for as long as it stood).
+const noTVDB = "TMDB has no TVDB id for this series"
+
+func errNoTVDB() error {
+	return errors.New("this series can't be requested: Sonarr needs its TVDB id, and TMDB has none for it yet")
+}
+
+// RetryPending sends every pending (or failed) request to its arr app; a no-op for the
+// arr that is not configured. Those that cannot succeed are left alone (noTVDB).
+func (s *Service) RetryPending(ctx context.Context) { s.retry(ctx, false) }
+
+// RetryAll is RetryPending with every failed request, by an admin's hand: TMDB may have
+// got the id since.
+func (s *Service) RetryAll(ctx context.Context) { s.retry(ctx, true) }
+
+func (s *Service) retry(ctx context.Context, all bool) {
+	list, err := s.store.ListRequests(ctx)
 	if err != nil {
 		return
 	}
-	for i := range all {
-		r := &all[i]
+	for i := range list {
+		r := &list[i]
 		_ = safe.Do("discover: a pending request", r.Title, func() {
 			// Sent ones are done; ones waiting for (or refused) approval wait for an admin.
 			if r.Status == "sent" || r.Status == "approval" || r.Status == "declined" || !s.RequestsEnabled(r.MediaType) {
+				return
+			}
+			if !all && r.Status == "failed" && r.Error == noTVDB {
 				return
 			}
 			det, err := s.Detail(ctx, r.MediaType, r.TMDBID)
@@ -342,8 +360,12 @@ func (s *Service) RetryPending(ctx context.Context) {
 			if det.LibraryItemID != "" && r.MediaType == "movie" {
 				return // already there; the request shows as available (a series may still lack seasons)
 			}
+			// Removed since the list was read: not sent.
+			if now, err := s.store.GetRequestByID(ctx, r.ID); err != nil || now == nil {
+				return
+			}
 			s.send(ctx, r, det)
-			if err := s.store.UpsertRequest(ctx, r); err != nil {
+			if _, err := s.store.UpdateRequest(ctx, r); err != nil {
 				slog.Warn("discover: retry save", "title", r.Title, "err", err)
 			}
 		})
@@ -1165,6 +1187,9 @@ func (s *Service) Request(ctx context.Context, kind string, tmdbID int, user *mo
 	if err != nil {
 		return nil, err
 	}
+	if kind == "tv" && det.TVDBID == 0 {
+		return nil, errNoTVDB()
+	}
 	if kind == "tv" && len(episodes) > 0 {
 		return s.requestEpisodes(ctx, det, user, episodes)
 	}
@@ -1296,7 +1321,19 @@ func (s *Service) Approve(ctx context.Context, id string) (*store.Request, error
 	}
 	r.Status, r.Error = "pending", ""
 	s.send(ctx, r, det)
-	return r, s.store.UpsertRequest(ctx, r)
+	return s.updated(ctx, r)
+}
+
+// updated saves an admin's word on a request, unless it was removed meanwhile.
+func (s *Service) updated(ctx context.Context, r *store.Request) (*store.Request, error) {
+	there, err := s.store.UpdateRequest(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	if !there {
+		return nil, errors.New("request not found")
+	}
+	return r, nil
 }
 
 // Decline turns a waiting request down (admin); reason is shown to the household.
@@ -1309,7 +1346,7 @@ func (s *Service) Decline(ctx context.Context, id, reason string) (*store.Reques
 		return nil, errors.New("only requests waiting for approval can be declined")
 	}
 	r.Status, r.Error = "declined", strings.TrimSpace(reason)
-	return r, s.store.UpsertRequest(ctx, r)
+	return s.updated(ctx, r)
 }
 
 // requestEpisodes adds individual episodes (specials) to the series' request. The
@@ -1403,7 +1440,7 @@ func (s *Service) send(ctx context.Context, r *store.Request, det *Detail) {
 			return
 		}
 		if det.TVDBID == 0 {
-			r.Status, r.Error = "failed", "TMDB has no TVDB id for this series"
+			r.Status, r.Error = "failed", noTVDB
 			slog.Warn("discover: request failed", "ref", FailureRef(r), "title", r.Title, "err", r.Error)
 			return
 		}

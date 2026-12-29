@@ -5,38 +5,41 @@
 .page--title { position: relative; overflow-x: clip; }
 
 /* ---- the top ---- */
-.title__banner { --copy: 600px; position: relative; isolation: isolate; display: flex; align-items: flex-end; padding: 0 var(--gutter); }
+/* --gap: the room between the parts of the copy. What belongs together stands closer (the
+   facts and the genres, the progress and its buttons); the buttons have air around them. */
+.title__banner { --copy: 600px; --gap: 22px; position: relative; isolation: isolate; display: flex; align-items: flex-end; padding: 0 var(--gutter); }
 /* (The next heading and the tops of its cards show under it.) */
-.title__banner--film { min-height: clamp(460px, calc(100vh - var(--topbar-h) - 150px), 62vw); }
-.title__banner--series { min-height: clamp(340px, 46vh, 34vw); }
+.title__banner--film { min-height: clamp(460px, calc(100vh - var(--topbar-h) - 170px), 62vw); }
+.title__banner--series { min-height: clamp(360px, 48vh, 34vw); }
 .title__art { position: absolute; right: 0; top: 0; z-index: -1; height: 100%; aspect-ratio: 16 / 9; min-width: 62%; max-width: 100%; overflow: hidden; }
 .title__banner--series .title__art { aspect-ratio: auto; width: 66%; }
 .title__art img, .title__art .bone { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; border-radius: 0; }
 .title__art::after { content: ""; position: absolute; inset: -1px; background:
   linear-gradient(to right, var(--bg) 0%, rgba(10, 10, 14, 0.86) 16%, rgba(10, 10, 14, 0.46) 34%, rgba(10, 10, 14, 0) 58%),
   linear-gradient(to top, var(--bg) 0%, rgba(10, 10, 14, 0.7) 16%, rgba(10, 10, 14, 0) 46%); }
-.title__over { width: min(var(--copy), 100%); padding: 40px 0 12px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55); }
+.title__over { width: min(var(--copy), 100%); padding: 44px 0 8px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55); }
 .title__head { width: 100%; max-width: 420px; margin: 0; }
 .title__logo { display: block; width: 100%; height: clamp(84px, 19vh, 170px); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.55)) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45)); } /* (the light edge: some logos are nearly black) */
 .title__banner--series .title__head { max-width: 340px; }
 .title__banner--series .title__logo { height: clamp(70px, 13vh, 130px); }
 .title__name { max-width: none; font-size: clamp(32px, 3.2vw, 60px); font-weight: 800; line-height: 1.08; text-wrap: balance; }
-.title__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 18px; font-size: 16px; line-height: 22px; font-weight: 500; color: rgba(255, 255, 255, 0.92); }
-.title__genres { margin-top: 5px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.66); }
+.title__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: var(--gap); font-size: 16px; line-height: 22px; font-weight: 500; color: rgba(255, 255, 255, 0.92); }
+.title__genres { margin-top: 7px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.66); }
 .title__genres a:not(:first-child)::before { content: "·"; display: inline-block; margin: 0 8px; }
 .title__genres a:hover { color: #fff; }
-.title__story { margin-top: 14px; }
+.title__story { margin-top: calc(var(--gap) * 0.8); }
 .title__synopsis { margin: 0; font-size: 17px; line-height: 25px; color: rgba(255, 255, 255, 0.92); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .title__banner--series .title__synopsis { -webkit-line-clamp: 2; font-size: 16px; line-height: 23px; }
-.title__credits { display: grid; gap: 2px; margin-top: 12px; font-size: 14px; line-height: 21px; color: rgba(255, 255, 255, 0.72); }
+.title__credits { display: grid; gap: 4px; margin-top: calc(var(--gap) * 0.7); font-size: 14px; line-height: 21px; color: rgba(255, 255, 255, 0.72); }
 .title__credits a { color: #fff; }
 .title__credits a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.title__left { display: flex; align-items: center; gap: 14px; margin-top: 18px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.82); white-space: nowrap; }
+.title__left { display: flex; align-items: center; gap: 14px; margin-top: calc(var(--gap) * 1.3); font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.82); white-space: nowrap; }
 .title__left b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 600; color: #fff; }
 .title__bar { flex: none; width: 200px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
 .title__left b + .title__bar { width: 110px; }
 .title__bar i { display: block; height: 100%; background: var(--accent); }
-.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: calc(var(--gap) * 1.4); }
+.title__left + .title__actions { margin-top: calc(var(--gap) * 0.75); }
 .title__actions .btn { height: 46px; padding: 0 22px 0 16px; gap: 8px; border-radius: 6px; font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; text-shadow: none; transition: background-color 150ms; }
 .title__actions .btn:not(:has(svg, .spinner, .btn__circle)) { padding: 0 24px; }
 .title__actions .btn--brand { background: #fff; color: #0b0b0f; }
@@ -50,9 +53,9 @@
 .title__notice { margin: 0 var(--gutter) 16px; }
 
 /* ---- the sections ---- */
-.page--title .row, .eps { margin-top: 40px; }
-.title__banner--film + .row { margin-top: 20px; }
-.title__banner--series + .eps { margin-top: 16px; }
+.page--title .row, .eps { margin-top: 48px; }
+.title__banner--film + .row, .title__banner--film + .alike > .row { margin-top: 36px; }
+.title__banner--series + .eps { margin-top: 40px; }
 .page--title .row__title { font-size: 24px; line-height: 32px; }
 /* (One corner for every picture on the page.) */
 .page--title .card__art, .page--title .card__hover, .page--title .row .bone { border-radius: 6px; }
@@ -64,7 +67,7 @@
 /* ---- episodes ---- */
 .eps { --ep-cols: 4; --ep-gap: 20px; }
 .page--title .eps > .row { margin-top: 0; }
-.eps__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 0 var(--gutter); margin-bottom: 14px; }
+.eps__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 0 var(--gutter); margin-bottom: 18px; }
 .eps__tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .eps__tool { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 6px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); white-space: nowrap; transition: background-color 150ms; }
 .eps__tool--icon { width: 40px; padding: 0; justify-content: center; }
@@ -90,7 +93,9 @@
 .ep__art { display: block; position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--surface-high); }
 .ep__art img { width: 100%; height: 100%; object-fit: cover; transition: transform 200ms; }
 .ep:hover .ep__art img { transform: scale(1.03); }
-.ep__name { margin: 12px 34px 0 0; font-size: 16px; font-weight: 600; line-height: 21px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ep__name { margin: 12px 34px 0 0; font-size: 16px; font-weight: 600; line-height: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (Its line is kept when nothing is known: the texts of a row stay level.) */
+.ep__lang { margin: 3px 34px 0 0; min-height: 18px; font-size: 13px; font-weight: 500; line-height: 18px; color: rgba(255, 255, 255, 0.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep__about { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.62); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* The menu's dots stand beside the title, over the card's link. */
 .ep > .card__menu { opacity: 1; position: absolute !important; right: -6px; top: 0; padding-top: calc(100cqw * 0.5625 + 6px); pointer-events: none; }
@@ -119,7 +124,8 @@
 }
 @media (min-width: 1720px) {
   .eps { --ep-cols: 5; } .castrow { --row-cols: 11; }
-  .title__banner { --copy: 720px; }
+  .title__banner { --copy: 720px; --gap: 28px; }
+  .title__banner--series + .eps { margin-top: 48px; }
   .title__head { max-width: 520px; }
   .title__facts { font-size: 18px; line-height: 25px; }
   .title__genres, .title__credits { font-size: 16px; line-height: 23px; }
@@ -129,7 +135,7 @@
 }
 @media (min-width: 2160px) { .eps { --ep-cols: 6; } .castrow { --row-cols: 13; } }
 @media (min-width: 2200px) {
-  .title__banner { --copy: 860px; }
+  .title__banner { --copy: 860px; --gap: 34px; }
   .title__head { max-width: 620px; }
   .title__banner--series .title__head { max-width: 480px; }
   .title__banner--series .title__logo { height: clamp(100px, 13vh, 190px); }
@@ -139,10 +145,11 @@
   .title__left b { font-size: 19px; }
   .title__synopsis, .title__banner--series .title__synopsis { font-size: 21px; line-height: 31px; }
   .title__actions .btn { height: 58px; font-size: 20px; }
-  .page--title .row, .eps { margin-top: 56px; }
+  .page--title .row, .eps, .title__banner--series + .eps { margin-top: 64px; }
   .page--title .row__title { font-size: 30px; line-height: 38px; }
   .seasonsel__btn { height: 46px; font-size: 17px; }
   .ep__name { font-size: 18px; line-height: 24px; }
+  .ep__lang { font-size: 15px; line-height: 21px; min-height: 21px; }
   .ep__about { font-size: 16px; line-height: 23px; }
   .about__story { font-size: 20px; line-height: 31px; }
   .about dl { font-size: 17px; line-height: 25px; gap: 10px; }
@@ -156,7 +163,7 @@
   .page--title { display: flex; flex-direction: column; }
   .page--title > .alike { order: 1; }
   .page--title > .footer { order: 2; }
-  .title__banner { display: block; min-height: 0; padding: 0; }
+  .title__banner { --gap: 20px; display: block; min-height: 0; padding: 0; }
   .title__art, .title__banner--series .title__art { position: relative; width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 0.95; max-height: 58vh; transform: translateY(calc(var(--sy, 0) * 0.4px)); }
   .title__banner--series .title__art { aspect-ratio: 16 / 11; }
   .title__art img { object-position: 50% 30%; }
@@ -166,20 +173,21 @@
   .title__head, .title__banner--series .title__head { max-width: 72%; }
   .title__logo, .title__banner--series .title__logo { height: 92px; object-position: center bottom; }
   .title__name, .title__banner--series .title__name { max-width: 100%; font-size: 30px; line-height: 34px; text-align: center; }
-  .title__facts { justify-content: center; gap: 4px 12px; margin-top: 12px; font-size: 14px; line-height: 20px; }
+  .title__facts { justify-content: center; gap: 4px 12px; margin-top: 16px; font-size: 14px; line-height: 20px; }
   .title__genres { text-align: center; font-size: 13px; }
-  .title__left { order: 1; width: 100%; gap: 10px; margin-top: 14px; font-size: 13px; }
+  .title__left { order: 1; width: 100%; gap: 10px; margin-top: 22px; font-size: 13px; }
   .title__bar, .title__left b + .title__bar { flex: 1 0 60px; width: auto; }
-  .title__actions { order: 2; width: 100%; gap: 8px; margin-top: 14px; }
+  .title__actions { order: 2; width: 100%; gap: 10px; margin-top: 22px; }
+  .title__left + .title__actions { margin-top: 14px; }
   .title__actions .btn { flex: 1 1 0; padding: 0 12px; border-radius: 8px; font-size: 15px; }
   .title__actions .btn--brand { flex: 1 0 100%; font-size: 16px; }
-  .title__story { order: 3; width: 100%; margin-top: 16px; }
+  .title__story { order: 3; width: 100%; margin-top: 24px; }
   .title__synopsis, .title__banner--series .title__synopsis { display: block; font-size: 15px; line-height: 22px; }
   .title__synopsis--clamped, .title__banner--series .title__synopsis--clamped { display: -webkit-box; -webkit-line-clamp: 3; }
   .title__morebtn { margin-top: 6px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); }
-  .title__credits { order: 4; width: 100%; }
+  .title__credits { order: 4; width: 100%; margin-top: 16px; }
   .title__notice { margin: 0 16px 12px; }
-  .page--title .row, .eps, .title__banner + .row, .title__banner--series + .eps { margin-top: 28px; }
+  .page--title .row, .eps, .title__banner + .row, .title__banner--film + .alike > .row, .title__banner--series + .eps { margin-top: 36px; }
   .page--title .row__title { font-size: 20px; line-height: 26px; }
   .castrow { --row-cols: 3; }
   .castrow .row__track { grid-auto-columns: 100px; }
@@ -198,7 +206,9 @@
   .ep__art .play-ring { width: 34px; height: 34px; margin: -17px 0 0 -17px; }
   .ep__art .watched-overlay svg { width: 20px; height: 20px; padding: 7px; }
   .ep__art .badge--br { bottom: 6px; right: 5px; }
-  .ep__name { margin: 0 34px 0 0; font-size: 15px; line-height: 19px; -webkit-line-clamp: 3; }
+  /* (Beside its still, a row of its own: two lines fit, and there is no resting on it.) */
+  .ep__name { margin: 0 34px 0 0; font-size: 15px; line-height: 19px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .ep__lang:empty { display: none; }
   .ep__about { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; line-height: 18px; }
   .ep > .card__menu { right: 8px; top: 30px; padding: 0; }
 

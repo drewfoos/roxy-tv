@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   discoverDetail: vi.fn(),
   discoverFilms: vi.fn(),
   discoverRequest: vi.fn(),
+  deleteRequest: vi.fn(),
   discoverMoreDetails: vi.fn(),
 }))
 vi.mock('../api/client', () => ({ api, ApiError: class extends Error {} }))
@@ -87,5 +88,34 @@ describe('a request Roxy refuses', () => {
     const line = host.querySelector('.dtitle__line')!
     expect(line.textContent).toContain('Request failed  ·  Sonarr refused it.')
     expect(line.querySelector('.said__ref')?.textContent).toBe('Reference abcd1234')
+  })
+})
+
+// "Remove request" stood only beside a request under way: one that had failed or was
+// declined could not be removed by anybody.
+describe('Remove request', () => {
+  const asked = (status: string, userId?: string) => detail({ request: { id: 'r', type: 'tv', tmdbId: 500, title: 'A show', status, userId } as never })
+  afterEach(() => vi.restoreAllMocks())
+
+  it.each(['failed', 'declined', 'sent'])('takes away the one that is %s, once that is confirmed', async (status) => {
+    api.discoverDetail.mockResolvedValue(asked(status, 'me'))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await open()
+    await act(async () => button(/^Remove request$/).click())
+    expect(api.deleteRequest).not.toHaveBeenCalled()
+    expect(confirm.mock.calls[0][0]?.includes('Sonarr keeps')).toBe(status === 'sent')
+    confirm.mockReturnValue(true)
+    api.discoverDetail.mockResolvedValue(detail())
+    await act(async () => button(/^Remove request$/).click())
+    await act(async () => {})
+    expect(api.deleteRequest).toHaveBeenCalledWith('r')
+    expect(button(/^Remove request$/)).toBeUndefined()
+  })
+
+  it("is not offered for somebody else's", async () => {
+    api.discoverDetail.mockResolvedValue(asked('failed'))
+    await open()
+    expect(button(/^Request again$/)).toBeTruthy()
+    expect(button(/^Remove request$/)).toBeUndefined()
   })
 })

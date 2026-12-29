@@ -149,7 +149,7 @@ func (s *Server) discoverRetry(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) || !s.discoverGuard(w) {
 		return
 	}
-	s.discover.RetryPending(r.Context())
+	s.discover.RetryAll(r.Context())
 	items, err := s.discover.Requests(r.Context())
 	if err != nil {
 		serverError(w, r, err)
