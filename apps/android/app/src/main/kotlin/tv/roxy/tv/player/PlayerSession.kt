@@ -783,8 +783,11 @@ class PlayerSession(
 
             override fun onPauseChanged(paused: Boolean) {
                 refreshUi(forceGlue = true)
+                // mpv stops by itself where a video is over: that is the end, not a pause. Taken for
+                // one, it brought the bar up over the change to the next episode. (Not asked of
+                // whether it stands now: this word of it may come after the next file's.)
+                if (paused && !player.pauseAsked()) return
                 if (paused) showControls() else scheduleHide()
-                // keep-open pauses at the end of the file: that is the end, not a pause.
                 if (paused && atEnd()) return
                 reportProgress(if (paused) "pause" else "resume")
             }
@@ -1940,7 +1943,8 @@ class PlayerSession(
                     }
                 }
             }
-            EndAction.Stay -> {}
+            // It stands there for good now, and says so; on the TV the card has the screen to itself.
+            EndAction.Stay -> { refreshUi(forceGlue = true); if (!onTv) showControls() }
         }
     }
 
@@ -2385,6 +2389,13 @@ class PlayerSession(
         followSubtitleOffset()
     }
 
+    /**
+     * Whether the viewer is shown a paused video. One that ran out ([MpvPlayer.pauseAsked]) is
+     * going on by itself, to the next episode or to a stream that was lost; it stands only
+     * where nothing follows by itself (its end with autoplay off, the card offering the next).
+     */
+    private fun standsStill(): Boolean = player.isPaused() && (player.pauseAsked() || (life.ended && !life.waitingForNext && !(autoplay && next != null)))
+
     /** Pulls position, tracks and state from mpv into the controls' state. */
     fun refreshUi(forceGlue: Boolean = false) {
         // Callbacks posted by mpv (e.g. the pause from onStop) can land after destroy.
@@ -2416,6 +2427,7 @@ class PlayerSession(
             bufferedSec = loadedToSec(fromDisk, durationSec, if (changingItem) null else player.cacheEndSeconds()),
             scrubSec = scrubTarget,
         )
+        val paused = standsStill()
         ui = PlayerUiState(
             title = title,
             subtitle = subtitleLine,
@@ -2425,8 +2437,8 @@ class PlayerSession(
             qualityKey = if (auto && menu.options.first().isAuto) QualityOption.AUTO else chosenComing?.quality?.key ?: if (transcoding) quality.key else QualityOption.Original.key,
             qualityNote = menu.note,
             castAvailable = !(local && serverAway),
-            paused = player.isPaused(),
-            buffering = (player.isBuffering() || player.betweenVideos || reconnecting || (switching && reloadTarget != null)) && !player.isPaused() && SystemClock.elapsedRealtime() >= quietUntil,
+            paused = paused,
+            buffering = (player.isBuffering() || player.betweenVideos || reconnecting || life.waitingForNext || (switching && reloadTarget != null)) && !paused && SystemClock.elapsedRealtime() >= quietUntil,
             muted = player.isMuted(),
             speed = player.speed(),
             fillScreen = player.isFill(),
@@ -2469,7 +2481,7 @@ class PlayerSession(
         // picture's time before its start; a start sooner than the next look (twice a second)
         // gets a timer of its own, set again at every look (a seek, a pause, another speed).
         main.removeCallbacks(skipAtStart)
-        if (autoSkip && !ui.paused) {
+        if (autoSkip && !player.isPaused()) {
             val done = { seg: MediaSegment -> segKey(seg) in skipped }
             val seg = AutoSkip.due(position.positionSec, ui.segments, done)
             if (seg != null) {
@@ -2500,7 +2512,7 @@ class PlayerSession(
                 NextCardStep.StopCountdown -> { countdownJob?.cancel(); nextCard = nextCard?.copy(secondsLeft = null) }
                 NextCardStep.Keep -> {}
             }
-            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !ui.paused && !host.inPip && position.positionSec >= triggerAt) showNextCard(n, ui.durationSec - position.positionSec)
+            if (nextCardEnabled && n != null && nextCard == null && !nextCardDismissed && !player.isPaused() && !host.inPip && position.positionSec >= triggerAt) showNextCard(n, ui.durationSec - position.positionSec)
         }
     }
 

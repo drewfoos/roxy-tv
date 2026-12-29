@@ -420,6 +420,8 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
   const onOtherFileRef = useRef(onOtherFile)
   onOtherFileRef.current = onOtherFile
   const autoplayRef = useRef(true)
+  const nextRef = useRef(next)
+  nextRef.current = next
   const [skip, setSkip] = useState<MediaSegment | null>(null)
   const [advisory, setAdvisory] = useState(true)
   // A passing problem that leaves playback going, shown for a few seconds: "2 subtitle
@@ -1317,7 +1319,8 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     const onEnd = () => {
       if (reconnect(true) !== 'end') return
       dropComing()
-      means(false)
+      // (With another to go on with nothing stops: the controls came up over the change to it.)
+      if (!autoplayRef.current || !nextRef.current) means(false)
       report(true)
       if (autoplayRef.current) onEnded?.()
     }

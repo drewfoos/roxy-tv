@@ -1508,6 +1508,13 @@ class MpvPlayer(
 
     fun isPaused(): Boolean = if (betweenVideos) wantsPaused || stands else pausedFlag
 
+    /**
+     * Somebody means it to stand: the viewer, the session, the remote looking for a place. A
+     * pause nobody asked for is mpv's own: what it read ran out and it stands on the last
+     * picture (keep-open), at a video's end or where its stream was lost.
+     */
+    fun pauseAsked(): Boolean = wantsPaused || stands || held
+
     /** Waiting on the network, a seek or a load (not a pause the viewer asked for). */
     fun isBuffering(): Boolean = lastBuffering
 

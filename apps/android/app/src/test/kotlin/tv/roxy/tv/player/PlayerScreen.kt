@@ -109,6 +109,8 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
     val gone: Boolean get() = left || activity.isFinishing
     /** The file's clock goes on while it plays (see [pass]); false to hold it, as a starved stream is. */
     var playsOn = true
+    /** At a file's end mpv's own pause is heard before the end is. */
+    var pausesFirst = false
     /** How long an open file takes to its first picture: a conversion says 0:00 until then, as mpv does of one. */
     var pictureAfterMs = 200L
     /** The line has room for a second stream: another quality is opened beside the one that plays (ChangeOver), and is here after [besideAfterMs] (below 0: it cannot be opened). */
@@ -144,7 +146,8 @@ internal class PlayerScreen(private val server: Shows, settings: PlayerSettings 
             if (playsOn && at != null && lib.getPropertyBoolean("pause") == false && lib.getPropertyBoolean("seeking") != true && lib.getPropertyBoolean("eof-reached") != true) {
                 val to = (at + LOOK_MS / 1000.0).coerceAtMost(EPISODE_SEC.toDouble())
                 lib.say("time-pos", to)
-                if (to >= EPISODE_SEC) lib.say("eof-reached", true)
+                // The last picture stands and mpv pauses by itself (keep-open), told in the order it likes.
+                if (to >= EPISODE_SEC) (if (pausesFirst) listOf("pause", "eof-reached") else listOf("eof-reached", "pause")).forEach { lib.say(it, true) }
             }
         }
         lib.settle()

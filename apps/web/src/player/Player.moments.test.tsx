@@ -928,3 +928,46 @@ describe('the file goes while it plays', () => {
     expect(seen().notes).toBe('')
   })
 })
+
+// An episode that is over is not one somebody paused: the bar came up over its last picture
+// and stood over the first seconds of the next one.
+describe('the end of an episode', () => {
+  const bar = () => !host.querySelector('.player')!.classList.contains('player--hidden')
+  const says = (word: string) => !!host.querySelector(`button[aria-label="${word}"]`)
+
+  it('goes on to the next one with nothing on the screen', async () => {
+    page.onNext = () => undefined
+    await open(Player, episode('a', { at: DURATION - 20 }))
+    await comes(60)
+    await plays(5)
+    await wait(5000)
+    expect(bar()).toBe(false)
+    page.onEnded = () => { expect(bar()).toBe(false) }
+    await plays(30)
+    expect(page.ended).toBe(1)
+    expect(bar()).toBe(false)
+    expect(says('Pause')).toBe(true)
+    await turnTo(episode('b'))
+    expect(bar()).toBe(false)
+    await comes()
+    expect(bar()).toBe(false)
+    expect(film().paused).toBe(false)
+  })
+
+  it('stops, and says so, when nothing follows or autoplay is off', async () => {
+    for (const autoplay of [true, false]) {
+      prefs.set({ autoplay })
+      page.onNext = autoplay ? undefined : () => undefined
+      await open(Player, episode('a', { at: DURATION - 20 }))
+      await comes(60)
+      await plays(5)
+      await wait(5000)
+      expect(bar()).toBe(false)
+      await plays(30)
+      expect(bar()).toBe(true)
+      expect(says('Play')).toBe(true)
+      await end()
+      begin()
+    }
+  })
+})

@@ -200,6 +200,31 @@ class TvSkipNextTest {
         assertEquals("the controls are there to go on with", "seek-bar", s.focus())
     }
 
+    // The credits of some shows end with fifteen seconds of preview: the file was over a moment before
+    // the count was, mpv stopped on its last picture, and that was taken for a pause. The big pause
+    // mark came up, then the whole bar, and stood over the next episode's first seconds.
+    @Test fun theFileEndsBeforeTheCountAndTheNextOneJustBegins() {
+        for (first in listOf(false, true)) for (card in listOf(true, false)) {
+            shows = PlayerScreen.Shows()
+            val s = screen(PlayerSettings(nextCard = card)).tv(start = 1426).also { it.pausesFirst = first }
+            assertTrue(s.until(5_000) { s.at > 1427 })
+            if (s.session.controlsVisible) s.key(KeyEvent.KEYCODE_BACK)
+            s.pass(500)
+            var next = 0L
+            var t = 0L
+            while (next < 6_000 && t < 60_000) {
+                assertFalse("$first $card: a pause mark at ${s.session.itemId} ${s.at}", s.shows("tv-paused"))
+                assertFalse("$first $card: the bar at ${s.session.itemId} ${s.at}", s.shows("seek-bar") || s.session.controlsVisible)
+                assertFalse("$first $card: said to be paused", s.session.ui.paused)
+                s.pass(50); t += 50
+                if (s.session.itemId == "e2") next += 50
+            }
+            assertEquals("e2", s.session.itemId)
+            assertTrue("it plays: ${s.at}", s.at > 3)
+            s.close()
+        }
+    }
+
     // Autoplay off: the last picture stands there for the card alone, and went on standing
     // when the card was put away.
     @Test fun putAwayAtTheVeryEndThePlayerCloses() {
