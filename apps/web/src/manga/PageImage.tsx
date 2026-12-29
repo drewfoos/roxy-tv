@@ -1,6 +1,7 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { connection } from '../api/connection'
 import { IconReplay } from '../components/Icons'
+import { stopLoading } from './lane'
 
 /**
  * One page. Its box is there before the picture (the server says every page's size), so
@@ -17,6 +18,12 @@ export const PageImage = memo(function PageImage({ src, number, style, onShape, 
       setGo((n) => n + 1)
     })
   }, [state])
+  // Gone before it came: the line is for the page that is looked at now.
+  const img = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    const el = img.current
+    return () => stopLoading(el)
+  }, [go, now])
   const again = () => {
     setState('coming')
     setGo((n) => n + 1)
@@ -26,6 +33,7 @@ export const PageImage = memo(function PageImage({ src, number, style, onShape, 
       {now && state !== 'failed' && (
         <img
           key={go}
+          ref={img}
           src={go ? src + '&again=' + go : src}
           alt={`Page ${number}`}
           draggable={false}

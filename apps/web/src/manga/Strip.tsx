@@ -4,6 +4,12 @@ import { lessMotionAsked } from '../music/motion'
 import { PageImage } from './PageImage'
 import type { PagesHandle } from './Paged'
 
+/** The pages in the window, and those near enough to be got ready: the first and the last of each. */
+export interface Near {
+  seen: [number, number]
+  near: [number, number]
+}
+
 /** The line across the window that says which page one is at, from its top. */
 const LINE = 0.4
 
@@ -18,6 +24,8 @@ export function Strip({
   seams,
   goTo,
   urlOf,
+  may,
+  onNear,
   onPage,
   onPress,
   onShape,
@@ -31,6 +39,10 @@ export function Strip({
   /** A page to go to; a new object each time it is asked. `resume`: where one was, not the start of something. */
   goTo: { page: number; resume?: boolean }
   urlOf: (n: number) => string
+  /** Whether a page may be fetched yet: those in the window go first (lane.ts). */
+  may: (n: number) => boolean
+  /** The pages in the window, and those near it, first and last. */
+  onNear: (near: Near) => void
   /** The page one is at; `moved`: by scrolling there, not by being put there. */
   onPage: (n: number, moved: boolean) => void
   onPress: () => void
@@ -61,6 +73,9 @@ export function Strip({
   )
   const tell = useRef(onPage)
   tell.current = onPage
+  const tellNear = useRef(onNear)
+  tellNear.current = onNear
+  const nearSaid = useRef('')
   const look = useCallback((moved = true) => {
     const el = box.current
     if (!el) return
@@ -73,6 +88,12 @@ export function Strip({
     const from = pageAt(top - view * 1.5)
     const to = pageAt(top + view * 4)
     setNear((was) => (was[0] === from && was[1] === to ? was : [from, to]))
+    const seen: [number, number] = [pageAt(top), pageAt(top + view - 1)]
+    const say = [...seen, from, to].join()
+    if (say !== nearSaid.current) {
+      nearSaid.current = say
+      tellNear.current({ seen, near: [from, to] })
+    }
     if (n !== said.current) {
       said.current = n
       tell.current(n, moved)
@@ -153,9 +174,10 @@ export function Strip({
       onPointerCancel={() => (down.current = null)}
     >
       <div ref={list} className={'mrstrip__pages' + (seams ? ' mrstrip__pages--seams' : '')} style={{ maxWidth: width }}>
-        {pages.map(([w, h], n) => (
-          <PageImage key={n} number={n + 1} src={urlOf(n)} now={n >= near[0] && n <= near[1]} onShape={onShape} style={{ aspectRatio: w > 0 && h > 0 ? `${w} / ${h}` : '7 / 10' }} />
-        ))}
+        {pages.map(([w, h], n) => {
+          const now = n >= near[0] && n <= near[1] && may(n)
+          return <PageImage key={n} number={n + 1} src={now ? urlOf(n) : ''} now={now} onShape={onShape} style={{ aspectRatio: w > 0 && h > 0 ? `${w} / ${h}` : '7 / 10' }} />
+        })}
       </div>
       {end}
     </div>

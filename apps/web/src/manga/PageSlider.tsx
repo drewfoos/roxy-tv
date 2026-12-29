@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MangaChapter, MangaDirection } from '../api/manga'
+import { stopLoading } from './lane'
 import { chapterAt } from './layout'
 
 /**
@@ -62,8 +63,21 @@ export function PageSlider({ page, pages, chapters, direction, onGo, thumbOf }: 
   )
 }
 
+/** How long the pointer rests on a page before it is asked for small: a sweep over the slider asked for every page on its way. */
+const REST_MS = 60
+
 /** A small page; none is drawn for one the server cannot make small (a very long piece of a strip). */
 function Thumb({ src }: { src: string }) {
   const [failed, setFailed] = useState(false)
-  return failed ? null : <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
+  const [rested, setRested] = useState(false)
+  const img = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    const t = setTimeout(() => setRested(true), REST_MS)
+    return () => clearTimeout(t)
+  }, [])
+  useEffect(() => {
+    const el = img.current
+    return () => stopLoading(el)
+  }, [rested])
+  return failed || !rested ? null : <img ref={img} src={src} alt="" draggable={false} onError={() => setFailed(true)} />
 }

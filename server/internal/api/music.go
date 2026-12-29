@@ -1239,11 +1239,11 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 // own bytes, so what it shows never changes and a client may keep it for good. ?w=
 // resizes (never enlarges) to one of a few fixed widths.
 func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
-	sendArt(w, r, s.music.Art(), s.coverAsked)
+	sendArt(w, r, s.music.Art(), s.coverAsked(musicCoverAsk))
 }
 
 // sendArt answers a kept picture by the hash in the address. asked, when given, is told
-// each width that is asked for (the music's covers are made ahead at those).
+// each width that is asked for (the covers of music and manga are made ahead at those).
 func sendArt(w http.ResponseWriter, r *http.Request, from *music.ArtStore, asked func(width int)) {
 	hash := chi.URLParam(r, "hash")
 	if !music.ValidArtHash(hash) {

@@ -26,6 +26,8 @@ export interface AsyncState<T> {
 const CACHE_MAX = 120
 const cache = new Map<string, unknown>() // insertion order = least recently used first
 const fetchedAt = new Map<string, number>()
+/** What is being asked for now by those who take a kept answer (freshMs): the menu and the phone's tabs asked the same thing side by side. */
+const flying = new Map<string, { epoch: number; asked: Promise<unknown> }>()
 
 /**
  * The cache belongs to one login and profile. `epoch` counts clears: a request records it
@@ -108,7 +110,7 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
   const failed = useRef(false)
 
   const run = useCallback(
-    (silent = false): Promise<void> => {
+    (silent = false, share = false): Promise<void> => {
       if (key == null) return Promise.resolve()
       const my = ++gen.current
       const myEpoch = epoch
@@ -120,7 +122,17 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
       // thrown from here it would leave the load it overtook dropped, with nothing shown.
       let asked: Promise<T>
       try {
-        asked = fnRef.current()
+        const out = share ? flying.get(key) : undefined
+        if (out && out.epoch === epoch) asked = out.asked as Promise<T>
+        else {
+          asked = fnRef.current()
+          if (share) {
+            const mine = { epoch, asked }
+            flying.set(key, mine)
+            const done = () => void (flying.get(key) === mine && flying.delete(key))
+            asked.then(done, done)
+          }
+        }
       } catch (e) {
         asked = Promise.reject(e)
       }
@@ -160,6 +172,7 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
   )
 
   again.current = run
+  const reload = useCallback((silent?: boolean) => run(silent), [run])
   // The server is back after being unreachable: a page left showing "can't reach" (or
   // old data its refresh could not replace) loads by itself.
   failed.current = held.key === key && held.error != null
@@ -179,19 +192,19 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
     if (key == null) return
     if (cache.has(key)) {
       setHeld({ key, epoch, data: cacheGet(key) as T, error: null, loading: false, fresh: false })
-      if (!(freshMs > 0 && Date.now() - (fetchedAt.get(key) ?? 0) < freshMs)) run(true)
+      if (!(freshMs > 0 && Date.now() - (fetchedAt.get(key) ?? 0) < freshMs)) run(true, freshMs > 0)
     } else {
       setHeld({ key, epoch, data: null, error: null, loading: true, fresh: false })
-      run(false)
+      run(false, freshMs > 0)
     }
   }, [key, run, freshMs])
 
-  if (held.key === key && held.epoch === epoch) return { data: held.data, error: held.error, loading: held.loading, fresh: held.fresh, reload: run }
+  if (held.key === key && held.epoch === epoch) return { data: held.data, error: held.error, loading: held.loading, fresh: held.fresh, reload }
   // Rendering for a new key (or after a profile switch) before the effect has caught up:
   // this key's cached result if there is one (read without reordering the cache), else
   // nothing yet. Never the previous key's.
   const cached = key != null && cache.has(key) ? (cache.get(key) as T) : null
-  return { data: cached, error: null, loading: key != null && cached == null, fresh: false, reload: run }
+  return { data: cached, error: null, loading: key != null && cached == null, fresh: false, reload }
 }
 
 /** The components on screen: each asks again when the cache is cleared under it. */

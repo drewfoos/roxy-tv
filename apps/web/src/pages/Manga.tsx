@@ -191,6 +191,7 @@ function Hero({ series, entry }: { series: MangaSeries; entry?: MangaContinue })
       <div className="mghero__art" ref={box}>
         {back && (series.banner ? <Ink src={back} color={series.color} /> : <img src={back} alt="" />)}
       </div>
+      <Link className="mghero__all" to={`/manga/series/${series.id}`} tabIndex={-1} aria-hidden="true" draggable={false} />
       <div className="mghero__in">
         <div className="mghero__words">
           <span className="mghero__say">{entry ? (entry.next ? 'Next up' : 'Continue reading') : 'Start something'}</span>

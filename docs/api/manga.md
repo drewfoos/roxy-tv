@@ -38,7 +38,7 @@ profile named by `X-Roxy-Profile`.
 | `GET /v1/manga/series/{id}` | `{series, editions: [{id, name, kind, volumes}], continue?, choices, anime}`; `kind` is `main`, `other` or `extra`; `anime` are the library's own titles made from it |
 | `PATCH /v1/manga/series/{id}/choices` | How the profile reads the series: `{mode?, direction?, shifted?, editionId?, favorite?}`, answered with all of them. `mode` is `single`, `double` or `strip`, `direction` `rtl` or `ltr`; `""` takes a choice back |
 | `GET /v1/manga/volumes/{id}` | What a reader needs: `{series, volume, edition, pages: [[width, height]], chapters: [{page, name, title?}], choices, version, previous?, next?}`. A page the server cannot measure is `[0, 0]` |
-| `GET /v1/manga/volumes/{id}/pages/{n}` | Page `n`, from 0, as the file holds it. With `?v=<version>` it may be kept for good; with `&w=<px>` (at most 480) a small JPEG of it. 422 when the page is damaged or cannot be made smaller |
+| `GET /v1/manga/volumes/{id}/pages/{n}` | Page `n`, from 0, as the file holds it. With `?v=<version>` it may be kept for good; with `&w=<px>` (at most 1920) a JPEG of it no wider than that, or the page itself where a copy would be no smaller: for a page slider, and for reading over a slow line. 422 when the page is damaged or cannot be made smaller |
 | `PUT /v1/manga/volumes/{id}/progress` | `{page, finished?, readAt?}` -> `{saved}`. The last page finishes the volume. `readAt` is when it was read: an older word than the server's changes nothing (`saved: false`), so a reader may tell a place late |
 | `POST /v1/manga/read` | `{volumes: [id], read}` -> 204: marks up to 2,000 volumes read, or not read |
 | `GET /v1/manga/art/{hash}?w=<px>` | A cover or a banner, by the hash a series or a volume names |

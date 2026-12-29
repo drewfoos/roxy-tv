@@ -46,6 +46,31 @@ describe('reload()', () => {
   })
 })
 
+// The menu and the phone's tabs both ask whether there is music, and manga, on every page.
+describe('two that take a kept answer', () => {
+  it('ask once between them; one that wants it fresh, and a reload, ask for themselves', async () => {
+    const answers: ((v: string) => void)[] = []
+    const shown: (string | null)[] = []
+    let reload: (silent?: boolean) => Promise<void> = async () => undefined
+    function One({ n, freshMs }: { n: number; freshMs: number }) {
+      const s = useAsync('shared', () => new Promise<string>((ok) => answers.push(ok)), [], freshMs)
+      shown[n] = s.data
+      if (n === 0) reload = s.reload
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(<><One n={0} freshMs={60_000} /><One n={1} freshMs={60_000} /><One n={2} freshMs={0} /></>))
+    expect(answers.length).toBe(2)
+    await act(async () => { answers[0]('a'); answers[1]('a'); await tick() })
+    expect(shown).toEqual(['a', 'a', 'a'])
+    await act(async () => { void reload(true) })
+    expect(answers.length).toBe(3)
+    await act(async () => { answers[2]('b'); await tick() })
+    expect(shown[0]).toBe('b')
+    act(() => root.unmount())
+  })
+})
+
 // Every reload() a caller holds must end, whatever order the answers come in: a button
 // that waits on it would otherwise stay busy for good.
 describe('overlapping reloads', () => {

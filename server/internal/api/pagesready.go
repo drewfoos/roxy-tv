@@ -83,6 +83,7 @@ func (s *Server) makePagesReady(ctx context.Context, st *pagesReady, gap time.Du
 	}
 	s.makeTitlePictures(ctx, st)
 	s.makeMusicCovers(ctx, min(gap, coversReadyGap))
+	s.makeMangaCovers(ctx, min(gap, coversReadyGap))
 	s.makeDiscoverBanners(ctx, st.front, gap)
 }
 

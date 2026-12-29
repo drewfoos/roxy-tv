@@ -12,10 +12,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/roxy-media/roxy/server/internal/manga"
+	"github.com/roxy-media/roxy/server/internal/manga/mangatest"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/room"
+	"github.com/roxy-media/roxy/server/internal/safefs"
 	"github.com/roxy-media/roxy/server/internal/store"
 )
 
@@ -100,5 +103,51 @@ func TestTheMusicsCoversAreMadeAheadAtTheWidthsAskedFor(t *testing.T) {
 	next.makeMusicCovers(ctx, 0)
 	if !made(1, 320) {
 		t.Fatal("after another start the widths asked for are forgotten")
+	}
+}
+
+// Manga's covers too: a cover asked for at a width is ready at it for every other book.
+func TestMangasCoversAreMadeAheadAtTheWidthsAskedFor(t *testing.T) {
+	ctx := context.Background()
+	w := newFilmWorld(t)
+	s := w.server(w.cfg, metadata.NewTMDBAt("", "http://127.0.0.1:1"))
+	s.manga = manga.New(w.st, filepath.Join(w.cfg.DataDir, "manga"), nil)
+	root := t.TempDir()
+	safefs.SetMediaRoots([]string{root})
+	t.Cleanup(func() { safefs.SetMediaRoots(nil) })
+	for i, name := range []string{"Akira/Akira v01.cbz", "Akira/Akira v02.cbz", "Tower/Tower v01.cbz"} {
+		mangatest.Write(t, filepath.Join(root, name), mangatest.ZIP(mangatest.Pages(2+i, 400+i, 600, func(n int) string { return fmt.Sprintf("%d.png", n) })))
+	}
+	if err := manga.EnsureFolders(ctx, w.st, []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.manga.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	used, err := w.st.MangaCoversInUse(ctx)
+	if err != nil || len(used) != 3 {
+		t.Fatalf("%v %v", used, err)
+	}
+	made := func() (n int) {
+		for hash := range used {
+			if _, err := os.Stat(coverCopy(s.manga.Art().Path(hash), 160)); err == nil {
+				n++
+			}
+		}
+		return n
+	}
+	s.makeMangaCovers(ctx, 0)
+	if made() != 0 {
+		t.Fatal("nobody asked for a cover, and copies were made")
+	}
+	router := chi.NewRouter()
+	router.Get("/v1/manga/art/{hash}", s.mangaArt)
+	for hash := range used {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/manga/art/"+hash+"?w=150", nil))
+		break
+	}
+	s.makePagesReady(ctx, &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
+	if made() != 3 {
+		t.Errorf("%d of 3 covers are ready", made())
 	}
 }

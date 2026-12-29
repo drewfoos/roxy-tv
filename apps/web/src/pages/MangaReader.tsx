@@ -11,17 +11,22 @@ import { land } from '../manga/fly'
 import { useGlow } from '../manga/glow'
 import { chapterAt, directionOf, lastOf, modeOf, openingOf, openings as openingsOf, pageWords, startPage, wanted } from '../manga/layout'
 import { look, STRIP_MAX, STRIP_MIN, useLook } from '../manga/look'
-import { Paged, type PagesHandle } from '../manga/Paged'
+import { heightOf, Paged, type PagesHandle } from '../manga/Paged'
 import { ChaptersSheet, SettingsSheet } from '../manga/Panels'
 import { PageSlider } from '../manga/PageSlider'
 import { PlaceKeeper, unsentPlace } from '../manga/place'
-import { Strip } from '../manga/Strip'
+import { Strip, type Near } from '../manga/Strip'
 import { usePresent } from '../manga/usePresent'
+import { copyFor, line } from '../manga/line'
+import { PageLane } from '../manga/lane'
+import { ratio } from '../manga/turning'
 import '../styles/manga.css'
 
 /** How long the controls stay when a volume opens, and after the mouse left them. */
 const SHOWN_FIRST_MS = 2600
 const SHOWN_AFTER_MS = 900
+const span = ([from, to]: [number, number]) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
+
 /** Openings fetched ahead, and how near the end the next volume is got ready. */
 const AHEAD = 4
 const NEXT_WITHIN = 5
@@ -280,10 +285,36 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
     return () => window.removeEventListener('keydown', on)
   }, [])
 
+  // ---- which copy of a page ----
+  // On a slow line a page comes at the width it is drawn at (line.ts); looked at closely, as
+  // it is in its file. What a page was asked for as stays: else it would be fetched twice.
+  const askedAs = useRef(new Map<number, number>())
+  const [whole, setWhole] = useState<ReadonlySet<number>>(() => new Set())
+  const drawn = useRef<(n: number) => number>(() => 0)
+  drawn.current = (n) => {
+    if (mode === 'strip') return Math.min(l.strip, size.w)
+    const together = all[openingOf(all, n)] ?? [n]
+    return heightOf(together.reduce((sum, m) => sum + ratio(sizes[m]), 0), size, l.fit) * ratio(sizes[n])
+  }
+  const urlOf = useCallback(
+    (n: number) => {
+      let w = whole.has(n) ? 0 : askedAs.current.get(n)
+      if (w == null) askedAs.current.set(n, (w = line.slow() ? copyFor(px(drawn.current(n)), data.pages[n]?.[0] ?? 0) : 0))
+      return manga.pageUrl(volume.id, n, version, w || undefined)
+    },
+    [volume.id, version, whole, data.pages],
+  )
+  const closely = useRef<() => void>(() => {})
+  closely.current = () => {
+    if (opening?.some((n) => askedAs.current.get(n) && !whole.has(n))) setWhole((was) => new Set([...was, ...opening]))
+  }
+  const onZoom = useCallback(() => closely.current(), [])
+  const thumbOf = useCallback((n: number) => manga.pageUrl(volume.id, n, version, px(110)), [volume.id, version])
+
   // ---- the light behind the pages ----
-  const glow = useGlow(l.back === 'glow' ? manga.pageUrl(volume.id, mode === 'strip' ? page : (opening?.[0] ?? 0), version, px(110)) : null)
+  const glow = useGlow(l.back === 'glow' ? urlOf(mode === 'strip' ? page : (opening?.[0] ?? 0)) : null)
   // The cover that flew here goes when the page it became is drawn.
-  const firstUrl = useRef(manga.pageUrl(volume.id, mode === 'strip' ? page : (opening?.[0] ?? 0), version))
+  const firstUrl = useRef(urlOf(mode === 'strip' ? page : (opening?.[0] ?? 0)))
   useEffect(() => {
     const img = new Image()
     img.onload = img.onerror = () => land()
@@ -294,10 +325,6 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
   }, [])
 
   // ---- pages got ready ----
-  const urlOf = useCallback((n: number) => manga.pageUrl(volume.id, n, version), [volume.id, version])
-  const thumbOf = useCallback((n: number) => manga.pageUrl(volume.id, n, version, px(110)), [volume.id, version])
-  const held = useRef(new Map<string, HTMLImageElement>())
-  const wantedKey = mode === 'strip' ? '' : wanted(all, Math.min(at, all.length - 1), AHEAD).join(',')
   const nearEnd = page >= volume.pages - NEXT_WITHIN
   const [ahead, setAhead] = useState<string[]>([])
   useEffect(() => {
@@ -312,16 +339,20 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
       live = false
     }
   }, [nearEnd, next])
+  // What is looked at has the line to itself; then what comes next, a few at a time.
+  const [strip, setStrip] = useState<Near>({ seen: [page, page], near: [page, page] })
+  const seenKey = (mode === 'strip' ? span(strip.seen) : (opening ?? [])).join()
+  const nearKey = (mode === 'strip' ? [...span([strip.seen[1] + 1, strip.near[1]]), ...span([strip.near[0], strip.seen[0] - 1]).reverse()] : wanted(all, Math.min(at, all.length - 1), AHEAD)).join()
+  const [, setBegun] = useState(0)
+  const lane = useRef<PageLane | null>(null)
+  lane.current ??= new PageLane(() => setBegun((n) => n + 1))
+  useEffect(() => () => lane.current?.close(), [])
   useEffect(() => {
-    const want = [...(wantedKey ? wantedKey.split(',').map((n) => urlOf(Number(n))) : []), ...ahead]
-    for (const url of held.current.keys()) if (!want.includes(url)) held.current.delete(url)
-    for (const url of want) {
-      if (held.current.has(url)) continue
-      const img = new Image()
-      img.src = url
-      held.current.set(url, img)
-    }
-  }, [wantedKey, ahead, urlOf])
+    const urls = (key: string) => (key ? key.split(',').map((n) => urlOf(Number(n))) : [])
+    lane.current?.want(urls(seenKey), [...urls(nearKey), ...ahead])
+  }, [seenKey, nearKey, ahead, urlOf])
+  const onScreen = new Set(seenKey.split(',').map(Number))
+  const may = (n: number) => onScreen.has(n) || !!lane.current?.has(urlOf(n))
 
   const end = (
     <EndCard
@@ -340,6 +371,8 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
           seams={!volume.strip}
           goTo={goTo}
           urlOf={urlOf}
+          may={may}
+          onNear={setStrip}
           onShape={onShape}
           handle={handle}
           onPress={() => showControls(!shown)}
@@ -352,7 +385,7 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
           end={end}
         />
       ) : (
-        <Paged openings={all} pages={sizes} at={at} direction={direction} fit={l.fit} turn={l.turn} size={size} urlOf={urlOf} onTurn={turn} onMiddle={() => showControls(!shown)} onShape={onShape} handle={handle} end={end} />
+        <Paged openings={all} pages={sizes} at={at} direction={direction} fit={l.fit} turn={l.turn} size={size} urlOf={urlOf} may={may} onZoom={onZoom} onTurn={turn} onMiddle={() => showControls(!shown)} onShape={onShape} handle={handle} end={end} />
       )}
 
       <header className="mrtop" inert={!shown}>

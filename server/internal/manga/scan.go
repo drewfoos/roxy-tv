@@ -131,7 +131,8 @@ func (s *Service) Page(ctx context.Context, f *store.MangaVolumeFile, i int) ([]
 	return a.ReadPage(ctx, i)
 }
 
-// Small makes a copy of a page no wider than width.
+// Small makes a copy of a page no wider than width; the page itself where a copy would be
+// no smaller: a page is often packed better than it could be again.
 func (s *Service) Small(ctx context.Context, page []byte, width int) ([]byte, error) {
 	select {
 	case s.making <- struct{}{}:
@@ -139,16 +140,33 @@ func (s *Service) Small(ctx context.Context, page []byte, width int) ([]byte, er
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	c, _, err := imaging.CheckConfig(page)
+	if err != nil {
+		return nil, err
+	}
+	if c.Width <= width {
+		return page, nil
+	}
 	img, _, err := imaging.Decode(page)
 	if err != nil {
 		return nil, err
 	}
+	quality := 78
+	if width > smallToGlance { // to be read, on a slow line
+		quality = 86
+	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, imaging.Resize(img, width), &jpeg.Options{Quality: 78}); err != nil {
+	if err := jpeg.Encode(&buf, imaging.Resize(img, width), &jpeg.Options{Quality: quality}); err != nil {
 		return nil, err
+	}
+	if buf.Len() >= len(page) {
+		return page, nil
 	}
 	return buf.Bytes(), nil
 }
+
+// smallToGlance is the widest copy that is looked at in passing: a slider's.
+const smallToGlance = 480
 
 // Run scans at once (now) and then every interval (again) until ctx ends.
 func (s *Service) Run(ctx context.Context, interval time.Duration, now, again bool) {

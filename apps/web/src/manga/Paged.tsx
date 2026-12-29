@@ -33,6 +33,8 @@ export function Paged({
   turn,
   size,
   urlOf,
+  may,
+  onZoom,
   onTurn,
   onMiddle,
   onShape,
@@ -48,6 +50,10 @@ export function Paged({
   turn: Look['turn']
   size: { w: number; h: number }
   urlOf: (n: number) => string
+  /** Whether a page may be fetched yet: those on screen go first (lane.ts). */
+  may: (n: number) => boolean
+  /** Looked at closely. */
+  onZoom: () => void
   /** 1 onwards, -1 back; false when there is nowhere to go. */
   onTurn: (dir: 1 | -1) => boolean
   onMiddle: () => void
@@ -143,6 +149,9 @@ export function Paged({
     },
     [apply],
   )
+  useEffect(() => {
+    if (zoomed) onZoom()
+  }, [zoomed, onZoom])
   // Turned, or the window changed: whole again.
   useLayoutEffect(() => {
     track.current?.querySelectorAll<HTMLElement>('.mrslide__in').forEach((el) => (el.style.transform = ''))
@@ -342,7 +351,7 @@ export function Paged({
       <div className={'mrtrack' + (over && !settled ? ' mrtrack--under' : '')} ref={track}>
         {shown.map((i) => (
           <div key={i === openings.length ? 'end' : i} className={'mrslide' + (i === at ? ' mrslide--on' : '')} style={{ transform: `translateX(${i * side * 100}%)` }} inert={i !== at}>
-            {i === openings.length ? end : <Opening opening={openings[i]} pages={pages} direction={direction} fit={fit} size={size} urlOf={urlOf} onShape={onShape} />}
+            {i === openings.length ? end : <Opening opening={openings[i]} pages={pages} direction={direction} fit={fit} size={size} urlOf={urlOf} may={may} onShape={onShape} />}
           </div>
         ))}
       </div>
@@ -351,17 +360,20 @@ export function Paged({
   )
 }
 
+/** How high the pages of an opening are drawn; `wide`: their widths together, at a height of one. */
+export function heightOf(wide: number, size: { w: number; h: number }, fit: 'page' | 'width'): number {
+  const byWidth = size.w / wide
+  return Math.floor(fit === 'page' ? Math.min(size.h, byWidth) : byWidth)
+}
+
 /** The pages of one opening, at one height, side by side without a seam. */
-function Opening({ opening, pages, direction, fit, size, urlOf, onShape }: { opening: number[]; pages: PageSize[]; direction: MangaDirection; fit: 'page' | 'width'; size: { w: number; h: number }; urlOf: (n: number) => string; onShape: (n: number, w: number, h: number) => void }) {
+function Opening({ opening, pages, direction, fit, size, urlOf, may, onShape }: { opening: number[]; pages: PageSize[]; direction: MangaDirection; fit: 'page' | 'width'; size: { w: number; h: number }; urlOf: (n: number) => string; may: (n: number) => boolean; onShape: (n: number, w: number, h: number) => void }) {
   const wide = opening.reduce((sum, n) => sum + ratio(pages[n]), 0)
-  const height = useMemo(() => {
-    const byWidth = size.w / wide
-    return Math.floor(fit === 'page' ? Math.min(size.h, byWidth) : byWidth)
-  }, [size.w, size.h, wide, fit])
+  const height = heightOf(wide, size, fit)
   return (
     <div className="mrslide__in" style={{ flexDirection: direction === 'rtl' ? 'row-reverse' : 'row' }}>
       {opening.map((n) => (
-        <PageImage key={n} number={n + 1} src={urlOf(n)} onShape={onShape} style={{ height, width: height * ratio(pages[n]) }} />
+        <PageImage key={n} number={n + 1} src={urlOf(n)} now={may(n)} onShape={onShape} style={{ height, width: height * ratio(pages[n]) }} />
       ))}
     </div>
   )

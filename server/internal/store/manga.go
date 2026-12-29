@@ -219,6 +219,15 @@ func (s *Store) TidyManga(ctx context.Context, before time.Time) error {
 
 // MangaArtInUse is every kept picture something shows.
 func (s *Store) MangaArtInUse(ctx context.Context) (map[string]bool, error) {
+	return s.mangaArt(ctx, `SELECT cover FROM manga_volumes WHERE cover <> '' UNION SELECT cover FROM manga_series WHERE cover <> '' UNION SELECT banner FROM manga_series WHERE banner <> ''`)
+}
+
+// MangaCoversInUse is the covers of what is there now (no banners: a page has one of those).
+func (s *Store) MangaCoversInUse(ctx context.Context) (map[string]bool, error) {
+	return s.mangaArt(ctx, `SELECT cover FROM manga_volumes WHERE cover <> '' AND missing_since IS NULL UNION SELECT cover FROM manga_series WHERE cover <> ''`)
+}
+
+func (s *Store) mangaArt(ctx context.Context, q SQL) (map[string]bool, error) {
 	out := map[string]bool{}
 	err := each(ctx, s.db, func(rows row) error {
 		var h string
@@ -227,7 +236,7 @@ func (s *Store) MangaArtInUse(ctx context.Context) (map[string]bool, error) {
 		}
 		out[h] = true
 		return nil
-	}, `SELECT cover FROM manga_volumes WHERE cover <> '' UNION SELECT cover FROM manga_series WHERE cover <> '' UNION SELECT banner FROM manga_series WHERE banner <> ''`)
+	}, q)
 	return out, err
 }
 

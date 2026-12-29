@@ -201,8 +201,12 @@ func TestMangaPagesAreSentAsTheyAre(t *testing.T) {
 			t.Errorf("page %s: %d", n, rec.Code)
 		}
 	}
-	if small := w.do("GET", page+"?w=160&v="+v.Version, w.aliceTok, nil); small.Code != 200 || small.Header().Get("Content-Type") != "image/jpeg" || small.Header().Get("ETag") == rec.Header().Get("ETag") {
+	if small := w.do("GET", page+"?w=160&v="+v.Version, w.aliceTok, nil); small.Code != 200 || small.Header().Get("ETag") == rec.Header().Get("ETag") {
 		t.Errorf("a small copy: %d %v", small.Code, small.Header())
+	}
+	// Wider than the page is: the page itself, not a copy that is worse and no lighter.
+	if same := w.do("GET", page+"?w=1080&v="+v.Version, w.aliceTok, nil); same.Code != 200 || !bytes.Equal(same.Body.Bytes(), rec.Body.Bytes()) || same.Header().Get("Content-Type") != rec.Header().Get("Content-Type") {
+		t.Errorf("as wide as it is: %d %v", same.Code, same.Header())
 	}
 	for _, bad := range []string{"0", "-5", "x", "5000"} {
 		if rec := w.do("GET", page+"?w="+bad, w.aliceTok, nil); rec.Code != 400 {

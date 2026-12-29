@@ -8,7 +8,9 @@ import (
 	"github.com/roxy-media/roxy/server/internal/imaging"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -435,5 +437,35 @@ func TestEnsureFoldersLeavesOverlapsAndRemovedOnes(t *testing.T) {
 	}
 	if fs, _ := w.st.MangaFolders(ctx); len(fs) != 1 {
 		t.Errorf("%+v", fs)
+	}
+}
+
+// A copy is no wider than asked for, and never heavier than the page it is made of.
+func TestASmallPage(t *testing.T) {
+	w := newWorld(t)
+	rnd := rand.New(rand.NewPCG(1, 2))
+	img := image.NewRGBA(image.Rect(0, 0, 900, 1200))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(rnd.Uint32())
+	}
+	var page bytes.Buffer
+	if err := jpeg.Encode(&page, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	for width, want := range map[int]int{160: 160, 640: 640, 900: 900, 1080: 900} {
+		small, err := w.svc.Small(context.Background(), page.Bytes(), width)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, err := jpeg.DecodeConfig(bytes.NewReader(small)); err != nil || c.Width != want {
+			t.Errorf("%d: %+v %v", width, c, err)
+		}
+		if width >= 900 && !bytes.Equal(small, page.Bytes()) {
+			t.Errorf("%d: made again, though it is no wider", width)
+		}
+	}
+	light := mangatest.PNG(1000, 1500, 9) // one colour: nothing packs it better
+	if small, err := w.svc.Small(context.Background(), light, 640); err != nil || !bytes.Equal(small, light) {
+		t.Errorf("a heavier copy: %d bytes of %d, %v", len(small), len(light), err)
 	}
 }

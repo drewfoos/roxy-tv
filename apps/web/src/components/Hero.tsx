@@ -115,6 +115,8 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
                   )}
                 </div>
               )}
+              {/* The whole card goes to the title, under its buttons (its name is the link that is read out). */}
+              <Link className="hero__all" to={itemPath(t)} tabIndex={-1} aria-hidden="true" draggable={false} />
               <div className="hero__grid">
                 <div className="hero__head">
                   <Link to={itemPath(t)} ref={i === firstLogo ? logoBox : undefined}>

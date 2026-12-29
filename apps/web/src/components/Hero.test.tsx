@@ -62,3 +62,30 @@ it('draws the wide art at its own shape, not as wide as the page', () => {
   expect(art).toMatch(/aspect-ratio: 16 \/ 9;/)
   expect(wide).toMatch(/\.hero \{[^}]*padding: 16px var\(--gutter\) 0;/)
 })
+
+// A press anywhere on the card goes to the title; Play, the list button and the name stay
+// what they are, over it.
+it('the whole card goes to the title, under its buttons', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const film = { id: 'm', type: 'movie', title: 'Film' } as Item
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <Hero heroes={[{ title: series('a'), play: series('a') }, { title: film, play: film }]} />
+      </MemoryRouter>,
+    ),
+  )
+  const all = [...host.querySelectorAll('.hero__all')]
+  expect(all.map((a) => a.getAttribute('href'))).toEqual(['/series/a', '/movie/m'])
+  expect(all.map((a) => a.getAttribute('tabindex'))).toEqual(['-1', '-1']) // the name is the link for the keyboard
+  expect(all[0].nextElementSibling?.className).toBe('hero__grid')
+  const css = readFileSync('src/styles/app.css', 'utf8')
+  expect(css).toContain('.hero__slide .hero__grid { pointer-events: none; }')
+  expect(css).toContain('.hero__slide--on .hero__grid :is(a, button) { pointer-events: auto; }')
+  // Over the link, not under it: words that are not positioned lie below one that is, and
+  // the manga home's Continue could not be pressed.
+  expect(css).toMatch(/\n\.hero__grid \{ position: absolute;/)
+  expect(readFileSync('src/styles/manga.css', 'utf8')).toContain('.mghero .mghero__in { position: relative; pointer-events: none; }')
+  act(() => root.unmount())
+})

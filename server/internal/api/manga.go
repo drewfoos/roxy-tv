@@ -254,7 +254,7 @@ func mangaVersion(size, mtime int64) string {
 
 // GET /v1/manga/volumes/{id}/pages/{n}[?v=<version>][&w=<px>]: page n (from 0) as its
 // archive holds it, or with w a small copy of it (at most mangaSmallMax wide: a reader's
-// page slider). With the volume's version in the address it may be kept for good.
+// page slider, and its pages on a slow line). With the volume's version in the address it may be kept for good.
 func (s *Server) mangaPage(w http.ResponseWriter, r *http.Request) {
 	n, err := strconv.Atoi(chi.URLParam(r, "n"))
 	if err != nil || n < 0 {
@@ -325,15 +325,16 @@ func (s *Server) mangaPage(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		data, kind = small, "image/jpeg"
+		data, kind = small, pictureKind(small)
 	}
 	h.Set("Content-Type", kind)
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-// mangaSmallMax is the widest small copy of a page.
-const mangaSmallMax = 480
+// mangaSmallMax is the widest copy of a page: over a slow line one is read at the width it
+// is drawn at.
+const mangaSmallMax = 1920
 
 // pictureKind is the type of a picture a browser draws, by its bytes; "" for anything else.
 func pictureKind(data []byte) string {
@@ -416,7 +417,9 @@ func (s *Server) mangaRead(w http.ResponseWriter, r *http.Request) {
 }
 
 // GET /v1/manga/art/{hash}[?w=<px>]: a cover or a banner, as /v1/music/art/{hash}.
-func (s *Server) mangaArt(w http.ResponseWriter, r *http.Request) { sendArt(w, r, s.manga.Art(), nil) }
+func (s *Server) mangaArt(w http.ResponseWriter, r *http.Request) {
+	sendArt(w, r, s.manga.Art(), s.coverAsked(mangaCoverAsk))
+}
 
 // GET /v1/manga/backs/{name}?x=1|2: the backs of up to 40 books on one picture, side by
 // side (manga.Backs). Its name goes by its covers, so it never changes.
