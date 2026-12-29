@@ -3,18 +3,17 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { api } from '../api/client'
 import { TOOK_TOO_LONG, withReference } from '../api/words'
 import { usePrefs } from '../api/prefs'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilm, DiscoverSeason, Item, ItemDetails } from '../api/types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilm, DiscoverSeason, Item } from '../api/types'
 import { useAsync, markStale, usePoll } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
-import { Art, Row, SizedImg } from '../components/Cards'
-import { tmdbSized, tmdbWidth } from '../api/tmdbSizes'
-import { TitleBanner, TitleBelow } from '../components/TitlePage'
+import { SizedImg } from '../components/Cards'
+import { CastRow } from '../components/CastRow'
+import { MoreDetails, TitleBanner, TitleInfo } from '../components/TitlePage'
 import { TopBar } from '../components/TopBar'
 import { LoadError, Said } from '../components/Connection'
 import { Footer } from '../components/Footer'
 import { PhoneTitleHeader } from '../components/PhoneChrome'
 import { IconCheck, IconCheckCircle, IconExpand, IconHistory, IconPlay, IconSettings } from '../components/Icons'
-import { shownCast } from './castChoice'
 import { buttonFilms, filmLine, filmState, FILMS_WAIT_MS, filmsPending, placeFilms, requestWords } from './discoverFilms'
 import { DownloadBar, DownloadStatusCard, canSearchFor, effectiveState, episodeLine, isActive, isPending, stateColor } from '../components/DiscoverBits'
 
@@ -213,7 +212,7 @@ export function DiscoverTitle() {
   const sentId = req?.status === 'sent' ? req.id : null
 
   return (
-    <div className="page page--phone">
+    <div className="page page--phone page--title">
       <TopBar phone="title" />
       <TitleBanner
         item={item}
@@ -230,7 +229,7 @@ export function DiscoverTitle() {
           </>
         }
       />
-      <TitleBelow item={item}>
+      <TitleInfo item={item} badge={extentLabel(d)} extra={statusWord(d.status)} details={isMovie ? more : undefined}>
         {d.tagline && <p className="dtitle__tagline">{d.tagline}</p>}
         {reqLine && (
           <div className={'dtitle__line' + (reqBad ? ' dtitle__line--bad' : '')}>
@@ -263,7 +262,7 @@ export function DiscoverTitle() {
             {admin ? `Choose a root folder and quality profile for ${arr} under Account → Sonarr & Radarr to turn them on.` : `Requests go to ${arr}, which isn't set up on this server yet. Ask whoever runs it.`}
           </div>
         )}
-      </TitleBelow>
+      </TitleInfo>
 
       {seasons.length > 0 && (
         <section className="dseasons">
@@ -300,7 +299,12 @@ export function DiscoverTitle() {
         </section>
       )}
 
-      {isMovie && <MovieDetails details={more} />}
+      {isMovie && (
+        <>
+          <CastRow key={tmdbId} details={more} />
+          <MoreDetails item={item} details={more} />
+        </>
+      )}
       <Footer />
     </div>
   )
@@ -324,7 +328,7 @@ function asItem(d: DiscoverDetail): Item {
     genres: d.genres ?? [],
     communityRating: d.rating ? d.rating : null,
     officialRating: d.officialRating || null,
-    studio: (d.networks ?? []).join(', ') || null,
+    studio: (d.networks ?? []).slice(0, 4).join(', ') || null,
     images,
     isAnime: d.isAnime,
   }
@@ -613,110 +617,13 @@ function SmallAction({ label, disabled, onClick }: { label: string; disabled: bo
   )
 }
 
-/** A film's cast and facts (what "More details" holds on the phone). */
-function MovieDetails({ details }: { details: ItemDetails | null }) {
-  // The cast the viewer switched to on this page; until then the server's choice.
-  const [castPick, setCastPick] = useState<string | null>(null)
-  if (!details) {
-    return (
-      <section className="dmeta">
-        <div className="bone bone--line" style={{ width: 120, height: 18 }} />
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="bone bone--line" style={{ width: 'min(300px, 80%)', marginTop: 12 }} />
-        ))}
-      </section>
-    )
-  }
-  const t = details.tmdb
-  const shown = shownCast(details, castPick)
-  const cast = shown.members
-  const facts: [string, string][] = []
-  if (t?.originalTitle && t.originalTitle !== details.item.title) facts.push(['Original title', t.originalTitle])
-  if (t?.firstAired) facts.push(['Released', t.firstAired])
-  if (details.directors?.length) facts.push([details.directors.length > 1 ? 'Directors' : 'Director', details.directors.join(', ')])
-  if (details.writers?.length) facts.push([details.writers.length > 1 ? 'Writers' : 'Writer', details.writers.join(', ')])
-  if (t?.companies?.length) facts.push(['Studio', t.companies.slice(0, 3).join(', ')])
-  if (t?.countries?.length) facts.push(['Country', t.countries.join(', ')])
-  if (t?.languages?.length) facts.push(['Language', t.languages.join(', ')])
-  const links = Object.entries(details.links ?? {})
-  const linkName: Record<string, string> = { tmdb: 'TMDB', imdb: 'IMDb', tvdb: 'TheTVDB' }
-  return (
-    <>
-      {cast.length > 0 && (
-        <Row
-          title="Cast"
-          more={
-            shown.groups.length > 0 && (
-              <label className="castlang">
-                <select aria-label="Cast language" value={shown.language} onChange={(e) => setCastPick(e.target.value)}>
-                  {shown.groups.map((g) => (
-                    <option key={g.language} value={g.language}>
-                      {g.name + (g.original ? ' (original)' : '')}
-                    </option>
-                  ))}
-                </select>
-                <IconExpand size={18} />
-              </label>
-            )
-          }
-        >
-          {cast.slice(0, 20).map((c, i) => (
-            <div key={`${shown.language}:${c.name}:${i}`} className="card dcast">
-              <div className="card__art">
-                <Art pick={(w) => tmdbSized(c.photo, w)} snap={tmdbWidth} hint={150} title={c.name} />
-              </div>
-              <div className="card__name">{c.name}</div>
-              {c.character && (
-                <div className="card__sub">
-                  <span>{c.character}</span>
-                </div>
-              )}
-            </div>
-          ))}
-        </Row>
-      )}
-      {(facts.length > 0 || links.length > 0 || (t?.keywords?.length ?? 0) > 0) && (
-        <section className="dmeta">
-          <h2 className="row__title">Details</h2>
-          <dl>
-            {facts.map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
-          {(t?.keywords?.length ?? 0) > 0 && (
-            <div className="chips chips--small dmeta__chips">
-              {t!.keywords!.slice(0, 12).map((k) => (
-                <span key={k} className="chip">
-                  {k}
-                </span>
-              ))}
-            </div>
-          )}
-          {links.length > 0 && (
-            <div className="dmeta__links">
-              {links.map(([k, url]) => (
-                <a key={k} className="link-brand" href={url} target="_blank" rel="noreferrer noopener">
-                  {linkName[k] ?? k}
-                </a>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-    </>
-  )
-}
-
 function DetailSkeleton() {
   return (
-    <div className="page page--phone">
+    <div className="page page--phone page--title">
       <TopBar phone="title" />
+      <PhoneTitleHeader title="" />
       <div className="title__banner">
-        <PhoneTitleHeader title="" />
-        <div className="bone" style={{ position: 'absolute', inset: 0 }} />
+        <div className="title__hero bone" />
       </div>
       <div style={{ padding: '16px var(--gutter)' }}>
         {[0, 1, 2].map((i) => (

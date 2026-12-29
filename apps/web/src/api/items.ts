@@ -315,15 +315,6 @@ export function playLabel(next: Item | null): string {
   return isEpisode(next) && code ? `Start watching ${code}` : 'Start watching'
 }
 
-/**
- * A series page's Play label, or null while what plays next is still being read. The
- * page then draws a faint line in the button: "Play" that becomes "Resume S1 E4" is
- * words changing under the reader, and "Nothing to play yet" would be untrue.
- */
-export function seriesPlayLabel(next: Item | null, loading: boolean): string | null {
-  return !next && loading ? null : playLabel(next)
-}
-
 /** "3.8": a provider's score out of ten as stars out of five; null when there is none. */
 export function starScore(rating: number | null | undefined): string | null {
   return rating != null ? (rating / 2).toFixed(1) : null

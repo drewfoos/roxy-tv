@@ -176,17 +176,24 @@ func TestAFilmsPageIsOneAnswer(t *testing.T) {
 	if code != 200 || string(page["similar"]) != "null" || string(page["details"]) != "null" {
 		t.Fatalf("the first time: %d, similar %s, details %s", code, page["similar"], page["details"])
 	}
-	if string(page["partOf"]) != "[]" || string(page["extras"]) != "[]" {
+	if string(page["partOf"]) != "[]" || string(page["extras"]) != "[]" || string(page["related"]) != "[]" {
 		t.Fatalf("nothing beside it is a list all the same: %s %s", page["partOf"], page["extras"])
 	}
 	if n := w.questions(); n != 0 {
 		t.Fatalf("the page asked TMDB %d times", n)
 	}
+	if err := w.store.ReplaceRelations(context.Background(), "film", []store.ItemRelation{{Relation: "sequel", Provider: "tmdb", ProviderID: "604", Title: "Second"}}); err != nil {
+		t.Fatal(err)
+	}
 	_, item := w.get("/v1/items/film")
 	_, similar := w.get("/v1/items/film/similar")
 	_, details := w.get("/v1/items/film/details")
+	_, related := w.get("/v1/items/film/related")
 	n := w.questions()
 	_, page = w.get("/v1/items/film/page")
+	if string(page["related"]) != string(related["related"]) || !strings.Contains(string(page["related"]), `"id":"second"`) {
+		t.Fatalf("related: %s\nby its own address: %s", page["related"], related["related"])
+	}
 	if string(page["similar"]) != string(similar["items"]) || !strings.Contains(string(page["similar"]), `"libraryItemId":"second"`) {
 		t.Fatalf("similar: %s\nby its own address: %s", page["similar"], similar["items"])
 	}

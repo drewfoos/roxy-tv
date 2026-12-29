@@ -1,0 +1,218 @@
+/* The title pages (a film, a series, a title on Discover): after Netflix's title pages of
+   2026, measured at 1440 and 390 px, and the app's film page. Everything stands between
+   the page's gutters, in line with Home's rows. */
+
+.page--title { --glass: rgba(255, 255, 255, 0.07); --glass-line: rgba(255, 255, 255, 0.07); position: relative; overflow-x: clip; }
+
+/* The page behind the card, tinted by the art (blurred: larger than its box, since a blur is see-through towards its edges). */
+.title__wash { position: absolute; left: 0; right: 0; top: 0; height: min(1100px, 130vh); z-index: -1; overflow: hidden; opacity: 0.34; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); }
+.title__wash img, .title__back img { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; max-width: none; object-fit: cover; filter: blur(80px); }
+
+/* ---- the card with the art ---- */
+.title__banner { padding: 20px var(--gutter) 0; }
+/* 2.19:1 as theirs, and never so tall that the words under it start below the window. */
+.title__hero { position: relative; isolation: isolate; width: 100%; aspect-ratio: 2.19; min-height: 340px; max-height: max(340px, calc(100vh - var(--topbar-h) - 170px)); border-radius: 20px; overflow: hidden; background: var(--surface); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
+.title__back { position: absolute; inset: 0; z-index: -3; overflow: hidden; opacity: 0.55; }
+/* The art whole, at its own shape, as tall as the card. */
+.title__art { position: absolute; right: 0; top: 0; z-index: -2; height: 100%; aspect-ratio: 16 / 9; min-width: 60%; max-width: 100%; -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 45%); mask-image: linear-gradient(to right, transparent 0%, #000 45%); }
+.title__art img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
+/* The shade under the words, and a hairline round the card. */
+.title__hero:not(.bone)::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); background: linear-gradient(to right, rgba(11, 11, 15, 0.72) 0%, rgba(11, 11, 15, 0.42) 32%, rgba(11, 11, 15, 0) 60%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 55%, rgba(11, 11, 15, 0.55) 100%); }
+.title__over { position: absolute; left: clamp(24px, 3.9%, 96px); bottom: 56px; width: min(560px, 60%); display: flex; flex-direction: column; align-items: flex-start; }
+.title__head { width: 100%; max-width: 420px; margin: 0; }
+.title__logo { width: 100%; height: clamp(80px, min(21vh, 14vw), 190px); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45)); }
+.title__name { max-width: none; font-size: clamp(32px, 3.4vw, 64px); font-weight: 800; line-height: 1.05; text-wrap: balance; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); }
+.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; }
+.title__actions .btn { height: 48px; padding: 0 26px; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; }
+.title__actions .btn--brand { min-width: 150px; background: #fff; color: #0b0b0f; transition: background-color 150ms; }
+.title__actions .btn--brand:hover { background: rgba(255, 255, 255, 0.82); }
+.title__actions .btn--grey { background: rgba(109, 109, 118, 0.6); }
+.title__actions .btn--grey:hover { background: rgba(109, 109, 118, 0.42); }
+.title__actions .btn:focus-visible, .title__round:focus-visible, .title__actions .save-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.title__round, .title__actions .save-btn { display: grid; flex: none; place-items: center; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.4); background: rgba(24, 24, 30, 0.55); color: #fff; transition: background-color 150ms, border-color 150ms; }
+.title__round:hover, .title__actions .save-btn:hover { background: rgba(70, 70, 80, 0.7); border-color: #fff; }
+.title__round--on { color: var(--accent); }
+/* How far it has got, in the space under the buttons. */
+.title__left { position: absolute; left: 0; top: calc(100% + 16px); display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 16px; color: rgba(255, 255, 255, 0.8); white-space: nowrap; }
+.title__bar { width: 180px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
+.title__bar i { display: block; height: 100%; background: var(--accent); }
+
+/* ---- the card of words ---- */
+.title__info { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px 48px; margin: 24px var(--gutter) 0; padding: 26px 32px 28px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); }
+.title__info--one { grid-template-columns: minmax(0, 1fr); }
+.title__top { grid-column: 1 / -1; }
+.title__cardname { margin: 0 0 10px; font-size: 24px; line-height: 30px; font-weight: 600; }
+.title__facts { display: flex; flex-wrap: wrap; align-items: center; font-size: 14px; line-height: 20px; font-weight: 500; color: rgba(255, 255, 255, 0.86); row-gap: 4px; }
+.title__facts > span:not(:first-child)::before { content: "•"; margin: 0 10px; font-size: 10px; font-weight: 400; color: rgba(255, 255, 255, 0.45); }
+/* (The age's chip has its dot outside its ground.) */
+.title__facts > .age { position: relative; }
+.title__facts > .age:not(:first-child) { margin-left: 26px; }
+.title__facts > .age:not(:first-child)::before { position: absolute; right: 100%; margin: 0 10px 0 0; }
+.title__genres a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.title__story .dtitle__tagline { margin: 10px 0 0; }
+.title__synopsis { max-width: 90ch; margin: 0; font-size: 16px; line-height: 24px; color: rgba(255, 255, 255, 0.92); }
+.title__synopsis--clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.title__morebtn { margin-top: 6px; font-weight: 600; color: rgba(255, 255, 255, 0.7); }
+.title__morebtn:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.title__credits { align-self: start; padding-left: 32px; border-left: 1px solid rgba(255, 255, 255, 0.14); display: grid; gap: 6px; font-size: 15px; line-height: 22px; color: rgba(255, 255, 255, 0.92); }
+.title__credits span { color: rgba(255, 255, 255, 0.56); }
+.partof { margin-top: 12px; color: var(--muted); }
+.title__notice { margin: 0 var(--gutter) 16px; }
+
+/* ---- the sections ---- */
+.page--title .row, .eps { margin-top: 44px; }
+.page--title .row__title { font-size: 28px; line-height: 36px; }
+.page--title .card__art, .page--title .card__hover, .page--title .bone { border-radius: 12px; }
+.page--title .bone--line { border-radius: 2px; }
+.extra__kind { margin-top: 10px; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: rgba(255, 255, 255, 0.56); }
+.extra__kind + .card__name { margin-top: 2px; }
+/* Faces are small: twice as many beside one another as posters. */
+.castrow { --row-cols: 9; --card-gap: 20px; }
+
+/* ---- episodes ---- */
+.eps { --ep-cols: 4; --ep-gap: 14px; }
+.page--title .eps > .row { margin-top: 0; }
+.eps__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 0 var(--gutter); margin-bottom: 14px; }
+.eps__tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.eps__tool { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); white-space: nowrap; transition: background-color 150ms; }
+.eps__tool--icon { width: 40px; padding: 0; justify-content: center; }
+.eps__tool:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.eps .row__track { gap: var(--ep-gap); grid-auto-columns: calc((100% - (var(--ep-cols) - 1) * var(--ep-gap)) / var(--ep-cols)); }
+.eps__grid { display: grid; grid-template-columns: repeat(var(--ep-cols), minmax(0, 1fr)); gap: var(--ep-gap); padding: 4px var(--gutter) 0; }
+
+.seasonsel { position: relative; min-width: 0; }
+.seasonsel__btn { display: flex; align-items: center; gap: 10px; max-width: min(46vw, 420px); height: 40px; padding: 0 12px 0 18px; border-radius: 20px; background: rgba(20, 20, 26, 0.7); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32); font-size: 15px; font-weight: 500; text-align: left; transition: box-shadow 150ms; }
+.seasonsel__btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seasonsel__btn svg { flex: none; }
+.seasonsel__btn:hover, .seasonsel__btn[aria-expanded="true"] { box-shadow: inset 0 0 0 1px #fff; }
+.seasonsel__menu { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20; min-width: min(420px, 90vw); max-width: 90vw; max-height: min(480px, 60vh); overflow-y: auto; padding: 8px; border-radius: 16px; background: #22222a; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.seasonsel__row { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 10px 14px; min-height: 44px; border-radius: 10px; color: rgba(255, 255, 255, 0.7); font-size: 15px; text-align: left; }
+.seasonsel__row:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.seasonsel__row--on { color: #fff; font-weight: 600; background: rgba(255, 255, 255, 0.06); }
+.seasonsel__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seasonsel__count { flex: none; font-size: 12px; font-weight: 500; line-height: 18px; }
+
+.ep { position: relative; min-width: 0; padding: 8px 8px 16px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); transition: background-color 160ms; }
+.ep:hover { background: rgba(255, 255, 255, 0.12); }
+.ep > a { display: block; }
+.ep > a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 10px; }
+.ep__art { display: block; position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--surface-high); }
+.ep__art img { width: 100%; height: 100%; object-fit: cover; transition: transform 200ms; }
+.ep:hover .ep__art img { transform: scale(1.03); }
+.ep__art .badge { border-radius: 5px; }
+.ep__name { margin: 14px 34px 0 10px; font-size: 16px; font-weight: 600; line-height: 21px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ep__about { margin: 8px 10px 0; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.66); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+/* The menu's dots stand beside the title, over the card's link. */
+.ep > .card__menu { opacity: 1; position: absolute !important; right: 6px; top: 0; padding-top: calc((100cqw - 16px) * 0.5625 + 15px); pointer-events: none; }
+.ep > .card__menu > * { pointer-events: auto; }
+.ep { container-type: inline-size; }
+.ep--unavailable { opacity: 0.5; }
+
+/* ---- more details ---- */
+.tdetails__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; padding: 0 var(--gutter); }
+.tdetails dl { margin: 0; padding: 24px 26px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 20px; }
+.tdetails dt { font-weight: 600; }
+.tdetails dd { margin: 0; color: rgba(255, 255, 255, 0.7); }
+.tdetails dd a { text-decoration: underline; text-underline-offset: 3px; }
+.tdetails dd a:hover { color: #fff; }
+
+@media (min-width: 601px) and (max-width: 799px) { .eps { --ep-cols: 2; } }
+@media (min-width: 601px) and (max-width: 1023px) {
+  .castrow { --row-cols: 6; }
+  .title__banner { padding-top: 12px; }
+  .title__hero { aspect-ratio: 16 / 9; }
+  .title__head { max-width: 38vw; }
+  .title__over { bottom: 48px; }
+  .title__info { grid-template-columns: minmax(0, 1fr); }
+  .title__credits { padding: 14px 0 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+}
+@media (min-width: 800px) and (max-width: 1023px) { .eps { --ep-cols: 3; } }
+@media (min-width: 1720px) { .eps { --ep-cols: 5; } .castrow { --row-cols: 11; } }
+@media (min-width: 2160px) { .eps { --ep-cols: 6; } .castrow { --row-cols: 13; } }
+@media (min-width: 2200px) {
+  .title__over { width: min(760px, 45%); bottom: 76px; }
+  .title__head { max-width: 600px; }
+  .title__logo { height: clamp(120px, 22vh, 280px); }
+  .title__actions { gap: 16px; margin-top: 32px; }
+  .title__actions .btn { height: 58px; padding: 0 34px; font-size: 20px; }
+  .title__round, .title__actions .save-btn { width: 58px; height: 58px; }
+  .title__left { font-size: 16px; top: calc(100% + 22px); }
+  .title__bar { width: 260px; height: 5px; }
+  .title__info { padding: 36px 44px 38px; gap: 18px 64px; }
+  .title__cardname { font-size: 32px; line-height: 40px; }
+  .title__facts { font-size: 17px; line-height: 24px; }
+  .title__synopsis { font-size: 19px; line-height: 29px; }
+  .title__credits { font-size: 18px; line-height: 27px; padding-left: 44px; }
+  .title__morebtn { font-size: 17px; }
+  .page--title .row, .eps { margin-top: 60px; }
+  .page--title .row__title { font-size: 34px; line-height: 42px; }
+  .seasonsel__btn { height: 46px; border-radius: 23px; font-size: 17px; }
+  .ep__name { font-size: 18px; line-height: 24px; }
+  .ep__about { font-size: 16px; line-height: 23px; }
+  .tdetails dl { font-size: 16px; line-height: 24px; padding: 32px 34px; }
+}
+@media (min-width: 3000px) { .eps { --ep-cols: 7; } .castrow { --row-cols: 16; } }
+
+/* ---- the phone: the app's film page. The art is as wide as the screen and fades into the
+   page; the logo, the facts and the buttons stand centred over its foot. ---- */
+@media (max-width: 600px) {
+  .title__wash { display: none; }
+  .title__banner { padding: 0; }
+  .title__hero { aspect-ratio: auto; min-height: 0; max-height: none; border-radius: 0; overflow: visible; background: none; box-shadow: none; isolation: auto; }
+  .title__hero.bone { height: 62vh; }
+  .title__back { display: none; }
+  .title__art { position: relative; z-index: 0; width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 0.95; max-height: 58vh; -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); transform: translateY(calc(var(--sy, 0) * 0.4px)); }
+  .title__art img { object-position: 50% 30%; }
+  /* (Under the X.) */
+  .title__hero:not(.bone)::after { inset: 0 0 auto; height: 92px; z-index: 1; border-radius: 0; box-shadow: none; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.75) 0%, rgba(0, 0, 0, 0.4) 40%, rgba(0, 0, 0, 0) 100%); }
+  .title__over { position: relative; left: auto; bottom: auto; z-index: 1; width: auto; margin-top: -56px; padding: 0 16px 28px; align-items: center; text-align: center; }
+  .title__head { max-width: 72%; }
+  .title__logo { height: 92px; object-position: center bottom; }
+  .title__name { max-width: 100%; font-size: 30px; line-height: 34px; }
+  .title__facts { justify-content: center; margin-top: 12px; font-size: 14px; color: rgba(255, 255, 255, 0.72); }
+  .title__facts > span:not(:first-child)::before { margin: 0 7px; }
+  .title__facts > .age:not(:first-child) { margin-left: 20px; }
+  .title__facts > .age:not(:first-child)::before { margin: 0 7px 0 0; }
+  .title__genres { flex-basis: 100%; }
+  .title__facts > .title__genres::before { content: none !important; }
+  .title__actions { width: 100%; gap: 10px; margin-top: 18px; }
+  .title__actions .btn { flex: 1; min-width: 0; padding: 0 16px; font-size: 16px; border-radius: 12px; }
+  .title__round, .title__actions .save-btn { border-radius: 12px; border-color: transparent; background: rgba(255, 255, 255, 0.12); }
+  .title__over:has(.title__left) { padding-bottom: 46px; }
+  .title__left { left: 16px; right: 16px; top: calc(100% - 32px); }
+  .title__bar { flex: 1; }
+  .title__info { display: block; margin: 0 16px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+  .title__synopsis { font-size: 15px; line-height: 22px; }
+  .title__credits { margin-top: 14px; padding: 0; border: 0; gap: 4px; font-size: 14px; line-height: 20px; }
+  .title__notice { margin: 0 16px 12px; }
+  .page--title .row, .eps { margin-top: 32px; }
+  .page--title .row__title { font-size: 20px; line-height: 26px; }
+  .castrow { --row-cols: 3; }
+  .castrow .row__track { grid-auto-columns: 100px; }
+
+  .eps__head { padding: 0 16px; gap: 8px 12px; margin-bottom: 8px; }
+  .eps__tool { padding: 0 4px; font-size: 13px; }
+  .seasonsel__btn { height: 36px; max-width: 46vw; padding: 0 8px 0 14px; font-size: 14px; }
+  .seasonsel__menu { position: fixed; left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); max-width: none; z-index: 60; max-height: 70vh; }
+  /* A list, a still at the left and its name at the right, then what happens in it. */
+  .eps .row__track, .eps__grid { display: block; padding: 0; margin: 0; overflow: visible; }
+  .ep { padding: 10px 16px 12px; border-radius: 0; background: none; box-shadow: none; }
+  .ep:hover { background: none; }
+  .ep--away { display: none !important; }
+  .eps__all { display: block; width: calc(100% - 32px); height: 44px; margin: 6px 16px 0; border-radius: 12px; background: rgba(255, 255, 255, 0.1); font-size: 14px; font-weight: 600; }
+  .ep > a, .ep--unavailable { display: grid; grid-template-columns: 136px minmax(0, 1fr); column-gap: 12px; align-items: center; }
+  .ep__art { border-radius: 8px; }
+  .ep:hover .ep__art img { transform: none; }
+  .ep__art .play-ring { width: 34px; height: 34px; margin: -17px 0 0 -17px; }
+  .ep__art .watched-overlay svg { width: 20px; height: 20px; padding: 7px; }
+  .ep__art .badge--br { bottom: 6px; right: 5px; }
+  .ep__name { margin: 0 34px 0 0; font-size: 15px; line-height: 19px; -webkit-line-clamp: 3; }
+  .ep__about { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; line-height: 18px; -webkit-line-clamp: 3; }
+  .ep > .card__menu { right: 8px; top: 30px; padding: 0; }
+
+  .tdetails__cards { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0 16px; }
+  .tdetails dl { padding: 18px 18px 20px; }
+  /* What is like it: the app's grid, three beside one another. */
+  .alike .row__track { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .title__art { transform: none; } .ep__art img { transition: none; } }

@@ -522,9 +522,8 @@ characters and cast, its genres and studio, and the words of its description.
 `GET /v1/items/{id}/page[?audio=<lang>]`: everything the page of a film or a series shows,
 in one answer.
 
-- A film → `{item, partOf[], similar[] | null, extras[], details | null}`: what
-  `/v1/items/{id}`, `/related` (its `partOf`), `/similar`, `/extras` and `/details?audio=`
-  say.
+- A film → `{item, partOf[], related[], similar[] | null, extras[], details | null}`: what
+  `/v1/items/{id}`, `/related`, `/similar`, `/extras` and `/details?audio=` say.
 - A series → `{item, seasons[], sections[], counts: {<season id>: n}, next | null,
   episodes: {parent, recursive, items[], total}, related[], partOf[], extras[],
   similar[] | null, details | null, discover | null}`: also what `/sections` and `/next`

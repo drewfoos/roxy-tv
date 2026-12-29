@@ -313,6 +313,11 @@ checked by hand.
   the same `/v1` API as the Android app, served by the server itself at `/`.
 - First-time setup in the browser (the same steps as the phone), Device Management, card
   menus and hover panels with the synopsis on every row, rows that drag sideways.
+- Film, series and Discover title pages after Netflix's of 2026: a rounded card with the art
+  whole at its right and the page tinted by it, the story and who made it on a card under
+  it, a season's episodes as a row that opens at the next one (or all at once as a grid),
+  extras, cast by language, everything about it, and what is like it. A library title's
+  page is one question to the server.
 - Sign-in over a poster wall (password, or approve from a phone), "Who's watching?" as on
   the apps, Browse with a category list and genres, Discover with title pages, request
   status and download progress, and the Sonarr / Radarr settings for admins.

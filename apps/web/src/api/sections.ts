@@ -64,6 +64,21 @@ export function sectionEntries(sections: Section[] | null | undefined, seasons: 
   return out
 }
 
+/**
+ * The entry a series' page opens on: the one that holds the episode Play plays (a special
+ * stands in a group of its own, not under its season's name), else the one whose rows the
+ * server sent (`parent`), else the first.
+ */
+export function openingIndex(entries: SeasonEntry[], next: Item | null, parent?: string): number {
+  if (next) {
+    const own = entries.findIndex((e) => e.ids?.includes(next.id) || e.movie?.id === next.id)
+    if (own >= 0) return own
+    const season = entries.findIndex((e) => !e.ids && !e.movie && e.seasonId != null && e.seasonId === next.parentId)
+    if (season >= 0) return season
+  }
+  return Math.max(0, entries.findIndex((e) => parent != null && (e.movie?.id === parent || e.seasonId === parent)))
+}
+
 /** An entry's rows from its season's episodes: a group of specials keeps its own, in its order. */
 export function entryRows(entry: SeasonEntry, episodes: Item[]): Item[] {
   if (!entry.ids) return episodes

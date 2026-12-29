@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
-import { api, orEmpty } from '../api/client'
+import { api } from '../api/client'
 import { runtimeLabel } from '../api/items'
-import { useAsync } from '../hooks/useAsync'
+import type { Item } from '../api/types'
 import { Art, Row } from './Cards'
 import { IconPlay } from './Icons'
 
@@ -15,16 +15,13 @@ const KIND: Record<string, string> = {
   short: 'Short',
   clip: 'Clip',
   theme: 'Theme video',
-  extra: 'Extra',
 }
 
 /** A film's or show's extras (trailers, featurettes, deleted scenes...), each opening the player. Nothing when it has none. */
-export function ExtrasRow({ id }: { id: string }) {
-  const { data } = useAsync(`extras:${id}`, () => api.extras(id).catch(orEmpty({ items: [] })), [id])
-  const items = data?.items ?? []
+export function ExtrasRow({ items }: { items: Item[] }) {
   if (items.length === 0) return null
   return (
-    <Row title="Extras" thumbs>
+    <Row title={items.some((x) => x.extraType === 'trailer') ? 'Trailers and more' : 'Extras'} thumbs>
       {items.map((x) => (
         <div key={x.id} className="card">
           <Link to={`/watch/${x.id}`} className="card__art card__art--thumb">
@@ -34,10 +31,8 @@ export function ExtrasRow({ id }: { id: string }) {
             </div>
             {runtimeLabel(x) && <span className="badge badge--br">{runtimeLabel(x)}</span>}
           </Link>
+          {KIND[x.extraType ?? ''] && <div className="extra__kind">{KIND[x.extraType ?? '']}</div>}
           <div className="card__name">{x.title}</div>
-          <div className="card__sub">
-            <span>{KIND[x.extraType ?? ''] ?? 'Extra'}</span>
-          </div>
         </div>
       ))}
     </Row>

@@ -181,15 +181,15 @@ function SideEpisode({ label, ep }: { label: string; ep: Item }) {
     <div className="upnext-block">
       <h3>{label}</h3>
       <Link to={`/watch/${ep.id}`} className="upnext">
-        <div className="ep__art">
+        <div className="upnext__art">
           <Art pick={(w) => api.imageUrl(ep, 'thumb', w)} hint={320} title={ep.title} />
           <div className={watched ? 'watched-overlay' : 'play-ring'}>{watched ? <IconReplay size={40} /> : <IconPlay size={24} />}</div>
           {watched ? <span className="badge badge--br">Watched</span> : left ? <span className="badge badge--br">{left}</span> : null}
           <ProgressBar item={ep} />
         </div>
         <div>
-          <div className="ep__name">{[episodeNumber(ep), ep.title].filter(Boolean).join(' – ')}</div>
-          <div className="ep__sub">
+          <div className="upnext__name">{[episodeNumber(ep), ep.title].filter(Boolean).join(' – ')}</div>
+          <div className="upnext__sub">
             <span>{audioBadge(ep) ?? ''}</span>
           </div>
         </div>

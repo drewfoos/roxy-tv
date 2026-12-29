@@ -5,7 +5,7 @@ import type { CommentSort, CommentsPage } from './comments'
 import { session, deviceName } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
-import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, SearchResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TrickplayManifest, UserData, Me } from './types'
+import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, SearchResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TitlePageAnswer, TrickplayManifest, UserData, Me } from './types'
 import { serverWidth } from './imageWidths'
 import { tmdbSized } from './tmdbSizes'
 import { CUT_SHORT, NOT_ROXY, readAnswer, SIGNED_OUT, TITLE_GONE, TOOK_TOO_LONG, type ErrorFacts } from './words'
@@ -329,6 +329,12 @@ export async function collectPages(fetch: (limit: number, offset: number) => Pro
   return { items, total: complete ? items.length : (total ?? items.length), complete }
 }
 
+/** A title the library no longer has says so in words ("item not found" was a page's error: WG-15). */
+const titleGone = (e: unknown): never => {
+  if (e instanceof ApiError && e.status === 404 && (e.code === '' || e.code === 'not_found')) throw new ApiError(404, TITLE_GONE, e.code, { ref: e.ref, serverWords: e.serverWords })
+  throw e
+}
+
 export const api = {
   // ---- server and auth ----
   systemInfo: () => get<SystemInfo>('/v1/system/info', false),
@@ -460,11 +466,11 @@ export const api = {
   /** The episode a show's Play means for this profile (a film: itself), worked out by the server. */
   next: (id: string) => get<{ item: Item | null }>(`/v1/items/${id}/next`).then((r) => r.item),
   /** A title (show, film, episode); one the library no longer has says so in words ("item not found" was a page's error: WG-15). */
-  item: (id: string) =>
-    get<Item>(`/v1/items/${id}`).catch((e: unknown) => {
-      if (e instanceof ApiError && e.status === 404 && (e.code === '' || e.code === 'not_found')) throw new ApiError(404, TITLE_GONE, e.code, { ref: e.ref, serverWords: e.serverWords })
-      throw e
-    }),
+  item: (id: string) => get<Item>(`/v1/items/${id}`).catch(titleGone),
+  /** Everything a film's or a series' page shows; `episodes`: the season on screen, when it is read again. */
+  titlePage: (id: string, audio: string, episodes?: string) => get<TitlePageAnswer>(`/v1/items/${id}/page?audio=${encodeURIComponent(audio)}${episodes ? `&episodes=${encodeURIComponent(episodes)}` : ''}`).catch(titleGone),
+  /** The part of it that asks TMDB and AniList, and waits for them. */
+  itemDetails: (id: string, audio: string) => get<ItemDetails>(`/v1/items/${id}/details?audio=${encodeURIComponent(audio)}`),
   source: (id: string) => get<MediaSource>(`/v1/sources/${id}`),
   related: (id: string) => get<RelatedResponse>(`/v1/items/${id}/related`),
   sections: (id: string) => get<{ sections: Section[] }>(`/v1/items/${id}/sections`).then((r) => r.sections),

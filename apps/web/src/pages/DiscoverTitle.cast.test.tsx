@@ -19,7 +19,7 @@ vi.mock('../app/useSession', () => ({ useSession: () => ({ isAdmin: true }) }))
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
 vi.mock('../components/PhoneChrome', () => ({ PhoneTitleHeader: () => null }))
-vi.mock('../components/TitlePage', () => ({ TitleBanner: () => null, TitleBelow: () => null }))
+vi.mock('../components/TitlePage', () => ({ TitleBanner: () => null, TitleInfo: () => null, MoreDetails: () => null }))
 
 import { clearAsyncCache } from '../hooks/useAsync'
 import { DiscoverTitle } from './DiscoverTitle'

@@ -673,6 +673,7 @@ function EditDetails({ title, onDone, run }: { title: ManageTitle; onDone: () =>
               () => {
                 // The title's own page asks the server again instead of trusting its copy.
                 markStale(`item:${title.id}`)
+                markStale(`page:${title.id}`)
                 onDone()
               },
             )

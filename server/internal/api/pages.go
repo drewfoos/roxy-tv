@@ -28,6 +28,7 @@ import (
 type filmPage struct {
 	Item    *model.Item      `json:"item"`
 	PartOf  []model.Item     `json:"partOf"`
+	Related []relatedEntry   `json:"related"`
 	Similar []discover.Item  `json:"similar"`
 	Extras  []model.Item     `json:"extras"`
 	Details *detailsResponse `json:"details"`
@@ -94,6 +95,9 @@ func (s *Server) itemPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) filmPageOf(ctx context.Context, it *model.Item, audio string) (*filmPage, error) {
 	out := &filmPage{Item: it, PartOf: s.partOf(ctx, it), Similar: s.similarAtHand(ctx, it), Details: s.detailsAtHand(ctx, it, audio)}
 	var err error
+	if out.Related, err = s.relatedOf(ctx, it); err != nil {
+		return nil, err
+	}
 	out.Extras, err = s.extrasOf(ctx, it.ID)
 	return out, err
 }

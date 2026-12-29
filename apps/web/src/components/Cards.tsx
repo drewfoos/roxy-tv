@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
 import { api } from '../api/client'
@@ -715,7 +715,8 @@ function rowGeometry(el: HTMLElement) {
 }
 
 /** A titled horizontal row with hover arrows; the track snaps card to card; drag it with the mouse. */
-export function Row({ title, children, thumbs = false, squares = false, more }: { title: string; children: ReactNode; thumbs?: boolean; squares?: boolean; more?: ReactNode }) {
+/** `startAt`: the card it opens on, at its left edge (a season at the episode that is next). */
+export function Row({ title, children, thumbs = false, squares = false, more, startAt = 0 }: { title: string; children: ReactNode; thumbs?: boolean; squares?: boolean; more?: ReactNode; startAt?: number }) {
   const track = useRef<HTMLDivElement>(null)
   // Crunchyroll's arrows: a bare chevron in each gutter, shown only where there is more to see.
   const [ends, setEnds] = useState({ left: false, right: false })
@@ -738,6 +739,14 @@ export function Row({ title, children, thumbs = false, squares = false, more }: 
       ro.disconnect()
     }
   }, [children])
+  // Before it is painted, and once: from then on it stands where the viewer left it.
+  useLayoutEffect(() => {
+    const el = track.current
+    if (!el || startAt <= 0) return
+    const g = rowGeometry(el)
+    const card = g.cards[Math.min(startAt, g.cards.length - 1)]
+    if (card) el.scrollLeft = Math.min(g.max, card.left - g.padL)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // Where the last arrow click is taking the row (quick clicks page on from there).
   const aim = useRef<{ left: number; at: number } | null>(null)
   const scrollBy = (dir: 1 | -1) => {
@@ -771,10 +780,12 @@ export function Row({ title, children, thumbs = false, squares = false, more }: 
   }, [])
   return (
     <section className="row">
-      <div className="row__head">
-        <h2 className="row__title">{title}</h2>
-        {more}
-      </div>
+      {(title || more) && (
+        <div className="row__head">
+          <h2 className="row__title">{title}</h2>
+          {more}
+        </div>
+      )}
       <div className="row__scroller" style={artH ? { ['--art-h' as string]: `${artH}px` } : undefined}>
         {ends.left && (
           <button className="row__arrow row__arrow--left" onClick={() => scrollBy(-1)} aria-label="Scroll previous">

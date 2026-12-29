@@ -127,6 +127,12 @@ profile, Change password; PLAYBACK (audio language, subtitle language, subtitle 
 quality on Wi-Fi / mobile data); then Downloads, Server (admin: library, media folders,
 Sonarr/Radarr, fanart, transcoding, webhooks, users, requests), legal, version.
 
+**Title page on the web** (`styles/title.css`): Netflix's of 2026 from 601 px up: the art in a
+card of 2.19:1 between the gutters (never taller than the window less 170 px), 20 px corners,
+white Play and round buttons at its lower left; cards of white @ 7% with 16 px corners under
+it. On a phone it is the app's film page: the art as wide as the screen fading into the page,
+the logo, facts and buttons centred at its foot, the episodes as a list.
+
 **Title page** (series, movie, Discover): tall key art under a black status bar with a
 short fade at its top; a plain white X at the left and Cast + ⋮ at the right over it.
 The art stays put and darkens as the page scrolls over it; the header strip turns solid

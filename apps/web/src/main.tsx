@@ -7,6 +7,7 @@ import { MusicBarHost } from './music/MusicBarHost'
 import '@fontsource-variable/figtree'
 import './styles/tokens.css'
 import './styles/app.css'
+import './styles/title.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

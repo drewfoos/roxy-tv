@@ -261,6 +261,27 @@ export interface RelatedResponse {
   partOf?: Item[]
 }
 
+/**
+ * GET /v1/items/{id}/page: all a film's or a series' page shows, in one answer that waits
+ * for nobody. `similar` and `details` are null when TMDB or AniList was not asked yet: the
+ * page asks for that one by its own address, which waits.
+ */
+export interface TitlePageAnswer {
+  item: Item
+  partOf?: Item[]
+  related?: RelatedEntry[]
+  similar?: DiscoverItem[] | null
+  extras?: Item[]
+  details?: ItemDetails | null
+  /** A series': its seasons, its season list, and the rows of the entry the page opens on. */
+  seasons?: Item[]
+  sections?: Section[]
+  /** Episodes by season. */
+  counts?: Record<string, number>
+  next?: Item | null
+  episodes?: { parent: string; recursive?: boolean; items: Item[]; total: number }
+}
+
 /** One entry of a series' season list, in release order (GET /v1/items/{id}/sections). */
 export interface Section {
   kind: 'season' | 'specials' | 'movie'
@@ -466,6 +487,8 @@ export interface TmdbExtras {
 /** GET /v1/discover/{type}/{tmdbId}/details: "More details" for a title not (necessarily) in the library. */
 export interface ItemDetails {
   item: Item
+  /** What its files hold, over all of them. */
+  facts?: { files?: number; video?: string[]; audio?: string[]; subtitles?: string[] } | null
   tmdb?: TmdbExtras | null
   links?: Record<string, string>
   backdrop?: string | null

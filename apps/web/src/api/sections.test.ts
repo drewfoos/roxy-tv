@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { entryCompleteness, entryRows, rowNumber, plainEntries, sectionEntries } from './sections'
+import { entryCompleteness, entryRows, openingIndex, plainEntries, rowNumber, sectionEntries } from './sections'
 import type { Item, Section } from './types'
 
 const season = (id: string, n: number) => ({ id, type: 'season', title: n === 0 ? 'Specials' : `Season ${n}`, indexAired: n }) as Item
@@ -77,5 +77,24 @@ describe('entryCompleteness', () => {
   })
   it('a whole season: complete', () => {
     expect(entryCompleteness({ key: 's1', title: 'Season 1', seasonId: 's1' }, [e('a')], { complete: true, total: 1 }).complete).toBe(true)
+  })
+})
+
+describe('openingIndex', () => {
+  const entries = [
+    { key: 's1', title: 'Season 1', seasonId: 's1' },
+    { key: 'o', title: 'OVAs', seasonId: 's0', ids: ['ova1', 'ova2'] },
+    { key: 'f', title: 'A film', movie: film },
+    { key: 's2', title: 'Season 2', seasonId: 's2' },
+    { key: 'more', title: 'Specials', seasonId: 's0', ids: ['late'] },
+  ]
+  const next = (id: string, parentId: string) => ({ id, type: 'episode', title: id, parentId }) as Item
+  it('opens on the season of what Play plays', () => expect(openingIndex(entries, next('e', 's2'))).toBe(3))
+  it('opens on the group a special is in, not on the first of its season', () => expect(openingIndex(entries, next('late', 's0'))).toBe(4))
+  it('opens on the film that is next', () => expect(openingIndex(entries, film)).toBe(2))
+  it('with nothing to play: where the rows the server sent belong, else the first', () => {
+    expect(openingIndex(entries, null, 's2')).toBe(3)
+    expect(openingIndex(entries, null, 'gone')).toBe(0)
+    expect(openingIndex([], null)).toBe(0)
   })
 })
