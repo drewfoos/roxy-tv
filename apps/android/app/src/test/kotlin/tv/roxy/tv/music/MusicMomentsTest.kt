@@ -1,9 +1,13 @@
 package tv.roxy.tv.music
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import androidx.media3.common.Player
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,6 +49,134 @@ class MusicMomentsTest {
         assertEquals(listOf("t1", "t2", "t3"), server.listens.map { it.first })
         assertEquals(emptyList<String>(), notes)
         assertTrue("silent for ${silence()} ms", silence() < 200)
+    }
+
+    // ---- a TV that is turned off ----
+
+    private fun kind(mode: Int) = shadowOf(ApplicationProvider.getApplicationContext<Context>().getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).setCurrentModeType(mode)
+    private fun MusicWorld.screenOff() { app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF)); settle() }
+
+    /** Turned off by its button, a TV went on playing music nobody heard, song after song, each counted as listened to (seen 2026-12-29). */
+    @Test fun turnedOffATvPausesTheMusic() {
+        kind(Configuration.UI_MODE_TYPE_TELEVISION)
+        world {
+            play(1, 2)
+            run(10_000)
+            screenOff()
+            assertFalse("paused", playing)
+            val at = music.positionMs
+            run(60_000)
+            assertEquals("and it stays where it was", at, music.positionMs)
+            assertEquals("t1", song)
+            // On again, Play goes on from there.
+            Speaker.forget()
+            music.toggle()
+            run(3_000)
+            assertEquals(1 to (at / 1000).toInt(), heard().first().let { it.first to it.second.first() })
+        }
+    }
+
+    /** …also while it waits for a server that is away: back, it does not begin to play in a TV that is off. */
+    @Test fun turnedOffATvDoesNotGoOnWhenTheServerIsBack() {
+        kind(Configuration.UI_MODE_TYPE_TELEVISION)
+        world {
+            server.line = SongServer.Line.Dead
+            play(1, 2)
+            run(5_000)
+            screenOff()
+            server.line = SongServer.Line.Well
+            run(60_000)
+            assertFalse(playing)
+            assertEquals(emptyList<Pair<Int, List<Int>>>(), heard())
+        }
+    }
+
+    private fun MusicWorld.said(action: String) { app.sendBroadcast(Intent(action)); settle() }
+
+    /** Home was pressed on a TV and the music played on under whatever came next. */
+    @Test fun leftOnATvTheMusicPausesAndGoesOnFromThereWhenAskedTo() {
+        kind(Configuration.UI_MODE_TYPE_TELEVISION)
+        world {
+            app.setForeground(true)
+            play(1, 2)
+            run(10_000)
+            app.setForeground(false)
+            run(2_000)
+            assertFalse("paused", playing)
+            val at = music.positionMs
+            assertTrue("soon: at $at", at in 10_000..11_500)
+            app.setForeground(true)
+            run(5_000)
+            assertFalse("opened again, it waits to be asked", playing)
+            music.toggle()
+            run(3_000)
+            assertTrue(playing)
+            assertEquals("t1", song)
+        }
+    }
+
+    /** One of the app's screens in another's place (a video's page opened and closed), and a page built anew, is not leaving. */
+    @Test fun aTvsMusicPlaysOnWhileTheAppsScreensChange() {
+        kind(Configuration.UI_MODE_TYPE_TELEVISION)
+        world {
+            app.setForeground(true)
+            play(1, 2)
+            run(5_000)
+            app.setForeground(false); run(300); app.setForeground(true)
+            run(3_000)
+            app.setForeground(true); run(1_000); app.setForeground(false)
+            run(3_000)
+            assertTrue(playing)
+            assertTrue("silent for ${silence()} ms", silence() < 200)
+        }
+    }
+
+    /** The screensaver comes over the app of somebody who listens; what follows it says whether the app was left. */
+    @Test fun aTvsMusicPlaysOnUnderTheScreensaver() {
+        kind(Configuration.UI_MODE_TYPE_TELEVISION)
+        world {
+            app.setForeground(true)
+            play(1, 2)
+            run(5_000)
+            app.setForeground(false); run(300); said(Intent.ACTION_DREAMING_STARTED)
+            run(5_000)
+            assertTrue("under the screensaver", playing)
+            said(Intent.ACTION_DREAMING_STOPPED); run(300); app.setForeground(true)
+            run(3_000)
+            assertTrue("a key pressed: the app is back", playing)
+            app.setForeground(false); run(300); said(Intent.ACTION_DREAMING_STARTED)
+            run(3_000)
+            said(Intent.ACTION_DREAMING_STOPPED)
+            run(2_000)
+            assertFalse("the screensaver left for something else", playing)
+        }
+    }
+
+    /** A phone is put away with its music playing. */
+    @Test fun leftOnAPhoneTheMusicPlaysOn() {
+        kind(Configuration.UI_MODE_TYPE_NORMAL)
+        world {
+            app.setForeground(true)
+            play(1, 2)
+            run(5_000)
+            app.setForeground(false)
+            run(5_000)
+            assertTrue(playing)
+            assertTrue("silent for ${silence()} ms", silence() < 200)
+        }
+    }
+
+    /** A phone's screen goes off while its music plays: that is how it is listened to. */
+    @Test fun aPhonesScreenGoesOffAndTheMusicPlaysOn() {
+        kind(Configuration.UI_MODE_TYPE_NORMAL)
+        world {
+            play(1, 2)
+            run(10_000)
+            screenOff()
+            run(5_000)
+            assertTrue(playing)
+            assertTrue("silent for ${silence()} ms", silence() < 200)
+        }
     }
 
     // ---- a place gone to before the song is there ----

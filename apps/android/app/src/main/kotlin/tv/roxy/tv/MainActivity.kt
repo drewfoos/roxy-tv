@@ -414,10 +414,10 @@ class MainActivity : ComponentActivity() {
         return segs.last().uppercase().filter { it.isLetterOrDigit() }.takeIf { it.length >= 6 }
     }
 
-    override fun onStart() { super.onStart(); RoxyApp.get(this).remote.setForeground(true); RoxyApp.get(this).server.setForeground(true) }
+    override fun onStart() { super.onStart(); RoxyApp.get(this).setForeground(true) }
     override fun onStop() {
         val app = RoxyApp.get(this)
-        app.remote.setForeground(false); app.server.setForeground(false)
+        app.setForeground(false)
         // The TV's launcher is what is in view now: its Watch Next row as the server has it (finished or started elsewhere).
         if (tv.roxy.tv.tv.WatchNext.supported(this) && !isChangingConfigurations) app.scope.launch { tv.roxy.tv.tv.WatchNext.sync(app) }
         super.onStop()

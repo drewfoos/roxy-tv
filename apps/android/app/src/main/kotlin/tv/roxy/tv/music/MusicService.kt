@@ -1,13 +1,16 @@
 package tv.roxy.tv.music
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -108,9 +111,39 @@ class MusicService : MediaLibraryService() {
     private var hearting: Job? = null
     private val main = Handler(Looper.getMainLooper())
 
+    /**
+     * On a TV the music is paused when the app is left ([WhileOpen]) and when the TV is turned off: a TV that
+     * is off falls silent, but its apps go on, and the music played on for nobody, counted as heard, with
+     * autoplay for ever (seen 2026-12-29). A phone's music plays on through both.
+     */
+    private var tvSays: BroadcastReceiver? = null
+    private fun onlyWhileTheTvShowsIt(open: WhileOpen) {
+        if (!tv.roxy.tv.isTelevision(this)) return
+        fun pause(why: String) {
+            val player = session?.player ?: return
+            if (!player.playWhenReady) return
+            Timber.i("music: %s: paused", why)
+            player.pause()
+        }
+        open.left = { pause("the app was left") }
+        val told = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> pause("the TV was turned off")
+                    Intent.ACTION_DREAMING_STARTED -> open.screensaver(true)
+                    Intent.ACTION_DREAMING_STOPPED -> open.screensaver(false)
+                }
+            }
+        }
+        val what = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(Intent.ACTION_DREAMING_STARTED); addAction(Intent.ACTION_DREAMING_STOPPED) }
+        ContextCompat.registerReceiver(this, told, what, ContextCompat.RECEIVER_NOT_EXPORTED)
+        tvSays = told
+    }
+
     override fun onCreate() {
         super.onCreate()
         val app = RoxyApp.get(this)
+        onlyWhileTheTvShowsIt(app.whileOpen)
         // Volume levelling: a step over the player's way out, whose factor is the gain of the song that plays (Levelling.kt).
         // Sound is handed on as floats where the decoder gives them: a song of 24 bits keeps its bits (as 16-bit
         // samples, which is what the player hands on otherwise, it lost the lower eight). Measured on the S25 Ultra
@@ -579,6 +612,8 @@ class MusicService : MediaLibraryService() {
     override fun onDestroy() {
         main.removeCallbacks(everySecond)
         main.removeCallbacks(unsay)
+        tvSays?.let { unregisterReceiver(it); RoxyApp.get(this).whileOpen.apply { left = null; screensaver(false) } }
+        tvSays = null
         asking?.cancel()
         asking = null
         serverWatch?.cancel()

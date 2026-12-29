@@ -101,6 +101,16 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var remote: RemotePlay
         private set
 
+    /** Whether the app is what the screen shows, for the music on a TV. */
+    val whileOpen by lazy { tv.roxy.tv.music.WhileOpen() }
+
+    /** The app's screens call this from onStart and onStop. */
+    fun setForeground(on: Boolean) {
+        remote.setForeground(on)
+        server.setForeground(on)
+        whileOpen.setForeground(on)
+    }
+
     /** The music's player, as the pages reach it (the service behind it starts with the first song). */
     lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
         private set
