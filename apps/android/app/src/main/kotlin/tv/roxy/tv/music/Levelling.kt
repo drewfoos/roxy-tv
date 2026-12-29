@@ -237,6 +237,36 @@ class LevelSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         fresh = true
     }
 
+    /** How loud the player wants it (another app's short sound lowers it), and whether it is held at nothing instead: paused. */
+    private var volume = 1f
+    private var hushed = false
+
+    /**
+     * Paused is silent. Once the last samples of a song are handed to the phone's sound output
+     * it is told to play out what it holds (up to half a second), and from then on it cannot be
+     * paused: the player leaves it alone, and the end of the song was heard under a pause, a
+     * call or a video, or out of the phone itself when the headphones were pulled. So it was
+     * at the end of the queue, and before any song of another sample rate, which gets an
+     * output of its own. Its volume still counts while it plays out: that is taken away.
+     *
+     * (The player pauses here too when all of the queue was heard: nothing is left then, and
+     * the very last of it, still on its way to the ear, is not cut.)
+     */
+    override fun pause() {
+        if (hasPendingData()) { hushed = true; super.setVolume(0f) }
+        super.pause()
+    }
+
+    override fun play() {
+        if (hushed) { hushed = false; super.setVolume(volume) }
+        super.play()
+    }
+
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+        if (!hushed) super.setVolume(volume)
+    }
+
     /** How the samples come: C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT, or nothing this step turns. */
     private var encoding = Format.NO_VALUE
 

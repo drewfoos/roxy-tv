@@ -393,6 +393,9 @@ class MusicPlayer(
     /** Play when it is paused, pause when it plays. A queue that ran out starts over at the song it is on. */
     fun toggle() = withController { c ->
         when {
+            // Held back by a call or another app's short sound, it is still "meant to play", and the button says Play. (Pressed,
+            // it was a Pause that nobody saw: nothing played, and the music did not come back after the call either.)
+            c.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE && c.playbackState == Player.STATE_READY -> c.play()
             // (Idle too: given up on and about to be tried again, or the server being asked. It is shown as loading: a press is Pause.)
             c.playWhenReady && c.playbackState != Player.STATE_ENDED -> c.pause()
             else -> {

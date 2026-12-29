@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [PacedAudioTrack::class, MusicClock::class])
 class MusicMomentsTest {
-    private fun world(count: Int = 5, seconds: (Int) -> Int = { 40 }, autoplay: Boolean = false, samples: Int = SongServer.RATE, test: MusicWorld.() -> Unit) = MusicWorld(count, seconds, autoplay, samples).use { it.startService(); it.test() }
+    private fun world(count: Int = 5, seconds: (Int) -> Int = { 40 }, autoplay: Boolean = false, samples: (Int) -> Int = { SongServer.RATE }, test: MusicWorld.() -> Unit) = MusicWorld(count, seconds, autoplay, samples).use { it.startService(); it.test() }
 
     /** The songs heard, each with the seconds of it that were, in the order they were. */
     private fun heard(): List<Pair<Int, List<Int>>> = Speaker.heard.fold(mutableListOf<Pair<Int, MutableList<Int>>>()) { all, s ->
@@ -83,6 +83,9 @@ class MusicMomentsTest {
         assertTrue(app.server.online.value)
     }
 
+    /** The app has looked for the server in vain and waits for its next look. */
+    private val MusicWorld.looksLater get() = app.server.let { it.javaClass.getDeclaredField("resting").apply { isAccessible = true }.getBoolean(it) }
+
     /** …and Play pressed as it comes back asks it at once. */
     @Test fun playPressedAsTheLineComesBackPlaysAtOnce() = world {
         server.rate = 20_000
@@ -90,8 +93,10 @@ class MusicMomentsTest {
         run(20_000)
         server.line = SongServer.Line.Away
         run(40_000)
-        app.server.checkSoon()
-        run(200)
+        // A look that has just come back empty: the next one by itself is seconds away. (Its answer takes real
+        // time: with the line back before it came, that look was still under way as Play was pressed.)
+        app.server.checkSoon(); settle()
+        assertTrue(until(10_000) { looksLater })
         server.line = SongServer.Line.Well
         val asked = server.asked.size
         music.toggle()
@@ -248,7 +253,7 @@ class MusicMomentsTest {
     }
 
     /** A line that gets worse still: lighter again, and nothing more is said of it. */
-    @Test fun aLineThatGetsSlowerStillIsSaidOnce() = world(seconds = { 150 }, samples = 16_000) {
+    @Test fun aLineThatGetsSlowerStillIsSaidOnce() = world(seconds = { 150 }, samples = { 16_000 }) {
         server.rate = 22_000 // 176 kbit/s, and the song takes 256
         play(1)
         assertTrue(until(30_000) { server.lighter.isNotEmpty() })
@@ -291,6 +296,118 @@ class MusicMomentsTest {
         music.seekTo(35_000)
         run(60_000)
         assertEquals(emptyList<Sounded>(), Speaker.since(since + 200))
+    }
+
+    /** Held back by a call or a voice message, the button says Play: pressed, it was a Pause nobody saw, and the music did not come back after the call either (the walk of seed 243). */
+    @Test fun playPressedWhileAnotherAppHoldsTheMusicPlays() = world {
+        play(1)
+        run(5_000)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        run(3_000)
+        val shown = music.now.value
+        assertFalse("the button says Pause", shown.playing || shown.loading)
+        val since = now
+        music.toggle()
+        assertTrue("Play did not play", until(3_000) { playing })
+        run(2_000)
+        assertTrue(Speaker.since(since).isNotEmpty())
+        // And Pause after it is a Pause.
+        music.toggle(); settle(); run(300)
+        assertFalse(playing)
+    }
+
+    /** …left alone, the music comes back when the call is over. */
+    @Test fun heldBackByACallTheMusicGoesOnAfterIt() = world {
+        play(1)
+        run(5_000)
+        focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        run(3_000)
+        assertFalse(playing)
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(until(1_000) { playing })
+    }
+
+    // ---- paused is silent, at a song's very end too ----
+
+    /** Paused with [left] ms of song [n] to go, by [pause]: nothing is heard from there on, and Play goes on. */
+    private fun MusicWorld.pausedBeforeTheEndOf(n: Int, left: Long, pause: MusicWorld.() -> Unit) {
+        // (By what is heard, as a listener presses: the song began when its first second did.)
+        assertTrue(until(60_000) { Speaker.heard.lastOrNull()?.song == n })
+        val ends = Speaker.heard.last().began + server.seconds(n) * 1000L
+        assertTrue(until(60_000) { now >= ends - left })
+        pause(); settle()
+        val at = now
+        run(3_000)
+        assertEquals("heard after the pause", emptyList<Sounded>(), Speaker.since(at + 60))
+        assertFalse(playing)
+    }
+
+    /** The last song of the queue: its last half second was with the phone's sound output already, which cannot be paused any more then, and played on under the pause (found by the walk of seed 5). */
+    @Test fun pausedInTheLastMomentOfTheQueueItIsSilentAtOnce() = world(seconds = { 20 }) {
+        play(1)
+        pausedBeforeTheEndOf(1, left = 400) { music.toggle() }
+        // Play goes over that last moment and the queue is at its end; Play once more, and it begins again, as loud as ever.
+        music.toggle()
+        run(2_000)
+        assertFalse(playing)
+        assertEquals(Player.STATE_ENDED, exo.playbackState)
+        val since = now
+        music.toggle()
+        run(5_000)
+        assertTrue(playing)
+        assertEquals(listOf(1), Speaker.since(since).map { it.song }.distinct())
+        assertTrue("${Speaker.since(since)}", Speaker.since(since).flatMap { it.from..it.to }.containsAll((0..3).toList()))
+    }
+
+    /** …and between two songs where the next is of another sample rate (it gets a sound output of its own once this one has played out). Then the next one is played. */
+    @Test fun pausedInTheLastMomentBeforeASongOfAnotherSampleRateItIsSilentAtOnce() = world(seconds = { 20 }, samples = { if (it == 2) 6_000 else SongServer.RATE }) {
+        play(1, 2, 3)
+        pausedBeforeTheEndOf(1, left = 400) { music.toggle() }
+        val since = now
+        music.toggle()
+        run(25_000)
+        assertEquals("the next song whole, and the one after it", listOf(2 to (0..19).toList(), 3 to (0..2).toList()),
+            Speaker.since(since).groupBy { it.song }.map { (song, parts) -> song to parts.flatMap { it.from..it.to }.distinct() }.map { (song, s) -> song to if (song == 3) s.take(3) else s })
+    }
+
+    /** …whoever pauses it: headphones pulled (the rest came out of the phone itself), a call, another app, a video. */
+    @Test fun headphonesPulledInTheLastMomentAreSilentAtOnce() = world(seconds = { 20 }) {
+        play(1)
+        pausedBeforeTheEndOf(1, left = 400) { app.sendBroadcast(android.content.Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY)) }
+    }
+    @Test fun aCallInTheLastMomentIsNotTalkedOver() = world(seconds = { 20 }, samples = { if (it == 2) 6_000 else SongServer.RATE }) {
+        play(1, 2)
+        pausedBeforeTheEndOf(1, left = 400) { focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) }
+        // The call over, the music goes on by itself.
+        focus(AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(until(3_000) { playing })
+        run(5_000)
+        assertEquals(2, heard().last().first)
+        assertTrue(heard().last().second.containsAll((0..3).toList()))
+    }
+    @Test fun aVideoOpenedInTheLastMomentHasTheSoundToItself() = world(seconds = { 20 }) {
+        play(1)
+        pausedBeforeTheEndOf(1, left = 400) { music.giveWay() }
+    }
+
+    /** Paused and played again within that moment, the rest of it is heard. */
+    @Test fun playPressedRightAfterAPauseInTheLastMomentIsHeard() = world(seconds = { 20 }) {
+        play(1)
+        assertTrue(until(60_000) { Speaker.heard.lastOrNull()?.song == 1 })
+        val ends = Speaker.heard.last().began + 20_000
+        assertTrue(until(60_000) { now >= ends - 450 })
+        music.toggle(); run(100)
+        val again = now
+        music.toggle(); settle(); run(1_000)
+        assertTrue("silent though it plays: ${Speaker.heard}", Speaker.since(again + 50).isNotEmpty())
+    }
+
+    /** Songs of several sample rates one after another: each is heard to its last moment. */
+    @Test fun songsOfOtherSampleRatesAreHeardWhole() = world(seconds = { 20 }, samples = { if (it % 2 == 0) 6_000 else SongServer.RATE }) {
+        play(1, 2, 3)
+        run(65_000)
+        assertEquals((1..3).map { it to (0..19).toList() }, heard())
+        for (n in 1..3) assertEquals("song $n", 20_000.0, Speaker.heard.filter { it.song == n }.sumOf { it.ended - it.began }.toDouble(), 60.0)
     }
 
     /** The bar swiped away and brought back: its Play plays. (The emptied player still "meant to play", and the button was a Pause.) */

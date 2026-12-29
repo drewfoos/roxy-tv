@@ -19,7 +19,7 @@ import kotlin.random.Random
  *
  * What holds: what is heard is the song the page names, at the place it says; a song is heard
  * from where it was left on, nothing of it left out or twice, and the one after it is the
- * queue's next; paused (by a press, a call, headphones pulled, a video) is silent; the queue
+ * queue's next; paused (by a press, a call, headphones pulled, a video) is silent at once; the queue
  * changes by presses only and the player has the same one. And at the end, with everything
  * well again: the music that is meant to play sounds, Play and Pause do what they say,
  * nothing is still said to be wrong, and each play heard for half its song or more is one
@@ -49,7 +49,9 @@ class MusicWalkTest(private val seed: Long) {
         private val count = 3 + r.nextInt(7)
         private val lengths = (0..count).map { 6 + r.nextInt(40) }
         private val autoplay = r.nextInt(4) == 0
-        private val w = MusicWorld(count, { lengths[it] }, autoplay).also { it.server.radio = (1..count).shuffled(r) }
+        /** In every second walk some songs are of another sample rate: each change of it is a sound output of its own. */
+        private val rates = (0..count).map { if (seed % 2 == 0L && it % 3 == 0) 6_000 else SongServer.RATE }
+        private val w = MusicWorld(count, { lengths[it] }, autoplay, { rates[it] }).also { it.server.radio = (1..count).shuffled(r) }
         private val m get() = w.music
         fun close() = w.close()
 
@@ -157,7 +159,11 @@ class MusicWalkTest(private val seed: Long) {
             }
         }
 
+        /** A song that failed while a call held the music gave the sound up: nothing begins over the call, or after it, until Play (MA-5). */
+        private fun lostInTheCall() { if (held && w.serviceUp && w.exo.playbackState == androidx.media3.common.Player.STATE_IDLE) { wants = false; held = false } }
+
         private fun look() {
+            lostInTheCall()
             val since = w.now - pressedAt
             if (w.server.line != SongServer.Line.Well) badLineAt = w.now
             val sound = Speaker.since(w.now - 100).lastOrNull()
@@ -166,7 +172,7 @@ class MusicWalkTest(private val seed: Long) {
             // (Autoplay's songs may come a little after the queue's end, and the music goes on with them.)
             if (sound != null && ended && autoplay && w.now - endedAt < 62_000 && w.exo.playbackState != androidx.media3.common.Player.STATE_ENDED) { ended = false; wants = true }
             if (sound != null) {
-                if ((!wants || held) && since > 500) fail("there is sound though nothing is meant to play")
+                if ((!wants || held) && since > 200) fail("there is sound though nothing is meant to play")
                 if (since > 500 && "t${sound.song}" != n.track?.id && Speaker.since(w.now - 1000).map { it.song }.distinct().size == 1 && sound.to < lengths[sound.song] - 1) fail("song ${sound.song} is heard and the page names ${n.track?.id}")
                 if (since > 500 && "t${sound.song}" == n.track?.id && kotlin.math.abs(m.positionMs / 1000 - sound.to) > 1 && lengths[sound.song] - sound.to > 1 && sound.to > 1) fail("song ${sound.song} is heard at ${sound.to} s and the page says ${m.positionMs} ms")
             }
@@ -222,7 +228,7 @@ class MusicWalkTest(private val seed: Long) {
                     17 -> { val i = r.nextInt(q.size); step("take out ${i + 1}") { m.removeAt(i); if (i == n.index) { jumped = true; newPlay = true }; if (!m.now.value.active) wants = false } }
                     18 -> { val a = r.nextInt(q.size); val b = r.nextInt(q.size); step("move ${a + 1} to ${b + 1}") { m.move(a, b) } }
                     19 -> step("a call") { if (focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) && wants) held = true }
-                    20 -> if (held) step("the call ends") { focus(AudioManager.AUDIOFOCUS_GAIN); held = false }
+                    20 -> if (held) step("the call ends") { lostInTheCall(); focus(AudioManager.AUDIOFOCUS_GAIN); held = false }
                     21 -> step("another app plays") { if (focus(AudioManager.AUDIOFOCUS_LOSS)) { wants = false; held = false } }
                     22 -> step("headphones pulled") { w.app.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY)); if (wants && !held) wants = false }
                     23 -> step("a video") { m.giveWay(); wants = false }
@@ -258,7 +264,7 @@ class MusicWalkTest(private val seed: Long) {
         /** Everything is well again: what is meant to play sounds, and all that was heard was counted. */
         private fun end() {
             step("all is well") { w.server.apply { line = SongServer.Line.Well; rate = 0; cutEvery = 0; refused.clear() } }
-            if (held) step("the call ends") { focus(AudioManager.AUDIOFOCUS_GAIN); held = false }
+            if (held) step("the call ends") { lostInTheCall(); focus(AudioManager.AUDIOFOCUS_GAIN); held = false }
             if (!w.serviceUp) w.startService()
             time(40_000)
             if (!m.now.value.active) return

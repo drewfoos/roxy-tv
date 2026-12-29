@@ -94,11 +94,14 @@ internal class PacedAudioTrack : ShadowAudioTrack() {
     @org.robolectric.annotation.RealObject lateinit var track: AudioTrack
     private val rate get() = track.sampleRate
     private var frameBytes = 2
-    private var capacity = 8000
+    /** What it holds, in frames: as much as the player asked for (half a second). */
+    private val capacity by lazy { org.robolectric.util.ReflectionHelpers.getField<Int>(track, "mNativeBufferSizeInBytes") / frameBytes }
+    private var volume = 1f
     private val waiting = ArrayDeque<ByteArray>()
     private var waitingBytes = 0
     private var played = 0L
     private var going = false
+    private var stopped = false
     private var last = 0L
     private var left = 0L // thousandths of a frame
 
@@ -121,17 +124,19 @@ internal class PacedAudioTrack : ShadowAudioTrack() {
                 out.flip()
                 waitingBytes -= frames * frameBytes
                 val samples = ShortArray(frames).also { out.asShortBuffer().get(it) }
-                Speaker.sounds(samples, last, rate)
+                // (Turned all the way down, it plays and nobody hears it.)
+                if (volume > 0f) Speaker.sounds(samples, last, rate)
                 played += frames
             }
         }
         last = now
     }
 
-    @Implementation protected fun native_start() { catchUp(); going = true; Speaker.opened(this) }
-    @Implementation protected fun native_pause() { catchUp(); going = false }
-    /** (What it holds is played out.) */
-    @Implementation protected fun native_stop() { catchUp() }
+    @Implementation protected fun native_start() { catchUp(); going = true; stopped = false; Speaker.opened(this) }
+    @Implementation protected fun native_pause() { catchUp(); if (!stopped) going = false }
+    /** What it holds is played out, as the phone's does: from here on only its volume can silence it, a pause does nothing. */
+    @Implementation protected fun native_stop() { catchUp(); stopped = true }
+    @Implementation protected fun native_setVolume(left: Float, right: Float) { catchUp(); volume = maxOf(left, right) }
     @Implementation protected fun native_release() { catchUp(); going = false; waiting.clear(); waitingBytes = 0; Speaker.closed(this) }
     @Implementation override fun flush() { catchUp(); waiting.clear(); waitingBytes = 0; played = 0; left = 0 }
     @Implementation override fun getPlaybackHeadPosition(): Int { catchUp(); return played.toInt() }
@@ -147,9 +152,9 @@ internal class PacedAudioTrack : ShadowAudioTrack() {
 
 /**
  * A Roxy server with [count] songs (t1, t2, …), each as long as [seconds] says, whose every
- * sample says what it is a sample of ([samples] a second, 16 bits each). And the line to it, which can be slow, dead or gone.
+ * sample says what it is a sample of ([samples] of them a second, 16 bits each). And the line to it, which can be slow, dead or gone.
  */
-internal class SongServer(val count: Int, val seconds: (Int) -> Int, val samples: Int = RATE) : AutoCloseable {
+internal class SongServer(val count: Int, val seconds: (Int) -> Int, val samples: (Int) -> Int = { RATE }) : AutoCloseable {
     enum class Line {
         Well,
         /** Every connection is closed as it is made, and those that were open are cut. */
@@ -170,7 +175,7 @@ internal class SongServer(val count: Int, val seconds: (Int) -> Int, val samples
     /** What a radio answers. */
     @Volatile var radio: List<Int> = emptyList()
 
-    fun track(n: Int) = MusicTrack(id = "t$n", title = "Song $n", artist = "Artist", durationMs = seconds(n) * 1000L, container = "wav", bitrate = samples * 16)
+    fun track(n: Int) = MusicTrack(id = "t$n", title = "Song $n", artist = "Artist", durationMs = seconds(n) * 1000L, container = "wav", bitrate = samples(n) * 16)
     val tracks = (1..count).map(::track)
 
     /** The listens the server took: the song and when. */
@@ -257,7 +262,7 @@ internal class SongServer(val count: Int, val seconds: (Int) -> Int, val samples
         val from = ex.requestHeaders.getFirst("Range")?.let { Regex("bytes=(\\d+)-").find(it)?.groupValues?.get(1)?.toLong() } ?: 0
         asked += "t$n" to from
         refused["t$n"]?.let { return json(ex, it, """{"error":"no such song","code":"file_gone"}""") }
-        val all = wav(n, kbps?.let { it * 1000 / 16 } ?: samples)
+        val all = wav(n, kbps?.let { it * 1000 / 16 } ?: samples(n))
         kbps?.let { lighter += "t$n" to it }
         ex.responseHeaders.add("Content-Type", "audio/wav")
         ex.responseHeaders.add("Accept-Ranges", "bytes")
@@ -292,7 +297,7 @@ internal fun saysNotPlayed(note: String): Boolean = note == noteCouldNotPlay(nul
  * The phone's music whole: the app, its player's service, the queue the pages see, a server
  * with songs and a loudspeaker that knows what it plays. The clock is the test's ([run]).
  */
-internal class MusicWorld(count: Int = 8, seconds: (Int) -> Int = { 20 }, autoplay: Boolean = false, samples: Int = SongServer.RATE) : AutoCloseable {
+internal class MusicWorld(count: Int = 8, seconds: (Int) -> Int = { 20 }, autoplay: Boolean = false, samples: (Int) -> Int = { SongServer.RATE }) : AutoCloseable {
     val app: RoxyApp = ApplicationProvider.getApplicationContext()
     val server = SongServer(count, seconds, samples)
     val songs get() = server.tracks

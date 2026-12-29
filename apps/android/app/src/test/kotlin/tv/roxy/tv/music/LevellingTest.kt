@@ -120,9 +120,14 @@ class LevellingTest {
     /** The player's own way out, standing in: it keeps what it is handed, and takes a buffer only when told to. */
     private val handed = ArrayList<ByteBuffer>()
     private var takes = true
+    /** How loud it was told to be, and whether it still holds something that was not heard. */
+    private var loud = 1f
+    private var pending = true
     private val out: AudioSink = java.lang.reflect.Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, method, args ->
         when (method.name) {
             // Told not to take a buffer whole, it takes its first sample only, as a full pipe does.
+            "setVolume" -> { loud = args!![0] as Float; null }
+            "hasPendingData" -> pending
             "handleBuffer" -> (args!![0] as ByteBuffer).let { b -> handed += b; if (!takes && b.remaining() >= 2) b.position(b.position() + 2); takes }
             else -> when (method.returnType) {
                 java.lang.Boolean.TYPE -> false
@@ -141,6 +146,33 @@ class LevellingTest {
     private fun buffer(fill: (ByteBuffer) -> Unit) = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).also { fill(it); it.flip() }
     private fun shorts(b: ByteBuffer) = b.duplicate().order(ByteOrder.nativeOrder()).let { d -> List(d.remaining() / 2) { d.short } }
     private fun floats(b: ByteBuffer) = b.duplicate().order(ByteOrder.nativeOrder()).let { d -> List(d.remaining() / 4) { d.float } }
+
+    /** What the phone's output holds at a song's end plays on under a pause: paused, it is at volume 0 (MusicMomentsTest has it heard). */
+    @Test fun pausedTheWayOutIsSilencedAndPlayedItIsAsLoudAsItWas() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.setVolume(0.8f)
+        step.play()
+        assertEquals(0.8f, loud, 0f)
+        step.pause()
+        assertEquals(0f, loud, 0f)
+        // Another volume meanwhile: it counts, but not before the music plays.
+        step.setVolume(0.6f)
+        assertEquals("a volume set while paused is heard", 0f, loud, 0f)
+        step.pause()
+        step.play()
+        assertEquals(0.6f, loud, 0f)
+        step.setVolume(0.2f)
+        assertEquals(0.2f, loud, 0f)
+    }
+
+    /** At the queue's end the player pauses the way out too: the last of the song, on its way to the ear, is not cut. */
+    @Test fun allOfItHeardNothingIsSilenced() {
+        val step = sink(C.ENCODING_PCM_16BIT)
+        step.play()
+        pending = false
+        step.pause()
+        assertEquals(1f, loud, 0f)
+    }
 
     @Test fun sixteenBitSoundIsTurnedByTheFactor() {
         val step = sink(C.ENCODING_PCM_16BIT).apply { factor = 0.5f }
