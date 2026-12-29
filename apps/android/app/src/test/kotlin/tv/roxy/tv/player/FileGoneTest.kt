@@ -166,7 +166,7 @@ class FileGoneTest {
         assertEquals("the first of its season", "s2e2", after(2, 1))
         assertEquals("s0e2", after(2, 9))
         assertNull("a season nobody has", after(3, 1))
-        assertNull("a special's number says nothing of its place", after(0, 3))
+        assertNull("a special's number says nothing of its place", after(0, 1))
         assertNull(after(null, 3)); assertNull(after(1, null))
     }
 
