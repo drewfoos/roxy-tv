@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.Brush
+import tv.roxy.tv.ui.components.ReadsWhenShown
 import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.History
@@ -285,7 +286,7 @@ fun MusicPlaylistPage(playlistId: String, bottomInset: Dp, onBack: () -> Unit) {
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    ReadsWhenShown { vm.load() }
     OnServerBack { vm.load() }
     // On the phone whole, or the server away: the playlist's songs that are on the phone, in its order (OM-2; see shown).
     val away = rememberMusicAway()
@@ -347,7 +348,7 @@ fun MusicLikedPage(bottomInset: Dp, onBack: () -> Unit) {
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    ReadsWhenShown { vm.load() }
     OnServerBack { vm.load() }
     // On the phone whole, or the server away: the liked songs that are on the phone (OM-2; see shown).
     val away = rememberMusicAway()

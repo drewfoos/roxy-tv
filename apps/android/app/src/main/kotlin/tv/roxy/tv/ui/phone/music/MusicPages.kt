@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Icon
+import tv.roxy.tv.ui.components.ReadsWhenShown
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import androidx.compose.runtime.Composable
@@ -46,9 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -305,7 +304,7 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
         ReadViewModel("the album", remembered = app.pages.rememberedAlbum(albumId)) { first -> checkNotNull(app.pages.ahead.read(app.pages.album(albumId), first)) }
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    ReadsWhenShown { vm.load() }
     OnServerBack { vm.load() }
     // On the phone whole, or the server away: the album as it is on the phone (OM-2; see shown).
     val away = rememberMusicAway()
@@ -372,7 +371,7 @@ fun MusicArtistPage(artistId: String, bottomInset: Dp, onBack: () -> Unit, onOpe
     val app = RoxyApp.get(LocalContext.current)
     val vm: ReadViewModel<ArtistDetail> = viewModel(key = "music-artist:$artistId") { ReadViewModel("the artist") { app.api.music.artist(artistId) } }
     val state by vm.state.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    ReadsWhenShown { vm.load() }
     OnServerBack { vm.load() }
     // The server away: the artist's songs and albums that are on the phone (OM-2).
     val away = rememberMusicAway()
@@ -426,7 +425,7 @@ fun MusicGenrePage(name: String, bottomInset: Dp, onBack: () -> Unit, onOpenAlbu
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
+    ReadsWhenShown { vm.load() }
     OnServerBack { vm.load() }
     // The server away: the genre's songs and albums that are on the phone (OM-2).
     val away = rememberMusicAway()

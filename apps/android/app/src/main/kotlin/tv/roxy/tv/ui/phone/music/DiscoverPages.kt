@@ -52,6 +52,7 @@ import tv.roxy.tv.api.DiscoverSource
 import tv.roxy.tv.music.DiscoverRows
 import tv.roxy.tv.music.Gets
 import tv.roxy.tv.ui.components.OnServerBack
+import tv.roxy.tv.ui.components.ReadsWhenShown
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 
@@ -203,7 +204,7 @@ private fun DiscoverSkeleton() {
 @Composable
 private fun <T : Any> ReadsItself(vm: ReadViewModel<T>) {
     val hands = LocalDiscover.current
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(); hands?.store?.gets?.want() }
+    ReadsWhenShown { vm.load(); hands?.store?.gets?.want() }
     OnServerBack { vm.load() }
 }
 
