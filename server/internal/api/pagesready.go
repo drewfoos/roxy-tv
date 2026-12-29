@@ -296,16 +296,28 @@ func (s *Server) makeTitlePictures(ctx context.Context, st *pagesReady) {
 	}
 }
 
+// bannerWidths is how wide Discover's vertical banners are asked for here: as they were, or
+// while none was yet, as those of the library's titles, which a phone draws in the same
+// place (a phone that kept a banner itself does not ask for it, and says no width).
+func bannerWidths(asked []askedPicture) (widths []int) {
+	for _, kind := range []string{discoverBanner, "hero"} {
+		for _, a := range asked {
+			if a.Type == kind {
+				widths = append(widths, a.W)
+			}
+		}
+		if len(widths) > 0 {
+			break
+		}
+	}
+	return widths
+}
+
 // makeDiscoverBanners keeps the vertical banners of the front page's titles, at the widths
 // the phones of this house ask for (a house without one: none is read). Read from TMDB at
 // the press, a title's picture came half a second after its words.
 func (s *Server) makeDiscoverBanners(ctx context.Context, front []discover.FrontTitle, gap time.Duration) {
-	var widths []int
-	for _, a := range s.asked.sizes() {
-		if a.Type == discoverBanner {
-			widths = append(widths, a.W)
-		}
-	}
+	widths := bannerWidths(s.asked.sizes())
 	if len(widths) == 0 {
 		return
 	}

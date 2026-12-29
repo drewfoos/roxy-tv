@@ -580,6 +580,25 @@ func TestTheBannersOfDiscoversFrontPageAreMadeReady(t *testing.T) {
 	}
 }
 
+// Until a phone asks for one of Discover's banners their width is that of the library's.
+func TestTheWidthOfDiscoversBannersIsKnownFromTheLibrarys(t *testing.T) {
+	tv := askedPicture{Type: "backdrop", W: 1920}
+	library := askedPicture{Type: "hero", W: 1280}
+	own := askedPicture{Type: discoverBanner, W: 1080}
+	for _, c := range []struct {
+		asked []askedPicture
+		want  []int
+	}{
+		{[]askedPicture{tv}, nil},
+		{[]askedPicture{tv, library}, []int{1280}},
+		{[]askedPicture{library, own, tv}, []int{1080}},
+	} {
+		if got := bannerWidths(c.asked); !slices.Equal(got, c.want) {
+			t.Errorf("asked for %v: %v, want %v", c.asked, got, c.want)
+		}
+	}
+}
+
 // With TMDB's pictures away a round does not try every title's.
 func TestBannersThatDoNotComeEndTheRound(t *testing.T) {
 	ctx := context.Background()
