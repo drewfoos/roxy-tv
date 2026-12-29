@@ -806,7 +806,8 @@ export function Row({ title, children, thumbs = false, squares = false, more, st
 }
 
 /** The brand-blue round bookmark beside a Play pill. */
-export function SaveButton({ item, onChanged }: { item: Item; onChanged?: (on: boolean) => void }) {
+/** `words`: the title pages' button, which says "Watchlist" beside its bookmark. */
+export function SaveButton({ item, onChanged, words = false }: { item: Item; onChanged?: (on: boolean) => void; words?: boolean }) {
   const [on, setOn] = useState(item.userData?.isFavorite ?? false)
   // The press on its way to the server: the bookmark shows what was asked for, faded and
   // pulsing, and says it is saved only once the server has said yes (app/saving.ts).
@@ -825,8 +826,9 @@ export function SaveButton({ item, onChanged }: { item: Item; onChanged?: (on: b
   const shown = saving ? !on : on
   const label = saving ? (shown ? 'Adding to Watchlist…' : 'Removing from Watchlist…') : on ? 'Remove from Watchlist' : 'Add to Watchlist'
   return (
-    <button className={'save-btn' + (saving ? ' save-btn--saving' : '')} onClick={toggle} aria-label={label} aria-busy={saving || undefined} title={saving ? label : on ? 'Saved' : 'Save'}>
+    <button className={(words ? 'btn btn--grey' : 'save-btn') + (saving ? ' save-btn--saving' : '')} onClick={toggle} aria-label={label} aria-busy={saving || undefined} title={saving ? label : on ? 'Saved' : 'Save'}>
       {shown ? <IconBookmark /> : <IconBookmarkOutline />}
+      {words && 'Watchlist'}
     </button>
   )
 }

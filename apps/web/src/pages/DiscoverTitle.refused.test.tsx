@@ -20,8 +20,7 @@ vi.mock('../components/Footer', () => ({ Footer: () => null }))
 vi.mock('../components/PhoneChrome', () => ({ PhoneTitleHeader: () => null }))
 vi.mock('../components/TitlePage', () => ({
   TitleBanner: ({ actions }: { actions?: unknown }) => <div className="title__actions">{actions as never}</div>,
-  MoreDetails: () => null,
-  TitleInfo: ({ children }: { children?: unknown }) => <div className="below">{children as never}</div>,
+  AboutTitle: () => null, TitleSkeleton: () => null,
 }))
 
 import { clearAsyncCache } from '../hooks/useAsync'

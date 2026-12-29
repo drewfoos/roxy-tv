@@ -7,11 +7,11 @@ import { useAsync, useReloadOnFocus } from '../hooks/useAsync'
 import { useTitlePage } from '../hooks/useTitlePage'
 import { Art, CardMenu, ProgressBar, Row, SaveButton, TitleCard, isWatched, useWatchedState, withPlayed } from '../components/Cards'
 import { IconExpand, IconGrid, IconPageStrip, IconPlay, IconReplay } from '../components/Icons'
-import { MoreDetails, TitleBanner, TitleInfo, TitleSkeleton } from '../components/TitlePage'
+import { CastRow } from '../components/CastRow'
+import { AboutTitle, TitleBanner, TitleSkeleton } from '../components/TitlePage'
 import { LoadError } from '../components/Connection'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
-import { CastRow } from '../components/CastRow'
 import { ExtrasRow } from '../components/Extras'
 import { MoreLikeThis } from '../components/MoreLikeThis'
 import { entryCompleteness, entryRows, openingIndex, plainEntries, rowNumber, sectionEntries, type SeasonEntry } from '../api/sections'
@@ -22,7 +22,7 @@ const sourceOf = (e: SeasonEntry | undefined) => e?.movie?.id ?? e?.seasonId
 /**
  * A series: the title page's frame, then its episodes as a row of cards that opens at the
  * one to watch next (or as a grid; the phone's list), the season picker beside their
- * heading, its extras, its cast, everything about it, and what is like it. Play picks the
+ * heading, what is like it, its extras, and everything about it. Play picks the
  * episode to start the way the phone does.
  */
 export function Series() {
@@ -90,7 +90,7 @@ export function Series() {
   // Back from another tab (watched there): the show, its episodes and what Play plays.
   useReloadOnFocus(reload, reloadEpisodes)
 
-  if (loading && !page) return <TitleSkeleton />
+  if (loading && !page) return <TitleSkeleton kind="series" />
   if (!page) return <div className="page"><TopBar /><LoadError error={error ?? 'Not found'} onRetry={() => reload()} /></div>
 
   const series = page.item
@@ -112,6 +112,7 @@ export function Series() {
     <div className="page page--phone page--title">
       <TopBar phone="title" />
       <TitleBanner
+        kind="series"
         item={series}
         badge={badge}
         extra={extra}
@@ -119,13 +120,12 @@ export function Series() {
         actions={
           <>
             <button className="btn btn--brand" disabled={!next} onClick={() => next && nav(`/watch/${next.id}`)}>
-              <IconPlay size={24} /> {playLabel(next)}
+              <IconPlay size={26} /> {playLabel(next)}
             </button>
-            <SaveButton item={series} onChanged={() => reload(true)} />
+            <SaveButton words item={series} onChanged={() => reload(true)} />
           </>
         }
       />
-      <TitleInfo item={series} badge={badge} extra={extra} details={details} />
       <section className="eps">
         <div className="eps__head">
           <h2 className="row__title">Episodes</h2>
@@ -177,7 +177,8 @@ export function Series() {
           </button>
         )}
       </section>
-      <ExtrasRow items={page.extras ?? []} />
+      <CastRow key={id} details={details ?? null} />
+      <MoreLikeThis items={similar} failed={similarFailed} onRetry={retrySimilar} />
       {related.length > 0 && (
         <Row title="Related">
           {related.map((it) => (
@@ -185,9 +186,8 @@ export function Series() {
           ))}
         </Row>
       )}
-      <CastRow key={id} details={details ?? null} />
-      <MoreDetails item={series} details={details ?? null} />
-      <MoreLikeThis items={similar} failed={similarFailed} onRetry={retrySimilar} />
+      <ExtrasRow items={page.extras ?? []} />
+      <AboutTitle item={series} details={details} />
       <Footer />
     </div>
   )

@@ -89,8 +89,9 @@ describe("a film's page", () => {
     for (const other of [api.item, api.items, api.similar, api.itemDetails]) expect(other).not.toHaveBeenCalled()
     expect(text('.title__credits')).toContain('Starring: Lead One, Lead Two')
     expect(text('.title__credits')).toContain('Director: Dee Rector')
-    expect(text('.title__info .partof')).toBe('Part of Its series')
-    expect(text('.tdetails')).toContain('friendship')
+    expect(text('.title__credits')).toContain('Part of: Its series')
+    expect(host.querySelector('.title__partof a')?.getAttribute('href')).toBe('/series/s')
+    expect(text('.about')).toContain('friendship')
     expect(host.querySelectorAll('.alike .dcard')).toHaveLength(1)
   })
 
@@ -127,7 +128,8 @@ describe("a film's page", () => {
     api.itemDetails.mockRejectedValue(new Error('no'))
     await open('/movie/m')
     expect(host.querySelector('[data-pending], .bone')).toBeNull()
-    expect(text('.title__credits')).toBe('Studio: A studio')
+    expect(host.querySelector('.title__credits')).toBeNull()
+    expect(text('.about')).toContain('A studio')
     expect(host.querySelector('[role=alert]')?.textContent).toMatch(/Couldn't load/)
     api.similar.mockResolvedValue({ items: [{ type: 'movie', tmdbId: 1, title: 'Alike' }] })
     await press(host.querySelector('[role=alert] button'))
@@ -139,7 +141,7 @@ describe("a film's page", () => {
     api.titlePage.mockResolvedValueOnce(filmPage()).mockResolvedValue(filmPage({}, { userData: { positionMs: 0, played: true } as Item['userData'] }))
     api.setPlayed.mockReturnValue(taken.promise)
     await open('/movie/m')
-    const button = () => host.querySelector('.title__round') as HTMLButtonElement
+    const button = () => host.querySelector('.title__watched') as HTMLButtonElement
     await press(button())
     expect(api.setPlayed).toHaveBeenCalledWith('m', true)
     expect(button().getAttribute('aria-pressed')).toBe('false')
@@ -186,8 +188,16 @@ describe("a series' page", () => {
     expect(picker()?.textContent).toBe('Season 2')
     expect(all('.ep__name')).toEqual(['1. Part 1', '2. Part 2', '3. Part 3', '4. Part 4'])
     expect(text('.title__actions .btn')).toBe('Start watching S2 E3')
+    expect(text('.title__left')).toBe('Up nextPart 3')
     expect(api.allItems).not.toHaveBeenCalled()
     expect(api.titlePage).toHaveBeenCalledTimes(1)
+  })
+
+  it('says which episode was begun, and how much is left of it', async () => {
+    api.titlePage.mockResolvedValue(seriesPage({ next: ep(2, 3, { runtimeMs: 1_440_000, userData: { positionMs: 600_000, played: false } as Item['userData'] }) }))
+    await open('/series/show')
+    expect(text('.title__left')).toBe('Part 315m left')
+    expect((host.querySelector('.title__bar i') as HTMLElement).style.width).toMatch(/^41\.6/)
   })
 
   it('opens its row at the next episode', async () => {

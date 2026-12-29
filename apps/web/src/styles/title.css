@@ -1,191 +1,185 @@
-/* The title pages (a film, a series, a title on Discover): after Netflix's title pages of
-   2026, measured at 1440 and 390 px, and the app's film page. Everything stands between
-   the page's gutters, in line with Home's rows. */
+/* The title pages (a film, a series, a title on Discover), after the app's film page: the
+   art fades into the page, everything stands on it once, and plain rows follow. A film's
+   art fills the window; a series has a low banner, with its episodes on screen under it. */
 
-.page--title { --glass: rgba(255, 255, 255, 0.07); --glass-line: rgba(255, 255, 255, 0.07); position: relative; overflow-x: clip; }
+.page--title { position: relative; overflow-x: clip; }
 
-/* The page behind the card, tinted by the art (blurred: larger than its box, since a blur is see-through towards its edges). */
-.title__wash { position: absolute; left: 0; right: 0; top: 0; height: min(1100px, 130vh); z-index: -1; overflow: hidden; opacity: 0.34; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); }
-.title__wash img, .title__back img { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; max-width: none; object-fit: cover; filter: blur(80px); }
-
-/* ---- the card with the art ---- */
-.title__banner { padding: 20px var(--gutter) 0; }
-/* 2.19:1 as theirs, and never so tall that the words under it start below the window. */
-.title__hero { position: relative; isolation: isolate; width: 100%; aspect-ratio: 2.19; min-height: 340px; max-height: max(340px, calc(100vh - var(--topbar-h) - 170px)); border-radius: 20px; overflow: hidden; background: var(--surface); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
-.title__back { position: absolute; inset: 0; z-index: -3; overflow: hidden; opacity: 0.55; }
-/* The art whole, at its own shape, as tall as the card. */
-.title__art { position: absolute; right: 0; top: 0; z-index: -2; height: 100%; aspect-ratio: 16 / 9; min-width: 60%; max-width: 100%; -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 45%); mask-image: linear-gradient(to right, transparent 0%, #000 45%); }
-.title__art img { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; }
-/* The shade under the words, and a hairline round the card. */
-.title__hero:not(.bone)::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); background: linear-gradient(to right, rgba(11, 11, 15, 0.72) 0%, rgba(11, 11, 15, 0.42) 32%, rgba(11, 11, 15, 0) 60%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 55%, rgba(11, 11, 15, 0.55) 100%); }
-.title__over { position: absolute; left: clamp(24px, 3.9%, 96px); bottom: 56px; width: min(560px, 60%); display: flex; flex-direction: column; align-items: flex-start; }
+/* ---- the top ---- */
+.title__banner { --copy: 600px; position: relative; isolation: isolate; display: flex; align-items: flex-end; padding: 0 var(--gutter); }
+/* (The next heading and the tops of its cards show under it.) */
+.title__banner--film { min-height: clamp(460px, calc(100vh - var(--topbar-h) - 150px), 62vw); }
+.title__banner--series { min-height: clamp(340px, 46vh, 34vw); }
+.title__art { position: absolute; right: 0; top: 0; z-index: -1; height: 100%; aspect-ratio: 16 / 9; min-width: 62%; max-width: 100%; overflow: hidden; }
+.title__banner--series .title__art { aspect-ratio: auto; width: 66%; }
+.title__art img, .title__art .bone { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; border-radius: 0; }
+.title__art::after { content: ""; position: absolute; inset: -1px; background:
+  linear-gradient(to right, var(--bg) 0%, rgba(10, 10, 14, 0.86) 16%, rgba(10, 10, 14, 0.46) 34%, rgba(10, 10, 14, 0) 58%),
+  linear-gradient(to top, var(--bg) 0%, rgba(10, 10, 14, 0.7) 16%, rgba(10, 10, 14, 0) 46%); }
+.title__over { width: min(var(--copy), 100%); padding: 40px 0 12px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55); }
 .title__head { width: 100%; max-width: 420px; margin: 0; }
-.title__logo { width: 100%; height: clamp(80px, min(21vh, 14vw), 190px); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45)); }
-.title__name { max-width: none; font-size: clamp(32px, 3.4vw, 64px); font-weight: 800; line-height: 1.05; text-wrap: balance; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5); }
-.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 24px; }
-.title__actions .btn { height: 48px; padding: 0 26px; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; }
-.title__actions .btn--brand { min-width: 150px; background: #fff; color: #0b0b0f; transition: background-color 150ms; }
-.title__actions .btn--brand:hover { background: rgba(255, 255, 255, 0.82); }
-.title__actions .btn--grey { background: rgba(109, 109, 118, 0.6); }
-.title__actions .btn--grey:hover { background: rgba(109, 109, 118, 0.42); }
-.title__actions .btn:focus-visible, .title__round:focus-visible, .title__actions .save-btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-.title__round, .title__actions .save-btn { display: grid; flex: none; place-items: center; width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.4); background: rgba(24, 24, 30, 0.55); color: #fff; transition: background-color 150ms, border-color 150ms; }
-.title__round:hover, .title__actions .save-btn:hover { background: rgba(70, 70, 80, 0.7); border-color: #fff; }
-.title__round--on { color: var(--accent); }
-/* How far it has got, in the space under the buttons. */
-.title__left { position: absolute; left: 0; top: calc(100% + 16px); display: flex; align-items: center; gap: 12px; font-size: 13px; line-height: 16px; color: rgba(255, 255, 255, 0.8); white-space: nowrap; }
-.title__bar { width: 180px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
+.title__logo { display: block; width: 100%; height: clamp(84px, 19vh, 170px); object-fit: contain; object-position: left bottom; filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.55)) drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45)); } /* (the light edge: some logos are nearly black) */
+.title__banner--series .title__head { max-width: 340px; }
+.title__banner--series .title__logo { height: clamp(70px, 13vh, 130px); }
+.title__name { max-width: none; font-size: clamp(32px, 3.2vw, 60px); font-weight: 800; line-height: 1.08; text-wrap: balance; }
+.title__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 18px; font-size: 16px; line-height: 22px; font-weight: 500; color: rgba(255, 255, 255, 0.92); }
+.title__genres { margin-top: 5px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.66); }
+.title__genres a:not(:first-child)::before { content: "·"; display: inline-block; margin: 0 8px; }
+.title__genres a:hover { color: #fff; }
+.title__story { margin-top: 14px; }
+.title__synopsis { margin: 0; font-size: 17px; line-height: 25px; color: rgba(255, 255, 255, 0.92); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.title__banner--series .title__synopsis { -webkit-line-clamp: 2; font-size: 16px; line-height: 23px; }
+.title__credits { display: grid; gap: 2px; margin-top: 12px; font-size: 14px; line-height: 21px; color: rgba(255, 255, 255, 0.72); }
+.title__credits a { color: #fff; }
+.title__credits a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.title__left { display: flex; align-items: center; gap: 14px; margin-top: 18px; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.82); white-space: nowrap; }
+.title__left b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 600; color: #fff; }
+.title__bar { flex: none; width: 200px; height: 4px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.28); }
+.title__left b + .title__bar { width: 110px; }
 .title__bar i { display: block; height: 100%; background: var(--accent); }
-
-/* ---- the card of words ---- */
-.title__info { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px 48px; margin: 24px var(--gutter) 0; padding: 26px 32px 28px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); }
-.title__info--one { grid-template-columns: minmax(0, 1fr); }
-.title__top { grid-column: 1 / -1; }
-.title__cardname { margin: 0 0 10px; font-size: 24px; line-height: 30px; font-weight: 600; }
-.title__facts { display: flex; flex-wrap: wrap; align-items: center; font-size: 14px; line-height: 20px; font-weight: 500; color: rgba(255, 255, 255, 0.86); row-gap: 4px; }
-.title__facts > span:not(:first-child)::before { content: "•"; margin: 0 10px; font-size: 10px; font-weight: 400; color: rgba(255, 255, 255, 0.45); }
-/* (The age's chip has its dot outside its ground.) */
-.title__facts > .age { position: relative; }
-.title__facts > .age:not(:first-child) { margin-left: 26px; }
-.title__facts > .age:not(:first-child)::before { position: absolute; right: 100%; margin: 0 10px 0 0; }
-.title__genres a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.title__story .dtitle__tagline { margin: 10px 0 0; }
-.title__synopsis { max-width: 90ch; margin: 0; font-size: 16px; line-height: 24px; color: rgba(255, 255, 255, 0.92); }
-.title__synopsis--clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.title__morebtn { margin-top: 6px; font-weight: 600; color: rgba(255, 255, 255, 0.7); }
-.title__morebtn:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-.title__credits { align-self: start; padding-left: 32px; border-left: 1px solid rgba(255, 255, 255, 0.14); display: grid; gap: 6px; font-size: 15px; line-height: 22px; color: rgba(255, 255, 255, 0.92); }
-.title__credits span { color: rgba(255, 255, 255, 0.56); }
-.partof { margin-top: 12px; color: var(--muted); }
+.title__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+.title__actions .btn { height: 46px; padding: 0 22px 0 16px; gap: 8px; border-radius: 6px; font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: none; text-shadow: none; transition: background-color 150ms; }
+.title__actions .btn:not(:has(svg, .spinner, .btn__circle)) { padding: 0 24px; }
+.title__actions .btn--brand { background: #fff; color: #0b0b0f; }
+.title__actions .btn--brand:hover { background: rgba(255, 255, 255, 0.82); }
+.title__actions .btn--grey { background: rgba(255, 255, 255, 0.2); }
+.title__actions .btn--grey:hover { background: rgba(255, 255, 255, 0.3); }
+.title__actions .btn--grey svg { width: 22px; height: 22px; }
+.title__actions .btn:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.title__below { padding: 0 var(--gutter); }
+.title__below:empty { display: none; }
 .title__notice { margin: 0 var(--gutter) 16px; }
 
 /* ---- the sections ---- */
-.page--title .row, .eps { margin-top: 44px; }
-.page--title .row__title { font-size: 28px; line-height: 36px; }
-.page--title .card__art, .page--title .card__hover, .page--title .bone { border-radius: 12px; }
-.page--title .bone--line { border-radius: 2px; }
-.extra__kind { margin-top: 10px; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: rgba(255, 255, 255, 0.56); }
+.page--title .row, .eps { margin-top: 40px; }
+.title__banner--film + .row { margin-top: 20px; }
+.title__banner--series + .eps { margin-top: 16px; }
+.page--title .row__title { font-size: 24px; line-height: 32px; }
+/* (One corner for every picture on the page.) */
+.page--title .card__art, .page--title .card__hover, .page--title .row .bone { border-radius: 6px; }
+.extra__kind { margin-top: 10px; font-size: 13px; line-height: 18px; color: rgba(255, 255, 255, 0.6); }
 .extra__kind + .card__name { margin-top: 2px; }
 /* Faces are small: twice as many beside one another as posters. */
 .castrow { --row-cols: 9; --card-gap: 20px; }
 
 /* ---- episodes ---- */
-.eps { --ep-cols: 4; --ep-gap: 14px; }
+.eps { --ep-cols: 4; --ep-gap: 20px; }
 .page--title .eps > .row { margin-top: 0; }
 .eps__head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 0 var(--gutter); margin-bottom: 14px; }
 .eps__tools { display: flex; align-items: center; gap: 6px; margin-left: auto; }
-.eps__tool { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); white-space: nowrap; transition: background-color 150ms; }
+.eps__tool { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 6px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); white-space: nowrap; transition: background-color 150ms; }
 .eps__tool--icon { width: 40px; padding: 0; justify-content: center; }
 .eps__tool:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
 .eps .row__track { gap: var(--ep-gap); grid-auto-columns: calc((100% - (var(--ep-cols) - 1) * var(--ep-gap)) / var(--ep-cols)); }
 .eps__grid { display: grid; grid-template-columns: repeat(var(--ep-cols), minmax(0, 1fr)); gap: var(--ep-gap); padding: 4px var(--gutter) 0; }
 
 .seasonsel { position: relative; min-width: 0; }
-.seasonsel__btn { display: flex; align-items: center; gap: 10px; max-width: min(46vw, 420px); height: 40px; padding: 0 12px 0 18px; border-radius: 20px; background: rgba(20, 20, 26, 0.7); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32); font-size: 15px; font-weight: 500; text-align: left; transition: box-shadow 150ms; }
+.seasonsel__btn { display: flex; align-items: center; gap: 10px; max-width: min(46vw, 420px); height: 40px; padding: 0 12px 0 18px; border-radius: 6px; background: rgba(255, 255, 255, 0.12); font-size: 15px; font-weight: 500; text-align: left; transition: background-color 150ms; }
 .seasonsel__btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seasonsel__btn svg { flex: none; }
-.seasonsel__btn:hover, .seasonsel__btn[aria-expanded="true"] { box-shadow: inset 0 0 0 1px #fff; }
-.seasonsel__menu { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20; min-width: min(420px, 90vw); max-width: 90vw; max-height: min(480px, 60vh); overflow-y: auto; padding: 8px; border-radius: 16px; background: #22222a; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
-.seasonsel__row { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 10px 14px; min-height: 44px; border-radius: 10px; color: rgba(255, 255, 255, 0.7); font-size: 15px; text-align: left; }
+.seasonsel__btn:hover, .seasonsel__btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.22); }
+.seasonsel__menu { position: absolute; left: 0; top: calc(100% + 8px); z-index: 20; min-width: min(420px, 90vw); max-width: 90vw; max-height: min(480px, 60vh); overflow-y: auto; padding: 8px; border-radius: 8px; background: #22222a; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.seasonsel__row { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 10px 14px; min-height: 44px; border-radius: 6px; color: rgba(255, 255, 255, 0.7); font-size: 15px; text-align: left; }
 .seasonsel__row:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 .seasonsel__row--on { color: #fff; font-weight: 600; background: rgba(255, 255, 255, 0.06); }
 .seasonsel__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seasonsel__count { flex: none; font-size: 12px; font-weight: 500; line-height: 18px; }
 
-.ep { position: relative; min-width: 0; padding: 8px 8px 16px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); transition: background-color 160ms; }
-.ep:hover { background: rgba(255, 255, 255, 0.12); }
+.ep { position: relative; min-width: 0; container-type: inline-size; }
 .ep > a { display: block; }
-.ep > a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 10px; }
-.ep__art { display: block; position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 10px; background: var(--surface-high); }
+.ep > a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; border-radius: 6px; }
+.ep__art { display: block; position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--surface-high); }
 .ep__art img { width: 100%; height: 100%; object-fit: cover; transition: transform 200ms; }
 .ep:hover .ep__art img { transform: scale(1.03); }
-.ep__art .badge { border-radius: 5px; }
-.ep__name { margin: 14px 34px 0 10px; font-size: 16px; font-weight: 600; line-height: 21px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ep__about { margin: 8px 10px 0; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.66); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.ep__name { margin: 12px 34px 0 0; font-size: 16px; font-weight: 600; line-height: 21px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ep__about { margin: 6px 0 0; font-size: 14px; line-height: 20px; color: rgba(255, 255, 255, 0.62); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* The menu's dots stand beside the title, over the card's link. */
-.ep > .card__menu { opacity: 1; position: absolute !important; right: 6px; top: 0; padding-top: calc((100cqw - 16px) * 0.5625 + 15px); pointer-events: none; }
+.ep > .card__menu { opacity: 1; position: absolute !important; right: -6px; top: 0; padding-top: calc(100cqw * 0.5625 + 6px); pointer-events: none; }
 .ep > .card__menu > * { pointer-events: auto; }
-.ep { container-type: inline-size; }
 .ep--unavailable { opacity: 0.5; }
 
-/* ---- more details ---- */
-.tdetails__cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; padding: 0 var(--gutter); }
-.tdetails dl { margin: 0; padding: 24px 26px; border-radius: 16px; background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-line); display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 20px; }
-.tdetails dt { font-weight: 600; }
-.tdetails dd { margin: 0; color: rgba(255, 255, 255, 0.7); }
-.tdetails dd a { text-decoration: underline; text-underline-offset: 3px; }
-.tdetails dd a:hover { color: #fff; }
+/* ---- about it ---- */
+.about__in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 64px; padding: 0 var(--gutter); max-width: 1800px; }
+.about__story { margin: 0; font-size: 17px; line-height: 27px; color: rgba(255, 255, 255, 0.9); }
+.about dl { margin: 0; display: grid; align-content: start; gap: 8px; font-size: 15px; line-height: 22px; }
+.about dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
+.about dt { color: rgba(255, 255, 255, 0.55); }
+.about dd { margin: 0; color: rgba(255, 255, 255, 0.92); }
+.about dd a { text-decoration: underline; text-underline-offset: 3px; }
 
 @media (min-width: 601px) and (max-width: 799px) { .eps { --ep-cols: 2; } }
+@media (min-width: 800px) and (max-width: 1023px) { .eps { --ep-cols: 3; } }
 @media (min-width: 601px) and (max-width: 1023px) {
   .castrow { --row-cols: 6; }
-  .title__banner { padding-top: 12px; }
-  .title__hero { aspect-ratio: 16 / 9; }
-  .title__head { max-width: 38vw; }
-  .title__over { bottom: 48px; }
-  .title__info { grid-template-columns: minmax(0, 1fr); }
-  .title__credits { padding: 14px 0 0; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+  .title__banner { --copy: 460px; }
+  .title__banner--film { min-height: 62vw; }
+  .title__head { max-width: 300px; }
+  .title__art { min-width: 80%; }
+  .title__art::after { background: linear-gradient(to right, var(--bg) 0%, rgba(10, 10, 14, 0.86) 28%, rgba(10, 10, 14, 0.5) 52%, rgba(10, 10, 14, 0) 80%), linear-gradient(to top, var(--bg) 0%, rgba(10, 10, 14, 0.7) 16%, rgba(10, 10, 14, 0) 46%); }
+  .about__in { grid-template-columns: minmax(0, 1fr); }
 }
-@media (min-width: 800px) and (max-width: 1023px) { .eps { --ep-cols: 3; } }
-@media (min-width: 1720px) { .eps { --ep-cols: 5; } .castrow { --row-cols: 11; } }
+@media (min-width: 1720px) {
+  .eps { --ep-cols: 5; } .castrow { --row-cols: 11; }
+  .title__banner { --copy: 720px; }
+  .title__head { max-width: 520px; }
+  .title__facts { font-size: 18px; line-height: 25px; }
+  .title__genres, .title__credits { font-size: 16px; line-height: 23px; }
+  .title__synopsis { font-size: 19px; line-height: 28px; }
+  .title__banner--series .title__synopsis { font-size: 18px; line-height: 26px; }
+  .title__actions .btn { height: 52px; font-size: 18px; padding: 0 26px 0 20px; }
+}
 @media (min-width: 2160px) { .eps { --ep-cols: 6; } .castrow { --row-cols: 13; } }
 @media (min-width: 2200px) {
-  .title__over { width: min(760px, 45%); bottom: 76px; }
-  .title__head { max-width: 600px; }
-  .title__logo { height: clamp(120px, 22vh, 280px); }
-  .title__actions { gap: 16px; margin-top: 32px; }
-  .title__actions .btn { height: 58px; padding: 0 34px; font-size: 20px; }
-  .title__round, .title__actions .save-btn { width: 58px; height: 58px; }
-  .title__left { font-size: 16px; top: calc(100% + 22px); }
-  .title__bar { width: 260px; height: 5px; }
-  .title__info { padding: 36px 44px 38px; gap: 18px 64px; }
-  .title__cardname { font-size: 32px; line-height: 40px; }
-  .title__facts { font-size: 17px; line-height: 24px; }
-  .title__synopsis { font-size: 19px; line-height: 29px; }
-  .title__credits { font-size: 18px; line-height: 27px; padding-left: 44px; }
-  .title__morebtn { font-size: 17px; }
-  .page--title .row, .eps { margin-top: 60px; }
-  .page--title .row__title { font-size: 34px; line-height: 42px; }
-  .seasonsel__btn { height: 46px; border-radius: 23px; font-size: 17px; }
+  .title__banner { --copy: 860px; }
+  .title__head { max-width: 620px; }
+  .title__banner--series .title__head { max-width: 480px; }
+  .title__banner--series .title__logo { height: clamp(100px, 13vh, 190px); }
+  .title__logo { height: clamp(120px, 19vh, 260px); }
+  .title__facts { font-size: 20px; line-height: 28px; }
+  .title__genres, .title__credits, .title__left { font-size: 18px; line-height: 26px; }
+  .title__left b { font-size: 19px; }
+  .title__synopsis, .title__banner--series .title__synopsis { font-size: 21px; line-height: 31px; }
+  .title__actions .btn { height: 58px; font-size: 20px; }
+  .page--title .row, .eps { margin-top: 56px; }
+  .page--title .row__title { font-size: 30px; line-height: 38px; }
+  .seasonsel__btn { height: 46px; font-size: 17px; }
   .ep__name { font-size: 18px; line-height: 24px; }
   .ep__about { font-size: 16px; line-height: 23px; }
-  .tdetails dl { font-size: 16px; line-height: 24px; padding: 32px 34px; }
+  .about__story { font-size: 20px; line-height: 31px; }
+  .about dl { font-size: 17px; line-height: 25px; gap: 10px; }
 }
 @media (min-width: 3000px) { .eps { --ep-cols: 7; } .castrow { --row-cols: 16; } }
 
-/* ---- the phone: the app's film page. The art is as wide as the screen and fades into the
-   page; the logo, the facts and the buttons stand centred over its foot. ---- */
+/* ---- the phone: the art as wide as the screen, the logo, the facts and the buttons over
+   its foot, then the story. ---- */
 @media (max-width: 600px) {
-  .title__wash { display: none; }
-  .title__banner { padding: 0; }
-  .title__hero { aspect-ratio: auto; min-height: 0; max-height: none; border-radius: 0; overflow: visible; background: none; box-shadow: none; isolation: auto; }
-  .title__hero.bone { height: 62vh; }
-  .title__back { display: none; }
-  .title__art { position: relative; z-index: 0; width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 0.95; max-height: 58vh; -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%); transform: translateY(calc(var(--sy, 0) * 0.4px)); }
+  /* What is like it is a long grid here: last. */
+  .page--title { display: flex; flex-direction: column; }
+  .page--title > .alike { order: 1; }
+  .page--title > .footer { order: 2; }
+  .title__banner { display: block; min-height: 0; padding: 0; }
+  .title__art, .title__banner--series .title__art { position: relative; width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 0.95; max-height: 58vh; transform: translateY(calc(var(--sy, 0) * 0.4px)); }
+  .title__banner--series .title__art { aspect-ratio: 16 / 11; }
   .title__art img { object-position: 50% 30%; }
-  /* (Under the X.) */
-  .title__hero:not(.bone)::after { inset: 0 0 auto; height: 92px; z-index: 1; border-radius: 0; box-shadow: none; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.75) 0%, rgba(0, 0, 0, 0.4) 40%, rgba(0, 0, 0, 0) 100%); }
-  .title__over { position: relative; left: auto; bottom: auto; z-index: 1; width: auto; margin-top: -56px; padding: 0 16px 28px; align-items: center; text-align: center; }
-  .title__head { max-width: 72%; }
-  .title__logo { height: 92px; object-position: center bottom; }
-  .title__name { max-width: 100%; font-size: 30px; line-height: 34px; }
-  .title__facts { justify-content: center; margin-top: 12px; font-size: 14px; color: rgba(255, 255, 255, 0.72); }
-  .title__facts > span:not(:first-child)::before { margin: 0 7px; }
-  .title__facts > .age:not(:first-child) { margin-left: 20px; }
-  .title__facts > .age:not(:first-child)::before { margin: 0 7px 0 0; }
-  .title__genres { flex-basis: 100%; }
-  .title__facts > .title__genres::before { content: none !important; }
-  .title__actions { width: 100%; gap: 10px; margin-top: 18px; }
-  .title__actions .btn { flex: 1; min-width: 0; padding: 0 16px; font-size: 16px; border-radius: 12px; }
-  .title__round, .title__actions .save-btn { border-radius: 12px; border-color: transparent; background: rgba(255, 255, 255, 0.12); }
-  .title__over:has(.title__left) { padding-bottom: 46px; }
-  .title__left { left: 16px; right: 16px; top: calc(100% - 32px); }
-  .title__bar { flex: 1; }
-  .title__info { display: block; margin: 0 16px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
-  .title__synopsis { font-size: 15px; line-height: 22px; }
-  .title__credits { margin-top: 14px; padding: 0; border: 0; gap: 4px; font-size: 14px; line-height: 20px; }
+  /* (Darker at the top too, under the X.) */
+  .title__art::after { background: linear-gradient(to top, var(--bg) 0%, rgba(10, 10, 14, 0.6) 22%, rgba(10, 10, 14, 0) 55%), linear-gradient(to bottom, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0) 92px); }
+  .title__over { position: relative; display: flex; flex-direction: column; align-items: center; width: auto; margin-top: -64px; padding: 0 16px; }
+  .title__head, .title__banner--series .title__head { max-width: 72%; }
+  .title__logo, .title__banner--series .title__logo { height: 92px; object-position: center bottom; }
+  .title__name, .title__banner--series .title__name { max-width: 100%; font-size: 30px; line-height: 34px; text-align: center; }
+  .title__facts { justify-content: center; gap: 4px 12px; margin-top: 12px; font-size: 14px; line-height: 20px; }
+  .title__genres { text-align: center; font-size: 13px; }
+  .title__left { order: 1; width: 100%; gap: 10px; margin-top: 14px; font-size: 13px; }
+  .title__bar, .title__left b + .title__bar { flex: 1 0 60px; width: auto; }
+  .title__actions { order: 2; width: 100%; gap: 8px; margin-top: 14px; }
+  .title__actions .btn { flex: 1 1 0; padding: 0 12px; border-radius: 8px; font-size: 15px; }
+  .title__actions .btn--brand { flex: 1 0 100%; font-size: 16px; }
+  .title__story { order: 3; width: 100%; margin-top: 16px; }
+  .title__synopsis, .title__banner--series .title__synopsis { display: block; font-size: 15px; line-height: 22px; }
+  .title__synopsis--clamped, .title__banner--series .title__synopsis--clamped { display: -webkit-box; -webkit-line-clamp: 3; }
+  .title__morebtn { margin-top: 6px; font-size: 14px; font-weight: 600; color: rgba(255, 255, 255, 0.7); }
+  .title__credits { order: 4; width: 100%; }
   .title__notice { margin: 0 16px 12px; }
-  .page--title .row, .eps { margin-top: 32px; }
+  .page--title .row, .eps, .title__banner + .row, .title__banner--series + .eps { margin-top: 28px; }
   .page--title .row__title { font-size: 20px; line-height: 26px; }
   .castrow { --row-cols: 3; }
   .castrow .row__track { grid-auto-columns: 100px; }
@@ -196,23 +190,22 @@
   .seasonsel__menu { position: fixed; left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); max-width: none; z-index: 60; max-height: 70vh; }
   /* A list, a still at the left and its name at the right, then what happens in it. */
   .eps .row__track, .eps__grid { display: block; padding: 0; margin: 0; overflow: visible; }
-  .ep { padding: 10px 16px 12px; border-radius: 0; background: none; box-shadow: none; }
-  .ep:hover { background: none; }
+  .ep { padding: 10px 16px 12px; }
   .ep--away { display: none !important; }
-  .eps__all { display: block; width: calc(100% - 32px); height: 44px; margin: 6px 16px 0; border-radius: 12px; background: rgba(255, 255, 255, 0.1); font-size: 14px; font-weight: 600; }
+  .eps__all { display: block; width: calc(100% - 32px); height: 44px; margin: 6px 16px 0; border-radius: 8px; background: rgba(255, 255, 255, 0.1); font-size: 14px; font-weight: 600; }
   .ep > a, .ep--unavailable { display: grid; grid-template-columns: 136px minmax(0, 1fr); column-gap: 12px; align-items: center; }
-  .ep__art { border-radius: 8px; }
   .ep:hover .ep__art img { transform: none; }
   .ep__art .play-ring { width: 34px; height: 34px; margin: -17px 0 0 -17px; }
   .ep__art .watched-overlay svg { width: 20px; height: 20px; padding: 7px; }
   .ep__art .badge--br { bottom: 6px; right: 5px; }
   .ep__name { margin: 0 34px 0 0; font-size: 15px; line-height: 19px; -webkit-line-clamp: 3; }
-  .ep__about { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; line-height: 18px; -webkit-line-clamp: 3; }
+  .ep__about { grid-column: 1 / -1; margin: 8px 0 0; font-size: 13px; line-height: 18px; }
   .ep > .card__menu { right: 8px; top: 30px; padding: 0; }
 
-  .tdetails__cards { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0 16px; }
-  .tdetails dl { padding: 18px 18px 20px; }
+  .about__in { grid-template-columns: minmax(0, 1fr); padding: 0 16px; }
+  .about__story { display: none; } /* (said at the top, with More) */
+  .about dl { font-size: 14px; line-height: 20px; }
+  .about dl > div { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; }
   /* What is like it: the app's grid, three beside one another. */
   .alike .row__track { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; overflow: visible; }
 }
-@media (prefers-reduced-motion: reduce) { .title__art { transform: none; } .ep__art img { transition: none; } }

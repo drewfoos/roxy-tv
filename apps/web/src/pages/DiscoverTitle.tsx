@@ -8,11 +8,10 @@ import { useAsync, markStale, usePoll } from '../hooks/useAsync'
 import { useSession } from '../app/useSession'
 import { SizedImg } from '../components/Cards'
 import { CastRow } from '../components/CastRow'
-import { MoreDetails, TitleBanner, TitleInfo } from '../components/TitlePage'
+import { AboutTitle, TitleBanner, TitleSkeleton } from '../components/TitlePage'
 import { TopBar } from '../components/TopBar'
 import { LoadError, Said } from '../components/Connection'
 import { Footer } from '../components/Footer'
-import { PhoneTitleHeader } from '../components/PhoneChrome'
 import { IconCheck, IconCheckCircle, IconExpand, IconHistory, IconPlay, IconSettings } from '../components/Icons'
 import { buttonFilms, filmLine, filmState, FILMS_WAIT_MS, filmsPending, placeFilms, requestWords } from './discoverFilms'
 import { DownloadBar, DownloadStatusCard, canSearchFor, effectiveState, episodeLine, isActive, isPending, stateColor } from '../components/DiscoverBits'
@@ -95,7 +94,7 @@ export function DiscoverTitle() {
     setBusy(false)
   }
 
-  if (loading && !d) return <DetailSkeleton />
+  if (loading && !d) return <TitleSkeleton kind={isMovie ? 'film' : 'series'} />
   if (!d) {
     return (
       <div className="page">
@@ -215,9 +214,11 @@ export function DiscoverTitle() {
     <div className="page page--phone page--title">
       <TopBar phone="title" />
       <TitleBanner
+        kind={isMovie ? 'film' : 'series'}
         item={item}
         badge={extentLabel(d)}
         extra={statusWord(d.status)}
+        details={isMovie ? more : undefined}
         actions={
           <>
             {actions}
@@ -229,7 +230,7 @@ export function DiscoverTitle() {
           </>
         }
       />
-      <TitleInfo item={item} badge={extentLabel(d)} extra={statusWord(d.status)} details={isMovie ? more : undefined}>
+      <div className="title__below">
         {d.tagline && <p className="dtitle__tagline">{d.tagline}</p>}
         {reqLine && (
           <div className={'dtitle__line' + (reqBad ? ' dtitle__line--bad' : '')}>
@@ -262,7 +263,7 @@ export function DiscoverTitle() {
             {admin ? `Choose a root folder and quality profile for ${arr} under Account → Sonarr & Radarr to turn them on.` : `Requests go to ${arr}, which isn't set up on this server yet. Ask whoever runs it.`}
           </div>
         )}
-      </TitleInfo>
+      </div>
 
       {seasons.length > 0 && (
         <section className="dseasons">
@@ -299,12 +300,8 @@ export function DiscoverTitle() {
         </section>
       )}
 
-      {isMovie && (
-        <>
-          <CastRow key={tmdbId} details={more} />
-          <MoreDetails item={item} details={more} />
-        </>
-      )}
+      {isMovie && <CastRow key={tmdbId} details={more} />}
+      <AboutTitle item={item} details={more} />
       <Footer />
     </div>
   )
@@ -614,23 +611,6 @@ function SmallAction({ label, disabled, onClick }: { label: string; disabled: bo
     <button className="dep__action" disabled={disabled} onClick={onClick}>
       {label}
     </button>
-  )
-}
-
-function DetailSkeleton() {
-  return (
-    <div className="page page--phone page--title">
-      <TopBar phone="title" />
-      <PhoneTitleHeader title="" />
-      <div className="title__banner">
-        <div className="title__hero bone" />
-      </div>
-      <div style={{ padding: '16px var(--gutter)' }}>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="bone bone--line" style={{ width: 'min(520px, 90%)', marginTop: 12 }} />
-        ))}
-      </div>
-    </div>
   )
 }
 

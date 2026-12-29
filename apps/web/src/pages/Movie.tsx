@@ -5,11 +5,11 @@ import { useReloadOnFocus } from '../hooks/useAsync'
 import { useTitlePage } from '../hooks/useTitlePage'
 import { Row, SaveButton, TitleCard, isWatched } from '../components/Cards'
 import { IconPlay } from '../components/Icons'
-import { MoreDetails, TitleBanner, TitleInfo, TitleSkeleton, WatchedButton } from '../components/TitlePage'
+import { CastRow } from '../components/CastRow'
+import { AboutTitle, TitleBanner, TitleSkeleton, WatchedButton } from '../components/TitlePage'
 import { LoadError } from '../components/Connection'
 import { TopBar } from '../components/TopBar'
 import { Footer } from '../components/Footer'
-import { CastRow } from '../components/CastRow'
 import { ExtrasRow } from '../components/Extras'
 import { MoreLikeThis } from '../components/MoreLikeThis'
 import { classHeight, resolutionLabel } from '../player/quality'
@@ -27,7 +27,7 @@ function pictureLabel(film: Item): string | null {
   return resolutionLabel(classHeight(v?.width ?? undefined, v?.height ?? undefined)) || null
 }
 
-/** A film: the title page's frame, then its extras, its cast, everything about it, and what is like it. */
+/** A film: the title page's frame, then what is like it, its extras, and everything about it. */
 export function Movie() {
   const { id = '' } = useParams()
   const nav = useNavigate()
@@ -35,50 +35,50 @@ export function Movie() {
 
   useReloadOnFocus(reload)
 
-  if (loading && !page) return <TitleSkeleton />
+  if (loading && !page) return <TitleSkeleton kind="film" />
   if (!page) return <div className="page"><TopBar /><LoadError error={error ?? 'Not found'} onRetry={() => reload()} /></div>
 
   const movie = page.item
   const playable = isPlayable(movie)
   const partOf = page.partOf ?? []
   const related = (page.related ?? []).map((r) => r.item).filter((x): x is Item => !!x)
-  const badge = audioBadge(movie)
-  const extra = [runtimeLabel(movie), pictureLabel(movie)]
 
   return (
     <div className="page page--phone page--title">
       <TopBar phone="title" />
       <TitleBanner
+        kind="film"
         item={movie}
-        badge={badge}
-        extra={extra}
+        badge={audioBadge(movie)}
+        extra={[runtimeLabel(movie), pictureLabel(movie)]}
+        details={details}
+        lines={
+          partOf.length > 0
+            ? [
+                [
+                  'Part of',
+                  partOf.map((p, i) => (
+                    <span key={p.id} className="title__partof">
+                      {i > 0 && ', '}
+                      <Link to={`/series/${p.id}`}>{p.title}</Link>
+                    </span>
+                  )),
+                ],
+              ]
+            : []
+        }
         playing={movie}
         actions={
           <>
             <button className="btn btn--brand" disabled={!playable} onClick={() => nav(`/watch/${movie.id}`)}>
-              <IconPlay size={24} /> {playWords(movie)}
+              <IconPlay size={26} /> {playWords(movie)}
             </button>
-            <SaveButton item={movie} onChanged={() => reload(true)} />
+            <SaveButton words item={movie} onChanged={() => reload(true)} />
             {playable && <WatchedButton item={movie} onChanged={() => reload(true)} />}
           </>
         }
       />
-      <TitleInfo item={movie} badge={badge} extra={extra} details={details}>
-        {partOf.length > 0 && (
-          <div className="partof">
-            Part of{' '}
-            {partOf.map((p, i) => (
-              <span key={p.id}>
-                {i > 0 && ', '}
-                <Link className="link link--plain" to={`/series/${p.id}`}>
-                  {p.title}
-                </Link>
-              </span>
-            ))}
-          </div>
-        )}
-      </TitleInfo>
-      <ExtrasRow items={page.extras ?? []} />
+      <MoreLikeThis items={similar} failed={similarFailed} onRetry={retrySimilar} />
       {related.length > 0 && (
         <Row title="Related">
           {related.map((it) => (
@@ -87,8 +87,8 @@ export function Movie() {
         </Row>
       )}
       <CastRow key={movie.id} details={details ?? null} />
-      <MoreDetails item={movie} details={details ?? null} />
-      <MoreLikeThis items={similar} failed={similarFailed} onRetry={retrySimilar} />
+      <ExtrasRow items={page.extras ?? []} />
+      <AboutTitle item={movie} details={details} />
       <Footer />
     </div>
   )
