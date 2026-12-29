@@ -67,7 +67,8 @@ class FilmPicturesTest {
     /** Opened as the app opens it: the pictures are on their way when the page asks for them. */
     private fun open(page: @androidx.compose.runtime.Composable () -> Unit) {
         server.slow = 400
-        app.filmPages.opening(item)
+        app.items.put(item)
+        app.pages.ahead.opening(app.pages.of(item))
         server.waitFor("m1")
         compose.setContent { RoxyTheme { page() } }
         waitFor("the row's posters") { (1..3).all { server.asked("r$it") > 0 } }

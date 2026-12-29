@@ -28,9 +28,14 @@ class PictureServer(private val answer: (path: String) -> String? = { null }) : 
             val path = ex.requestURI.path
             val query = ex.requestURI.query.orEmpty()
             fun number(name: String) = Regex("(?:^|&)$name=(\\d+)").find(query)?.groupValues?.get(1)?.toInt()
-            val m = Regex("^/v1/items/([^/]+)/images/([a-z]+)$").find(path)
+            // (A cover of the music's is of the thing it is named after.)
+            val m = Regex("^/v1/items/([^/]+)/images/([a-z]+)$").find(path) ?: Regex("^/v1/music/(art)/([^/]+)$").find(path)
             val failing = fail
-            if (m != null) { pictures += Asked(m.groupValues[1], m.groupValues[2], number("w"), number("h"), ex.requestURI.toString()); if (slow > 0) Thread.sleep(slow) } else paths += path
+            if (m != null) {
+                val (of, type) = m.destructured.let { (a, b) -> if (a == "art") b to "cover" else a to b }
+                pictures += Asked(of, type, number("w"), number("h"), ex.requestURI.toString())
+                if (slow > 0) Thread.sleep(slow)
+            } else paths += path
             val body = when {
                 m != null -> picture
                 path == "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}""".toByteArray()

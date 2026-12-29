@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,10 @@ import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.DiscoverItem
 import tv.roxy.tv.api.Person
+import tv.roxy.tv.api.tmdbSized
+import tv.roxy.tv.ui.components.widthPx
+import tv.roxy.tv.ui.pages
+import tv.roxy.tv.ui.readsAhead
 import tv.roxy.tv.ui.theme.RoxyColors
 import java.time.LocalDate
 import java.time.Period
@@ -136,8 +141,8 @@ private fun lifeLine(p: Person): String? {
 @Composable
 internal fun DiscoverGridCard(item: DiscoverItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier = modifier) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).clickable(onClick = onClick)) {
-            if (item.poster != null) AsyncImage(model = item.poster, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).readsAhead(pages()?.of(item)).clickable(onClick = onClick)) {
+            if (item.poster != null) AsyncImage(model = tmdbSized(item.poster, widthPx(maxWidth)), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Text(item.title, color = RoxyColors.muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(6.dp))
             StatusBadge(item.inLibrary, item.requestStatus, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))
         }

@@ -8,11 +8,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
+import tv.roxy.tv.api.DiscoverDetail
+import tv.roxy.tv.api.DiscoverItem
 import tv.roxy.tv.api.Item
+import tv.roxy.tv.api.ItemDetails
 import tv.roxy.tv.api.ItemsResponse
 import tv.roxy.tv.api.RelatedEntry
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.api.Section
+import tv.roxy.tv.api.SeriesPage
+import tv.roxy.tv.ui.PageRef
+import tv.roxy.tv.ui.Pages
 
 data class SeriesUiState(
     val loading: Boolean = true,
@@ -54,6 +60,21 @@ data class SeriesUiState(
     val upNextKnown: Boolean = false,
     /** Rows that do not show their own episode number (see [rowNumbersFor]): id -> number shown, null for none. */
     val rowNumbers: Map<String, Int?> = emptyMap(),
+    /** How many episodes each season has, by its id, where the page came in one answer; empty: each is asked for. */
+    val seasonCounts: Map<String, Int> = emptyMap(),
+    /**
+     * What is behind the page's other tabs and its season list, where it came with the page:
+     * what is like it, who made it, the title as Discover has it. Null: not known, and asked
+     * for where it is shown.
+     */
+    val similar: List<DiscoverItem>? = null,
+    val details: ItemDetails? = null,
+    val discover: DiscoverDetail? = null,
+)
+
+/** With what [page] says beside the episodes; a part it does not have yet leaves the one there was. */
+private fun SeriesUiState.beside(page: SeriesPage?): SeriesUiState = if (page == null) this else copy(
+    seasonCounts = page.counts, similar = page.similar ?: similar, details = page.details ?: details, discover = page.discover ?: discover,
 )
 
 /** The number a row shows: [SeriesUiState.rowNumbers] when it says, else the episode's own. */
@@ -255,11 +276,26 @@ class ApiSeriesSource(private val api: RoxyApi) : SeriesSource {
         api.allItems(type = "episode", parent = parentId, recursive = recursive, includeSources = true, sort = "index")
 }
 
+/** A series' page that came in one answer, as what the page reads from: all it holds is at hand, and anything else (another season) is asked for. */
+internal class OpenedSeries(val page: SeriesPage, private val api: SeriesSource) : SeriesSource {
+    override suspend fun item(id: String) = if (id == page.item.id) page.item else page.episodes.items.singleOrNull()?.takeIf { it.id == id } ?: api.item(id)
+    override suspend fun seasons(seriesId: String) = page.seasons
+    override suspend fun sections(seriesId: String) = page.sections
+    override suspend fun next(seriesId: String) = page.next
+    override suspend fun related(seriesId: String) = page.related
+    override suspend fun extras(seriesId: String) = page.extras
+    override suspend fun episodes(parentId: String, recursive: Boolean): ItemsResponse {
+        val here = page.episodes
+        val whole = here.parent == parentId && here.recursive == recursive && here.items.size == here.total
+        return if (whole) ItemsResponse(here.items, here.total) else api.episodes(parentId, recursive)
+    }
+}
+
 /** A series page as it stood when it was last settled, and where its entries' rows come from ([PageMemory]). */
-internal class SeriesPage(val state: SeriesUiState, val sources: Map<String, SectionSource>)
+internal class SeriesAsLeft(val state: SeriesUiState, val sources: Map<String, SectionSource>)
 
 /** Series pages by "profile:series" (watch state is a profile's own), while the app runs. */
-internal val seriesPages = PageMemory<SeriesPage>()
+internal val seriesPages = PageMemory<SeriesAsLeft>()
 
 /**
  * A page that can be shown again as it is: read, nothing loading or failed, a season's own
@@ -271,12 +307,14 @@ internal fun SeriesUiState.settled(): Boolean =
 class SeriesViewModel internal constructor(
     private val api: SeriesSource, private val seriesId: String, initial: Item? = null,
     /** Where the page is remembered between visits, and under what name; null: it is not. */
-    private val memory: PageMemory<SeriesPage>? = null, private val memoryKey: String = seriesId,
+    private val memory: PageMemory<SeriesAsLeft>? = null, private val memoryKey: String = seriesId,
+    /** Where the page is read in one answer, often begun before it opened ([Pages]); null, or a server without it: in its parts. */
+    private val pages: Pages? = null,
 ) : ViewModel() {
     constructor(api: SeriesSource, seriesId: String, initial: Item? = null) : this(api, seriesId, initial, null)
     /** The app's pages: remembered per profile, so a title opened again is there at once. */
-    constructor(api: RoxyApi, seriesId: String, initial: Item? = null, profile: String? = null) :
-        this(ApiSeriesSource(api), seriesId, initial, seriesPages, "${profile ?: "-"}:$seriesId")
+    constructor(api: RoxyApi, seriesId: String, initial: Item? = null, profile: String? = null, pages: Pages? = null) :
+        this(ApiSeriesSource(api), seriesId, initial, seriesPages, "${profile ?: "-"}:$seriesId", pages)
 
     private val remembered = memory?.get(memoryKey)
 
@@ -290,7 +328,20 @@ class SeriesViewModel internal constructor(
 
     fun load() = load(onFailed = null)
 
+    /** The page in one answer: the one begun before it opened, when this is its [first] read. */
+    private suspend fun opened(first: Boolean): OpenedSeries? {
+        val from = pages ?: return null
+        val shown = _state.value.let { it.seasons.getOrNull(it.selectedSeason) }?.takeIf { !opening }
+        val season = when (val rows = shown?.let { sources[it.id] }) {
+            is SectionSource.Specials -> rows.seasonId
+            is SectionSource.Movie -> null
+            null -> shown?.id
+        }
+        return from.ahead.read(PageRef(from.series, seriesId), first, season)?.let { OpenedSeries(it, api) }
+    }
+
     private fun load(onFailed: (() -> Unit)?) {
+        val first = loads++ == 0
         // Episode reads started after this point (a season picked while the page is read
         // again) are newer than anything this read would do to the episodes.
         val gen = episodeReads.now()
@@ -299,24 +350,28 @@ class SeriesViewModel internal constructor(
         // (an HTTP call does not stop mid-way) is dropped by its number, so an older season
         // list or sections never replace newer ones. A Try again it replaces is carried
         // over: the newer read's failure still brings the problem back.
-        val page = pages.begin()
+        val page = pageReads.begin()
         // The error page's Try again: back to loading while it reads.
         if (_state.value.series == null && _state.value.error != null) _state.value = _state.value.copy(loading = true, error = null)
         if (onFailed != null) pendingRetry = PendingRetry(onFailed, gen)
         pageJob?.cancel()
         pageJob = viewModelScope.launch {
+            var from: SeriesSource = api
+            var whole: SeriesPage? = null
             runCatching {
-                val series = api.item(seriesId)
+                opened(first)?.let { from = it; whole = it.page }
+                val series = from.item(seriesId)
                 // Specials (season 0) go last, like Jellyfin; regular seasons in order.
-                val plain = api.seasons(seriesId)
+                val plain = from.seasons(seriesId)
                     .sortedBy { val n = it.indexAired ?: Int.MAX_VALUE; if (n == 0) Int.MAX_VALUE - 1 else n }
                 // In release order with the specials between the seasons and the franchise's
                 // films as entries of their own; the plain list from an older server.
-                val ordered = runCatching { sectionEntries(api.sections(seriesId), plain) }
+                val ordered = runCatching { sectionEntries(from.sections(seriesId), plain) }
                     .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.w(it, "sections") }.getOrNull()
                 Triple(series, plain, ordered)
             }.onSuccess { (series, plain, ordered) ->
-                if (!pages.isLatest(page)) return@launch // a newer page read is on its way or done
+                if (!pageReads.isLatest(page)) return@launch // a newer page read is on its way or done
+                if (whole == null) pages?.let { it.ahead.lacking(it.series) } // (the series is there, its page in one answer is not)
                 pendingRetry = null
                 val seasons = ordered?.seasons ?: plain
                 sources = ordered?.sources ?: emptyMap()
@@ -329,18 +384,19 @@ class SeriesViewModel internal constructor(
                 // A reload (after marking watched, say) keeps the episodes and related rows on
                 // screen until the fresh ones land, so the list doesn't empty and jump to the top.
                 _state.value = _state.value.copy(loading = false, error = null, series = series, seasons = seasons, selectedSeason = keep, sectionCounts = ordered?.counts ?: emptyMap(), sectionLabels = ordered?.labels ?: emptyMap())
-                    .episodesPending(opening, seasons.isNotEmpty())
+                    .beside(whole).episodesPending(opening, seasons.isNotEmpty())
                 // A season picked meanwhile is already being read (or is read): not again.
                 if (newerPick) Unit
                 // While the opening is undecided its /next picks the season (see loadUpNext).
-                else if (seasons.isNotEmpty() && !opening) loadEpisodes(seasons[keep].id)
-                else if (seasons.isEmpty()) { opening = false; loadEpisodes(seriesId, recursive = true) } // flat series without season folders
-                loadUpNext(seasons)
-                // Related titles do not change while you watch: once per page, not on every return.
-                if (!relatedLoaded) loadRelated()
+                else if (seasons.isNotEmpty() && !opening) loadEpisodes(seasons[keep].id, from = from)
+                else if (seasons.isEmpty()) { opening = false; loadEpisodes(seriesId, recursive = true, from = from) } // flat series without season folders
+                loadUpNext(seasons, from)
+                // Related titles do not change while you watch: once per page, not on every return
+                // (unless they came along).
+                if (!relatedLoaded || whole != null) loadRelated(from)
             }.onFailure { t ->
                 if (t is kotlinx.coroutines.CancellationException) throw t
-                if (!pages.isLatest(page)) return@launch
+                if (!pageReads.isLatest(page)) return@launch
                 val retry = pendingRetry.also { pendingRetry = null }
                 Timber.e(t, "series load failed")
                 // The server says there is no such series (deleted since the page was last
@@ -380,13 +436,14 @@ class SeriesViewModel internal constructor(
      * before a watch elsewhere, about a season list since replaced) is not acted on.
      */
     private var opening = remembered == null // a remembered page made its choice the first time
+    private var loads = 0
     private var relatedLoaded = false
 
     /**
      * The show's next episode (the server's /next), for [SeriesUiState.upNext]. On the first load the page then
      * opens on that episode's season (Crunchyroll), so Play and the list agree.
      */
-    private fun loadUpNext(seasons: List<Item>) {
+    private fun loadUpNext(seasons: List<Item>, from: SeriesSource) {
         val mine = lookups.begin()
         // The opening waits OPENING_NEXT_WAIT_MS from its first lookup, however many page
         // reads land meanwhile: each newer lookup used to start a fresh 3 s, so reloads in a
@@ -395,42 +452,42 @@ class SeriesViewModel internal constructor(
             delay(OPENING_NEXT_WAIT_MS)
             if (opening) {
                 Timber.w("up next: no answer in %d ms; opening the first season", OPENING_NEXT_WAIT_MS)
-                openOn(NextWait(null, answered = false))
+                openOn(NextWait(null, answered = false), from)
             }
         }
         viewModelScope.launch {
             // The server works it out: the page used to load every episode of the show for it.
-            val next = runCatching { api.next(seriesId) }
+            val next = runCatching { from.next(seriesId) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Timber.w(it, "up next") }.getOrNull()
             // A newer lookup started meanwhile: its answer is the one used (for the opening
             // too). A season picked meanwhile (the user) has ended the opening.
             if (!lookups.isLatest(mine)) return@launch
-            if (opening && _state.value.seasons.isNotEmpty()) openOn(NextWait(next, answered = true))
+            if (opening && _state.value.seasons.isNotEmpty()) openOn(NextWait(next, answered = true), from)
             // Play's target, whenever it comes (after the episodes when /next was slow).
             _state.value = _state.value.copy(upNext = next, upNextKnown = true)
         }
     }
 
     /** Make the opening: the entry of [wait]'s episode in the list on screen now, by id. */
-    private fun openOn(wait: NextWait) {
+    private fun openOn(wait: NextWait, from: SeriesSource) {
         opening = false
         openingTimer?.cancel()
         val now = _state.value.seasons
         val at = openingSeason(now, wait, sources)
         if (at in now.indices) {
             _state.value = _state.value.copy(selectedSeason = at)
-            loadEpisodes(now[at].id)
+            loadEpisodes(now[at].id, from = from)
         }
     }
 
     private var openingTimer: Job? = null
 
-    private fun loadRelated() {
+    private fun loadRelated(from: SeriesSource) {
         viewModelScope.launch {
-            runCatching { api.related(seriesId) }
+            runCatching { from.related(seriesId) }
                 .onSuccess { rel -> relatedLoaded = true; _state.value = _state.value.copy(related = rel) }
                 .onFailure { Timber.w(it, "related load failed") } // older server: no row, nothing else breaks
-            runCatching { api.extras(seriesId) }
+            runCatching { from.extras(seriesId) }
                 .onSuccess { x -> _state.value = _state.value.copy(extras = x) }
                 .onFailure { Timber.w(it, "extras load failed") }
         }
@@ -453,7 +510,7 @@ class SeriesViewModel internal constructor(
     private var episodesJob: Job? = null
     // Three kinds of request, each numbered on its own: only the latest of a kind counts.
     /** Page reads (see [load]). */
-    private val pages = Latest()
+    private val pageReads = Latest()
     private var pageJob: Job? = null
     /** /next lookups: an older answer never replaces a newer one. */
     private val lookups = Latest()
@@ -473,7 +530,7 @@ class SeriesViewModel internal constructor(
         load(onFailed = { _state.value = _state.value.retryFailed(before) })
     }
 
-    private fun loadEpisodes(parentId: String, recursive: Boolean = false) {
+    private fun loadEpisodes(parentId: String, recursive: Boolean = false, from: SeriesSource = api) {
         _state.value = _state.value.copy(episodesLoading = true, episodesIncomplete = false, episodesError = null)
         // Only the latest request counts: two quick season picks cannot land out of order.
         episodesJob?.cancel()
@@ -485,10 +542,10 @@ class SeriesViewModel internal constructor(
                 // The read as it came (complete or not): episodeRows makes the rows of it.
                 val read = when (source) {
                     // A film of the franchise: its one row (with its file, to play and download).
-                    is SectionSource.Movie -> api.item(source.item.id).let { ItemsResponse(listOf(it), 1) }
+                    is SectionSource.Movie -> from.item(source.item.id).let { ItemsResponse(listOf(it), 1) }
                     // Some of the Specials season: episodeRows picks the section's, in its order.
-                    is SectionSource.Specials -> api.episodes(source.seasonId, recursive = false)
-                    null -> api.episodes(parentId, recursive)
+                    is SectionSource.Specials -> from.episodes(source.seasonId, recursive = false)
+                    null -> from.episodes(parentId, recursive)
                 }
                 episodeRows(source, read)
             }
@@ -508,7 +565,7 @@ class SeriesViewModel internal constructor(
     // Last, once every field above is set: each settled page is what the next visit opens with.
     init {
         if (memory != null) viewModelScope.launch {
-            _state.collect { s -> if (s.settled()) memory.put(memoryKey, SeriesPage(s, sources)) }
+            _state.collect { s -> if (s.settled()) memory.put(memoryKey, SeriesAsLeft(s, sources)) }
         }
     }
 }

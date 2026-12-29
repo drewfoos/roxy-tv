@@ -71,6 +71,8 @@ import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.BackCircle
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
+import tv.roxy.tv.ui.phone.albumBannerHeight
+import tv.roxy.tv.ui.readsAlbum
 
 /* The pages behind the music side's tiles: an album, an artist, a genre. */
 
@@ -108,19 +110,27 @@ internal fun <T> shown(state: Read<T>, away: Boolean, whole: () -> Boolean, kept
  * Reads one thing for a page ([what] names it in "Couldn't load …"). Read again, what is
  * shown stays, and stays when that read fails: an old page is better than none.
  */
-class ReadViewModel<T>(private val what: String, private val read: suspend () -> T) : ViewModel() {
-    private val _state = MutableStateFlow<Read<T>>(Read.Loading)
+class ReadViewModel<T : Any>(
+    private val what: String,
+    /** The thing as it was read before, shown until it has been read again. */
+    remembered: T? = null,
+    /** Reads it; [first]: for the page that opens, not once more behind it. */
+    private val read: suspend (first: Boolean) -> T,
+) : ViewModel() {
+    private val _state = MutableStateFlow(if (remembered == null) Read.Loading else Read.Ready(remembered))
     val state: StateFlow<Read<T>> = _state
     private var reading = false
+    private var reads = 0
 
     fun load() {
         if (reading) return
         reading = true
+        val first = reads++ == 0
         val shown = _state.value as? Read.Ready<T>
         if (shown == null) _state.value = Read.Loading
         viewModelScope.launch {
             try {
-                _state.value = Read.Ready(read())
+                _state.value = Read.Ready(read(first))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -188,9 +198,10 @@ internal fun PageHead(
     }
     // An album, the reference's way: its cover from edge to edge as a banner, fading into the
     // page at its foot, and the name, the artist and the facts written over that fade.
-    val high = (screen.screenWidthDp.dp * 0.6f).coerceIn(160.dp, maxOf(160.dp, screen.screenHeightDp.dp * 0.35f))
+    val high = albumBannerHeight(screen.screenWidthDp.dp, screen.screenHeightDp.dp)
     val music = RoxyApp.get(LocalContext.current).api.music
     val (url, under) = if (suggested) ArtFrom(music.discoverArtUrl(art, widthPx(screen.screenWidthDp.dp))) else rememberArt(art, widthPx(screen.screenWidthDp.dp))
+    remember(url) { tv.roxy.tv.ui.PageClock.cover(url) }
     Box(modifier = Modifier.fillMaxWidth().height(high).testTag("page-banner")) {
         if (url != null) RoxyImage(url, name, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0, under = under)
         else Box(modifier = Modifier.fillMaxSize().background(look.cardHigh), contentAlignment = Alignment.Center) { Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = look.soft, modifier = Modifier.size(72.dp)) }
@@ -274,7 +285,7 @@ private fun AlbumRow(title: String, albums: List<MusicAlbum>, onOpen: (MusicAlbu
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
         RowHead(title, Icons.Outlined.Album)
         LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(albums, key = { it.id }) { a -> SquareTile(a.title, a.year?.toString().orEmpty(), width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) } }
+            items(albums, key = { it.id }) { a -> SquareTile(a.title, a.year?.toString().orEmpty(), width, modifier = Modifier.readsAlbum(a.id), onClick = { onOpen(a) }) { Cover(a.art, a.title, it) } }
         }
     }
 }
@@ -290,12 +301,8 @@ private fun AlbumRow(title: String, albums: List<MusicAlbum>, onOpen: (MusicAlbu
 fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenArtist: (id: String, name: String) -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: ReadViewModel<AlbumDetail> = viewModel(key = "music-album:$albumId") {
-        ReadViewModel("the album") {
-            // Kept on the phone whole: it follows what it is now (a song added to the album, one gone).
-            val key = tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, albumId)
-            val ticket = app.keptGroups.asking(key)
-            app.api.music.album(albumId).also { app.keptGroups.seen(key, tv.roxy.tv.music.GroupRead(it.album.title, listOfNotNull(it.album.art), it.tracks), ticket) }
-        }
+        // (Often begun before the page opened; the same reading brings one kept on the phone up to date: RoxyApp.readAlbum.)
+        ReadViewModel("the album", remembered = app.pages.rememberedAlbum(albumId)) { first -> checkNotNull(app.pages.ahead.read(app.pages.album(albumId), first)) }
     }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -307,6 +314,7 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
     // Opened from a search, it is among the recent ones from now on, not from the press (SearchedMusic).
     val isShown = page.state is Read.Ready
     LaunchedEffect(albumId, isShown) { if (isShown) app.searched.shown("album", albumId) }
+    tv.roxy.tv.ui.PageMarks(albumId, "songs" to isShown)
     MusicAlbumBody(page.state, bottomInset, onBack, onRetry = { vm.load() }, onOpenArtist, onPhone = page.onPhone, unread = page.unread)
 }
 

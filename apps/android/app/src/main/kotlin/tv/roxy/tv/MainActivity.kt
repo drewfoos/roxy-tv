@@ -60,6 +60,7 @@ import tv.roxy.tv.tv.WatchNext
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.setup.SetupWizard
 import tv.roxy.tv.ui.nav.Route
+import tv.roxy.tv.ui.nav.openPage
 import tv.roxy.tv.ui.phone.PhoneRoot
 import tv.roxy.tv.ui.profiles.ProfilePicker
 import tv.roxy.tv.ui.theme.RoxyColors
@@ -622,9 +623,9 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
             jump = music::jump, move = music::move, remove = music::removeAt, clear = music::stop, setShuffle = music::shuffle, cycleRepeat = music::cycleRepeat,
             gaveWay = { music.gaveWay.value }, starts = { music.starts },
         )
-        val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { nav.navigate(Route.MusicAlbum(it)) }, artist = { nav.navigate(Route.MusicArtist(it)) })
+        val go = tv.roxy.tv.ui.phone.music.MusicGo(album = { nav.openPage(app, Route.MusicAlbum(it)) }, artist = { nav.openPage(app, Route.MusicArtist(it)) })
         tv.roxy.tv.ui.tv.TvMusicHands(
-            player, tv.roxy.tv.ui.phone.music.MusicMenus(player, musicSheet, musicNames, musicToast, go, app.api.music, scope), musicSheet, app.hearts, open = { nav.navigate(it) { launchSingleTop = true } },
+            player, tv.roxy.tv.ui.phone.music.MusicMenus(player, musicSheet, musicNames, musicToast, go, app.api.music, scope), musicSheet, app.hearts, open = { nav.openPage(app, it, onTop = true) },
             // Discover, on a server that has a music source: one more way of looking at the music.
             discover = if (session.musicDiscover) tv.roxy.tv.ui.tv.TvDiscover(app.discover, musicSheet, scope) else null,
         )
@@ -635,9 +636,9 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         if (p == now) { if (p == RailPage.Home) homeTick++; return }
         nav.navigate(p.route) { popUpTo(nav.graph.findStartDestination().id) { inclusive = false }; launchSingleTop = true }
     }
-    val openSeries = { it: Item -> nav.navigate(Route.Series(it.id, it.title)) }
-    val openMovie = { it: Item -> tv.roxy.tv.ui.FilmClock.open(it.id, app.scope); app.filmPages.opening(it); nav.navigate(Route.Movie(it.id, it.title)) }
-    val openDiscover = { type: String, tmdbId: Int -> nav.navigate(Route.DiscoverDetail(type, tmdbId)) }
+    val openSeries = { it: Item -> app.items.put(it); nav.openPage(app, Route.Series(it.id, it.title)) }
+    val openMovie = { it: Item -> app.items.put(it); nav.openPage(app, Route.Movie(it.id, it.title)) }
+    val openDiscover = { type: String, tmdbId: Int -> nav.openPage(app, Route.DiscoverDetail(type, tmdbId)) }
     // The player's "Go to Details": the page under the player is usually that title's
     // already (it was played from there), and then closing the player was enough.
     val activity = LocalContext.current as? MainActivity
@@ -647,7 +648,7 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
         activity.pendingOpen = null
         val here = nav.currentBackStackEntry
         val showing = here?.arguments?.getString("id") == open.id && (here.destination.route?.let { r -> r.contains(if (open.movie) "Movie" else "Series") } == true)
-        if (!showing) nav.navigate(if (open.movie) Route.Movie(open.id, open.title) else Route.Series(open.id, open.title))
+        if (!showing) nav.openPage(app, if (open.movie) Route.Movie(open.id, open.title) else Route.Series(open.id, open.title))
     }
     // The music went (another server, an emptied folder) while its page was open: back to Home.
     LaunchedEffect(hasMusic) { if (!hasMusic && page == RailPage.Music) go(RailPage.Home) }

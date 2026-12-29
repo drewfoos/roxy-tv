@@ -49,12 +49,15 @@ class TvDiscoverFilmsPageTest {
     }
 
     @Before fun start() {
+        tv.roxy.tv.ui.titlePages.clear()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/v1/system/info") { it.json("""{"product":"roxy"}""") }
         server.createContext("/v1/discover/tv/7707") {
             it.json("""{"tmdbId":7707,"type":"tv","title":"Bunny","isAnime":true,"requestsEnabled":true,
                 "seasons":[{"number":1,"name":"Season 1","episodes":13},{"number":2,"name":"Season 2","episodes":13}]}""")
         }
+        // (A server from before the page came in one answer: DiscoverTitlePageTest has one of today.)
+        server.createContext("/v1/discover/tv/7707/page") { it.sendResponseHeaders(404, -1); it.close() }
         server.createContext("/v1/discover/tv/7707/films") {
             hits += "GET films"
             filmsGate.await(20, java.util.concurrent.TimeUnit.SECONDS)

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.Icon
 import tv.roxy.tv.api.RadioOf
+import tv.roxy.tv.ui.readsAlbum
 import tv.roxy.tv.ui.components.RoxyImage
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.semantics
@@ -514,7 +515,7 @@ internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean 
 }
 
 @Composable
-private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit, onHold: (() -> Unit)? = null) = SquareTile(a.title, a.artist, width, onClick = { onOpen(a) }, onHold = onHold) { Cover(a.art, a.title, it) }
+private fun AlbumTile(a: MusicAlbum, width: Dp, onOpen: (MusicAlbum) -> Unit, onHold: (() -> Unit)? = null) = SquareTile(a.title, a.artist, width, modifier = Modifier.readsAlbum(a.id), onClick = { onOpen(a) }, onHold = onHold) { Cover(a.art, a.title, it) }
 
 /** How many songs a row of Home away holds. */
 private const val AWAY_ROW = 12

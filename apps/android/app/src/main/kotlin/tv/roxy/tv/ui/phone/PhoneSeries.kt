@@ -95,8 +95,8 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
+import tv.roxy.tv.api.DiscoverDetail
 import tv.roxy.tv.api.DiscoverItem
-import tv.roxy.tv.api.DiscoverSeason
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.RoxyImage
@@ -127,7 +127,7 @@ fun PhoneSeries(
 ) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: SeriesViewModel = viewModel(key = "series:$seriesId") { SeriesViewModel(app.api, seriesId, initial = app.items[seriesId], profile = app.prefs.session.value.profileId) }
+    val vm: SeriesViewModel = viewModel(key = "series:$seriesId") { SeriesViewModel(app.api, seriesId, initial = app.items[seriesId], profile = app.prefs.session.value.profileId, pages = app.pages) }
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -158,30 +158,29 @@ fun PhoneSeries(
     // Seasons TMDB knows that the library lacks (Discover's list), so the dropdown shows
     // the whole show and a missing season can be requested from here.
     val tmdbId = series.providerIds["tmdb"]?.toIntOrNull()
-    var extraSeasons by remember(series.id) { mutableStateOf<List<DiscoverSeason>>(emptyList()) }
+    // It comes with the page; from a server that does not send it along, and when what came
+    // is hours old, it is asked for here, once per show.
+    var asked by remember(series.id) { mutableStateOf<DiscoverDetail?>(null) }
+    var providerAnswered by remember(series.id) { mutableStateOf(tmdbId == null) }
+    LaunchedEffect(series.id, state.loading) {
+        if (tmdbId == null || state.loading || state.discover?.stale == false) return@LaunchedEffect
+        runCatching { app.api.discoverDetail("tv", tmdbId) }.onSuccess { asked = it }
+        providerAnswered = true
+    }
+    val ofProvider = state.discover?.takeIf { !it.stale } ?: asked ?: state.discover
     // The season count in TVDB's numbering (what Sonarr uses): TMDB merges some shows'
     // seasons into one (The Apothecary Diaries reads "1 Season" there).
     // Remembered per show (seasonCounts): the header says the card's count at first and this
     // one when it is read; the second time the page opens it says the right one at once.
-    var tvdbSeasons by remember(series.id) { mutableStateOf(seasonCounts.get(series.id)) }
+    val tvdbSeasons = ofProvider?.seasonCount?.takeIf { it > 0 } ?: remember(series.id) { seasonCounts.get(series.id) }
+    LaunchedEffect(series.id, ofProvider?.seasonCount) { ofProvider?.seasonCount?.takeIf { it > 0 }?.let { seasonCounts.put(series.id, it) } }
     // Episodes per season (TVDB numbering) for the Seasons page's counts.
-    var seasonEpisodes by remember(series.id) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    val seasonEpisodes = remember(ofProvider) { ofProvider?.seasons.orEmpty().associate { it.number to it.episodes } }
     var selectedExtra by rememberSaveable(series.id) { mutableStateOf<Int?>(null) }
-    // Fetched once per show (not again when the library's seasons arrive); which of its
-    // seasons the library lacks is worked out from what is on hand.
-    var providerSeasons by remember(series.id) { mutableStateOf<List<DiscoverSeason>>(emptyList()) }
-    LaunchedEffect(series.id) {
-        if (tmdbId == null) return@LaunchedEffect
-        runCatching { app.api.discoverDetail("tv", tmdbId) }
-            .onSuccess { d ->
-                providerSeasons = d.seasons
-                tvdbSeasons = d.seasonCount.takeIf { it > 0 }?.also { seasonCounts.put(series.id, it) }
-                seasonEpisodes = d.seasons.associate { it.number to it.episodes }
-            }
-    }
-    LaunchedEffect(providerSeasons, state.seasons) {
+    // Which of its seasons the library lacks is worked out from what is on hand.
+    val extraSeasons = remember(ofProvider, state.seasons) {
         val have = state.seasons.mapNotNull { it.indexAired }.toSet()
-        extraSeasons = providerSeasons.filter { it.number !in have && it.number != 0 }
+        ofProvider?.seasons.orEmpty().filter { it.number !in have && it.number != 0 }
     }
     // Null while the season list is still being read: the row shows a placeholder, never a
     // name that is replaced a moment later.
@@ -195,6 +194,12 @@ fun PhoneSeries(
         ?: playable.firstOrNull()
     val label = seriesPlayLabel(state, next)
     val listState = rememberLazyListState()
+    val logo = titleLogo(app.api, series)
+    remember(logo) { tv.roxy.tv.ui.PageClock.names(seriesId, "logo", logo) }
+    tv.roxy.tv.ui.PageMarks(
+        seriesId, "words" to !titleInfoPending(series, state.loading), "seasons" to (seasonName != null && (ofProvider != null || providerAnswered)), "play" to (label != null),
+        "episodes" to (state.episodes.isNotEmpty() && !state.episodesLoading),
+    )
 
     TitlePageScaffold(
         item = series, api = app.api, listState = listState, onBack = onBack,
@@ -210,10 +215,11 @@ fun PhoneSeries(
         // Two tabs. The franchise's films and the OVAs are entries in the season list, in
         // release order (GET /v1/items/{id}/sections), not a page of their own.
         val tabs = listOf("Episodes", "More like this")
-        // "More like this": TMDB's recommendations, fetched the first time the tab is opened.
+        // "More like this": TMDB's recommendations, with the page or fetched the first time the tab is opened.
         var moreLike by rememberSaveable(seriesId) { mutableStateOf(false) }
-        var similar by remember(seriesId) { mutableStateOf<List<DiscoverItem>?>(null) }
-        LaunchedEffect(moreLike, series.id) { if (moreLike && similar == null) similar = runCatching { app.api.similar(series.id) }.getOrDefault(emptyList()) }
+        var askedSimilar by remember(seriesId) { mutableStateOf<List<DiscoverItem>?>(null) }
+        val similar = state.similar ?: askedSimilar
+        LaunchedEffect(moreLike, series.id, similar == null) { if (moreLike && similar == null) askedSimilar = runCatching { app.api.similar(series.id) }.getOrDefault(emptyList()) }
         val selectedTab = if (moreLike) 1 else 0
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
             item(key = "banner") { TitleBanner(series, app.api, listState) }

@@ -93,7 +93,7 @@ import tv.roxy.tv.ui.detail.MovieViewModel
 import tv.roxy.tv.ui.extraKind
 import tv.roxy.tv.ui.filmLeft
 import tv.roxy.tv.ui.filmLength
-import tv.roxy.tv.ui.filmPages
+import tv.roxy.tv.ui.pages
 import tv.roxy.tv.ui.filmPicture
 import tv.roxy.tv.ui.filmPlayLabel
 import tv.roxy.tv.ui.filmYear
@@ -131,7 +131,7 @@ private val FilmLogoHeight = 118.dp
 private fun filmPictureUrl(api: RoxyApi, movie: Item, widthPx: Int) = api.imageUrl(movie, "backdrop", widthPx) ?: api.imageUrl(movie, "thumb", widthPx)
 private fun alikePoster(api: RoxyApi, a: Alike, widthPx: Int) = a.item?.let { api.imageUrl(it, "poster", widthPx) } ?: tmdbSized(a.found?.poster, widthPx)
 
-/** The pictures [TvFilmPage] opens with, as it asks for them ([FilmPages] fetches them before it does). */
+/** The pictures [TvFilmPage] opens with, as it asks for them ([tv.roxy.tv.ui.PagesAhead] fetches them before it does). */
 internal fun tvFilmPictures(api: RoxyApi, movie: Item, density: Density): List<PictureAsk> = with(density) {
     val width = FilmPictureWidth.roundToPx()
     listOfNotNull(
@@ -156,7 +156,7 @@ private const val ABOUT = "about/all"
 fun TvMovie(movieId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, app.filmPages, initial = app.items[movieId]) }
+    val vm: MovieViewModel = viewModel(key = "movie:$movieId") { MovieViewModel(app.api, movieId, app.pages, initial = app.items[movieId]) }
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -175,7 +175,7 @@ fun TvMovie(movieId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit
     fun open(t: Item) = if (t.isMovie) onOpenMovie(t) else onOpenSeries(t)
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { open(t) }) }
 
-    tv.roxy.tv.ui.FilmMarks(movieId, words = movie.overview != null || !state.loading, cast = state.sides.detailsKnown, row = state.sides.alike != null)
+    tv.roxy.tv.ui.PageMarks(movieId, "words" to (movie.overview != null || !state.loading), "cast" to state.sides.detailsKnown, "row" to (state.sides.alike != null))
     TvFilmPage(
         movie, app.api, sides = state.sides,
         onPlay = { play(movie) }, onStartOver = { play(movie, fromStart = true) },
@@ -422,12 +422,12 @@ private fun FilmRow(
 private fun AlikeCard(a: Alike, api: RoxyApi, modifier: Modifier, onFocused: () -> Unit, onOpen: (Alike) -> Unit, onHold: (Item) -> Unit) {
     val item = a.item
     val found = a.found
-    // (A film the library has is read while the remote stands on it, whichever card it has.)
-    val pages = filmPages()
+    // (Its page is read while the remote stands on it, whichever card it has.)
+    val pages = pages()
     if (item != null) PosterCard(item, api, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = { onOpen(a) }, modifier = modifier, onFocused = onFocused, onLongClick = { onHold(item) })
     else if (found != null) UrlPosterCard(
         title = found.title, url = found.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = modifier,
-        onFocused = { pages?.rest(a.here); onFocused() },
+        onFocused = { pages?.ahead?.rest(pages.of(a)); onFocused() },
         note = if (found.inLibrary) null else "Not in library", onClick = { onOpen(a) },
     )
 }

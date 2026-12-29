@@ -82,7 +82,8 @@ import tv.roxy.tv.ui.theme.ShowsColors
 fun PhoneDetails(itemId: String, fallbackTitle: String, onBack: () -> Unit, onOpenPerson: (CastMember) -> Unit = {}, discover: Pair<String, Int>? = null) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    var details by remember { mutableStateOf<ItemDetails?>(null) }
+    // The title's page had it with it: shown at once, and read again behind.
+    var details by remember(itemId, discover) { mutableStateOf(app.pages.rememberedDetails(itemId, discover)) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(itemId, discover) {
         // A Discover title (type, TMDB id) may not be in the library; the server fills the

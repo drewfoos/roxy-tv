@@ -60,6 +60,7 @@ import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicGenre
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.TracksQuery
+import tv.roxy.tv.ui.readsAlbum
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
@@ -341,7 +342,7 @@ private fun AlbumsGrid(reader: ListReader<MusicAlbum>, bottomInset: Dp, onOpen: 
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             items(albums, key = { it.id }, contentType = { "album" }) { a ->
-                SquareTile(a.title, listOfNotNull(a.artist.takeIf { it.isNotEmpty() }, a.year?.toString()).joinToString("  ·  "), width, onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
+                SquareTile(a.title, listOfNotNull(a.artist.takeIf { it.isNotEmpty() }, a.year?.toString()).joinToString("  ·  "), width, modifier = Modifier.readsAlbum(a.id), onClick = { onOpen(a) }) { Cover(a.art, a.title, it) }
             }
         }
     }

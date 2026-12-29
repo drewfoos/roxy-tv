@@ -15,6 +15,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -116,11 +117,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
-import tv.roxy.tv.api.DiscoverDetail
 import tv.roxy.tv.api.DiscoverItem
 import tv.roxy.tv.api.DiscoverRow
 import tv.roxy.tv.api.DiscoverSeason
 import tv.roxy.tv.api.RoxyApi
+import tv.roxy.tv.api.tmdbSized
+import tv.roxy.tv.ui.components.widthPx
+import tv.roxy.tv.ui.pages
+import tv.roxy.tv.ui.readsAhead
+import tv.roxy.tv.ui.rememberTitle
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
 
@@ -428,12 +433,13 @@ private fun DiscoverCard(item: DiscoverItem, modifier: Modifier = Modifier, onCl
     val moving = dl != null && dl.isMoving
     var showDownloads by remember { mutableStateOf(false) }
     Column(modifier = modifier) {
-        Box(
-            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh)
+        BoxWithConstraints(
+            // (Discover's own page of it, also where the library has the title.)
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh).readsAhead(pages()?.of(item, library = false))
                 // Long-press (the phone's hover) lists what is downloading, episode by episode.
                 .combinedClickable(onClick = onClick, onLongClick = if (moving) ({ showDownloads = true }) else null),
         ) {
-            if (item.poster != null) AsyncImage(model = item.poster, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (item.poster != null) AsyncImage(model = tmdbSized(item.poster, widthPx(maxWidth)), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             else Text(item.title, color = RoxyColors.muted, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(6.dp))
             // The corner says it all: a downloading title its episodes and progress (tap for
             // the list), a requested one its state ("Searching", "Not out yet", "Failed"),
@@ -498,23 +504,13 @@ fun PhoneDiscoverDetail(
 ) {
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
-    var detail by remember { mutableStateOf<DiscoverDetail?>(null) }
-    // An anime series' films, placed among its seasons by the server (which also says which
-    // of them the Request button brings). Asked for apart from the page: the first look
-    // reads AniList and can take a while. Asked again after each action here.
-    var films by remember(type, tmdbId) { mutableStateOf<tv.roxy.tv.api.DiscoverFilms?>(null) }
-    var filmsTick by remember { mutableStateOf(0) }
-    val wantsFilms = type == "tv" && detail?.isAnime == true
-    // Answered: the look came back (with films, with none, or failed), or took too long.
-    var filmsAnswered by remember(type, tmdbId) { mutableStateOf(false) }
-    LaunchedEffect(type, tmdbId, wantsFilms, filmsTick, detail?.request?.status) {
-        if (wantsFilms) {
-            tv.roxy.tv.ui.lookForFilms({ Timber.w(it, "discover films") }) { app.api.discoverFilms(tmdbId) }?.let { films = it }
-            filmsAnswered = true
-        }
-    }
-    LaunchedEffect(type, tmdbId, wantsFilms) { if (wantsFilms) { kotlinx.coroutines.delay(tv.roxy.tv.ui.FilmsWaitMs); filmsAnswered = true } }
-    val filmsPending = tv.roxy.tv.ui.filmsPending(wantsFilms, filmsAnswered)
+    // A film has no seasons: its page carries what "More details" would (cast, studio,
+    // dates, keywords, links) instead of a link to it.
+    val title = rememberTitle(app, type, tmdbId, withDetails = true)
+    title.Rest { Timber.w(it, "discover title") }
+    val detail = title.detail
+    val films = title.films
+    val filmsPending = title.filmsPending
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var setupPrompt by remember { mutableStateOf(false) }
@@ -527,18 +523,12 @@ fun PhoneDiscoverDetail(
     LaunchedEffect(requestError) { if (requestError != null) { delay(12_000); requestError = null } }
     fun failed(t: Throwable) { Timber.w(t, "discover action"); requestError = t.message ?: "Something went wrong" }
 
-    suspend fun reload() {
-        runCatching { app.api.discoverDetail(type, tmdbId) }
-            .onSuccess { detail = it; error = null }
-            .onFailure { t -> Timber.w(t, "discover detail"); error = tv.roxy.tv.data.friendlyError(t, "this title") }
+    fun answered(t: Throwable?) {
+        if (t != null) Timber.w(t, "discover detail")
+        error = t?.let { tv.roxy.tv.data.friendlyError(it, "this title") }
     }
-    // A movie has no seasons: its page carries what "More details" would (cast, studio,
-    // dates, keywords, links) instead of a link to it.
-    var movieDetails by remember { mutableStateOf<tv.roxy.tv.api.ItemDetails?>(null) }
-    LaunchedEffect(type, tmdbId) {
-        if (type == "movie") movieDetails = runCatching { app.api.discoverMoreDetails(type, tmdbId) }.onFailure { Timber.w(it, "movie details") }.getOrNull()
-    }
-    LaunchedEffect(type, tmdbId) { reload() }
+    suspend fun reload() = answered(title.load())
+    LaunchedEffect(title) { answered(title.open()) }
     // Poll while a request is in flight. Keyed on the request, so one sent from this page
     // starts it: fast while something moves, 10 s until the tracker first reports, slow
     // while it waits (approval, pending, not found, not aired). Stops once it is downloaded.
@@ -557,14 +547,14 @@ fun PhoneDiscoverDetail(
     // withFilms: the page's main button also asks for the films the server put on it; a
     // season's own button never does.
     fun requestSeasons(seasons: List<Int>, withFilms: List<Int> = emptyList()) {
-        val cur = detail ?: return
+        val cur = title.detail ?: return
         if (!cur.requestsEnabled) { setupPrompt = true; return }
         if (busy) return
         busy = true
         requestError = null
         scope.launch {
             runCatching { app.api.discoverRequest(cur.type, cur.tmdbId, seasons, films = withFilms) }.onFailure(::failed)
-            reload(); filmsTick++; busy = false
+            reload(); title.lookAgain(); busy = false
         }
     }
     fun requestFilm(f: tv.roxy.tv.api.DiscoverFilm) {
@@ -574,10 +564,10 @@ fun PhoneDiscoverDetail(
         requestError = null
         scope.launch {
             runCatching { app.api.discoverRequest("movie", id) }.onFailure(::failed)
-            filmsTick++; busy = false
+            title.lookAgain(); busy = false
         }
     }
-    val mainFilms = if (wantsFilms) buttonFilms(films) else emptyList()
+    val mainFilms = if (title.wantsFilms) buttonFilms(films) else emptyList()
 
     val d = detail
     if (d == null) {
@@ -588,6 +578,10 @@ fun PhoneDiscoverDetail(
         else DetailSkeleton(onBack)
         return
     }
+
+    val clockId = "$type:$tmdbId"
+    remember(d.logo) { tv.roxy.tv.ui.PageClock.names(clockId, "logo", d.logo) }
+    tv.roxy.tv.ui.PageMarks(clockId, "words" to true, "more" to (title.detailsAnswered && !filmsPending))
 
     // The download card (with its own notice line) shows for a sent request still on its way.
     val cardShown = d.download.let { dl -> dl != null && d.request?.status == "sent" && !(d.inLibrary && dl.state == "complete") }
@@ -605,7 +599,7 @@ fun PhoneDiscoverDetail(
         LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 120.dp)) {
             // TMDB's art: its vertical banner the server keeps (PhoneBanner), else TMDB's
             // backdrop; nothing is saved, and there is no art picker here.
-            item(key = "banner") { TitleBannerArt(d.title, listState) { w, h -> PhoneBanner.ofDiscover(app.api, d, w, h) } }
+            item(key = "banner") { TitleBannerArt(d.title, listState) { w, h -> PhoneBanner.ofDiscover(app.api, d, w, h).also { tv.roxy.tv.ui.PageClock.names(clockId, "picture", it) } } }
             item(key = "info") {
                 TitleLogoColumn(logo = d.logo, title = d.title) {
                     FactsLine(
@@ -736,7 +730,7 @@ fun PhoneDiscoverDetail(
             // page while it fades, and showed through the synopsis on a film's page.
             if (d.isMovie) item(key = "details") {
                 Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.background)) {
-                    val m = movieDetails
+                    val m = title.details
                     if (m != null) DetailsSections(m, onOpenPerson = onOpenPerson, showTagline = false) // the tagline is under the title already
                     else Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         BoneLine(width = 120.dp, height = 16.dp); repeat(4) { BoneLine(width = 300.dp, height = 12.dp) }
@@ -803,7 +797,7 @@ fun PhoneDiscoverDetail(
                             requestError = null
                             scope.launch {
                                 runCatching { app.api.discoverRequest(d.type, d.tmdbId, films = mainFilms) }.onFailure(::failed)
-                                reload(); filmsTick++; busy = false
+                                reload(); title.lookAgain(); busy = false
                             }
                         },
                     )

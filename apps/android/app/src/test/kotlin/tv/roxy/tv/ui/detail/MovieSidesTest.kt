@@ -25,7 +25,7 @@ import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.data.ItemCache
 import tv.roxy.tv.data.Prefs
 import tv.roxy.tv.data.Session
-import tv.roxy.tv.ui.FilmPages
+import tv.roxy.tv.ui.Pages
 
 /**
  * What is read beside a film. From a server of today all of it comes in one answer, and what
@@ -60,7 +60,7 @@ class MovieSidesTest {
     // laid into what the last one left. On threads of their own (Unconfined) one of them was
     // lost in a third of the rounds, which is the test's doing and not the page's.
     private val main = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private val pages by lazy { FilmPages(api, ItemCache(), CoroutineScope(SupervisorJob() + main.asCoroutineDispatcher())) }
+    private val pages by lazy { Pages(api, ItemCache(), CoroutineScope(SupervisorJob() + main.asCoroutineDispatcher())) }
     private fun page() = MovieViewModel(api, "m1", pages)
 
     @Before fun start() {

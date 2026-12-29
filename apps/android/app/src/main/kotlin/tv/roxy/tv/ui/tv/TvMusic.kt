@@ -89,6 +89,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import tv.roxy.tv.RoxyApp
+import tv.roxy.tv.api.AlbumDetail
 import tv.roxy.tv.api.AlbumsQuery
 import tv.roxy.tv.api.DiscoverCard
 import tv.roxy.tv.api.DiscoverGet
@@ -554,8 +555,8 @@ internal fun TvMusicLibraryBody(
     val shelfList = rememberLazyListState()
     val grid = rememberLazyGridState()
     val foundGrid = rememberLazyGridState()
-    val lastTile = remember { arrayOfNulls<String>(1) }
-    val lastFound = remember { arrayOfNulls<String>(1) }
+    val lastTile = remember { arrayOf(memory.key?.takeIf { it.startsWith("tiles/") }) }
+    val lastFound = remember { arrayOf(memory.key?.takeIf { it.startsWith("found/") && it != "found/field" }) }
     // Which shelf the grid shows: kept with the page, so the shelf come back to (from an album, from what plays) is where it was left.
     val gridShows = rememberSaveable { mutableStateOf<String?>(selected) }
     val toShelf = { memory.requester("shelf/$selected") }
@@ -665,7 +666,9 @@ private fun TvTileGrid(
     // the shelf changed in, it took that frame 50-111 ms on the TV (4-8 ms a tile), and the page was 14% janky while
     // the remote walked the shelves (six-area audit, tv-jank.md). A grid that only changes (a suggestion that goes, a
     // get's state) is drawn whole at once.
-    var filled by remember { mutableIntStateOf(TILES_A_FRAME) }
+    // (One come back to is there whole down to the tile it was left on, or the remote found no tile there and went to the
+    // list at the side; and scrolled down, all of it: a grid of two tiles has nowhere to be scrolled to, and began anew.)
+    var filled by remember { mutableIntStateOf(if (state.firstVisibleItemIndex > 0) tiles.size else maxOf(TILES_A_FRAME, tiles.indexOfFirst { "$key/${it.key}" == memory.key } + 1)) }
     LaunchedEffect(tiles) {
         if (shown === tiles) return@LaunchedEffect
         val going = focused[0]
@@ -688,6 +691,7 @@ private fun TvTileGrid(
         PageMessage(empty)
         return
     }
+    val pages = tv.roxy.tv.ui.pages()
     val plays = now.track?.id
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns), state = state,
@@ -699,7 +703,9 @@ private fun TvTileGrid(
                 tile, playing = tile.track != null && tile.track.id == plays,
                 onClick = { pressTile(shown, tile, now, hands) }, onLongClick = if (tile.track != null || tile.card != null) ({ holdTile(tile, hands) }) else null,
                 modifier = Modifier.focusKey(memory, "$key/${tile.key}")
-                    .onFocusChanged { if (it.isFocused) { lastTile[0] = "$key/${tile.key}"; focused[0] = tile.key } else if (focused[0] == tile.key) focused[0] = null }
+                    .onFocusChanged {
+                        if (it.isFocused) { lastTile[0] = "$key/${tile.key}"; focused[0] = tile.key; pages?.ahead?.rest(pages.at(tile.open)) } else if (focused[0] == tile.key) focused[0] = null
+                    }
                     .then(if (leftTarget != null && i % columns == 0) Modifier.focusProperties { left = leftTarget() } else Modifier)
                     .then(if (upTarget != null && i < columns) Modifier.focusProperties { up = upTarget() } else Modifier),
             )
@@ -725,11 +731,14 @@ class TvSongs(
 private fun says(vararg parts: String?): String = parts.filter { !it.isNullOrEmpty() }.joinToString("  ·  ")
 private fun lengthOf(tracks: List<MusicTrack>): String = clock(tracks.sumOf { it.measuredMs ?: it.durationMs })
 
+private fun songsOf(d: AlbumDetail) = TvSongs(
+    d.album.title, says(d.album.artist, d.album.year?.toString(), plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks,
+    art = d.album.art, from = PlayedFrom.album(d.album.id), heart = HeartOf("album", d.album.id, d.album.favorite),
+)
+
 /** Reads what [route] names. Null: a route that is no thing made of songs. */
 suspend fun readSongs(route: Route, music: MusicBrowse): TvSongs? = when (route) {
-    is Route.MusicAlbum -> music.album(route.id).let { d ->
-        TvSongs(d.album.title, says(d.album.artist, d.album.year?.toString(), plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks, art = d.album.art, from = PlayedFrom.album(d.album.id), heart = HeartOf("album", d.album.id, d.album.favorite))
-    }
+    is Route.MusicAlbum -> songsOf(music.album(route.id))
     is Route.MusicArtist -> music.artist(route.id).let { d ->
         TvSongs(d.artist.name, says(plural(d.tracks.size, "song"), lengthOf(d.tracks)), d.tracks, art = d.artist.art, round = true, from = PlayedFrom.artist(d.artist.id), heart = HeartOf("artist", d.artist.id, d.artist.favorite))
     }
@@ -749,11 +758,13 @@ fun TvMusicSongs(route: Route, now: NowPlaying, hands: TvMusicHands) {
     remember(owner) { ShelfCache.of(owner) }
     // Come back to (from what plays, which a song chosen here opened): the page as it was
     // read, at once, with the row it was left on; it is read again behind that.
-    var state by remember(route, owner) { mutableStateOf<Shown<TvSongs>>(ShelfCache.pages[route]?.let { Shown.Ready(it) } ?: Shown.Reading) }
+    // (An album the remote rested on before it was opened has been read by then: Pages.)
+    var state by remember(route, owner) { mutableStateOf<Shown<TvSongs>>((ShelfCache.pages[route] ?: (route as? Route.MusicAlbum)?.let { app.pages.rememberedAlbum(it.id) }?.let(::songsOf))?.let { Shown.Ready(it) } ?: Shown.Reading) }
     var asked by remember(route) { mutableStateOf(0) }
     LaunchedEffect(route, asked, owner) {
         val next = try {
-            readSongs(route, app.api.music)?.let { Shown.Ready(it) } ?: Shown.Failed("This page is not there.")
+            val read = if (route is Route.MusicAlbum) app.pages.ahead.read(app.pages.album(route.id), first = asked == 0)?.let(::songsOf) else readSongs(route, app.api.music)
+            read?.let { Shown.Ready(it) } ?: Shown.Failed("This page is not there.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -766,7 +777,14 @@ fun TvMusicSongs(route: Route, now: NowPlaying, hands: TvMusicHands) {
     when (val s = state) {
         Shown.Reading -> PageMessage("Reading…", modifier = Modifier.padding(top = 60.dp))
         is Shown.Failed -> tv.roxy.tv.ui.components.TvPageError(s.message, onRetry = { state = Shown.Reading; asked++ })
-        is Shown.Ready -> TvMusicSongsBody(s.data, now, hands)
+        is Shown.Ready -> {
+            if (route is Route.MusicAlbum) {
+                val cover = tv.roxy.tv.ui.phone.music.artAddress(s.data.art, tv.roxy.tv.ui.components.widthPx(AlbumCoverSize))
+                remember(cover) { tv.roxy.tv.ui.PageClock.cover(cover) }
+                tv.roxy.tv.ui.PageMarks(route.id, "songs" to true)
+            }
+            TvMusicSongsBody(s.data, now, hands)
+        }
     }
 }
 
@@ -793,7 +811,7 @@ fun TvMusicSongsBody(songs: TvSongs, now: NowPlaying, hands: TvMusicHands) {
     Row(modifier = Modifier.fillMaxSize().padding(top = 44.dp)) {
         Column(modifier = Modifier.width(360.dp).fillMaxHeight().padding(start = 64.dp, end = 28.dp)) {
             val shape = if (songs.round) CircleShape else RoundedCornerShape(8.dp)
-            if (songs.arts.isNotEmpty()) Collage(songs.arts, songs.title, 190.dp, shape = shape) else Cover(songs.art, songs.title, 190.dp, shape = shape)
+            if (songs.arts.isNotEmpty()) Collage(songs.arts, songs.title, AlbumCoverSize, shape = shape) else Cover(songs.art, songs.title, AlbumCoverSize, shape = shape)
             Text(songs.title, color = RoxyColors.onBackground, fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 16.dp))
             Text(songs.line, color = RoxyColors.muted, fontSize = 15.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
             if (songs.tracks.isNotEmpty()) {

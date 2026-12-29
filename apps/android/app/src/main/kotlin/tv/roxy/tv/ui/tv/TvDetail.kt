@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -111,7 +112,7 @@ import tv.roxy.tv.ui.components.retryEachFrame
  */
 
 /** The key-art block above the tab strip. */
-private val TopBlockHeight = 452.dp
+internal val TopBlockHeight = 452.dp
 /** Text and actions start here (no rail on a title page). */
 private val PageStart = 40.dp
 /** The actions and the season picker share this width. */
@@ -119,7 +120,6 @@ private val ActionWidth = 339.dp
 private val SeasonPickerWidth = 305.dp
 /** The episode list's left edge: right of the season column. */
 private val EpisodeListStart = 385.dp
-private val EpisodeThumbWidth = 192.dp
 
 /**
  * The height the content keeps while it sits under the art, off screen: enough for its first
@@ -138,7 +138,7 @@ private class TitleAction(val key: String, val label: String?, val icon: ImageVe
 fun TvSeries(seriesId: String, fallbackTitle: String, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
-    val vm: SeriesViewModel = viewModel(key = "series:$seriesId") { SeriesViewModel(app.api, seriesId, initial = app.items[seriesId], profile = app.prefs.session.value.profileId) }
+    val vm: SeriesViewModel = viewModel(key = "series:$seriesId") { SeriesViewModel(app.api, seriesId, initial = app.items[seriesId], profile = app.prefs.session.value.profileId, pages = app.pages) }
     val state by vm.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -170,20 +170,24 @@ fun TvSeries(seriesId: String, fallbackTitle: String, onOpenSeries: (Item) -> Un
     )
     var tab by rememberSaveable(seriesId) { mutableStateOf(0) }
     val tabs = titleTabs("Episodes", extras = state.extras.isNotEmpty())
+    tv.roxy.tv.ui.PageMarks(
+        seriesId, "words" to (series.overview != null || !state.loading), "play" to (playLabel != null), "episodes" to (state.episodes.isNotEmpty() && !state.episodesLoading),
+    )
     TitlePage(title = series, play = next, api = app.api, actions = actions, tabs = tabs, tab = tab.coerceIn(0, tabs.lastIndex), onTab = { tab = it }) { first ->
         when (tabs[tab.coerceIn(0, tabs.lastIndex)]) {
             "Episodes" -> EpisodesTab(
+                pageId = seriesId,
                 seasons = state.seasons, selected = state.selectedSeason, onSelectSeason = vm::selectSeason,
                 episodes = state.episodes, loading = state.episodesLoading, api = app.api, onPlay = ::play, first = first,
                 onPlayFromStart = { ep -> scope.launch { playItem(context, ep, fromStart = true).onFailure { Timber.w(it, "play failed") } } },
                 // A group of specials numbers by place, a film's row not at all (rowNumbersFor).
-                sectionCounts = state.sectionCounts, sectionLabels = state.sectionLabels,
+                sectionCounts = state.sectionCounts, seasonCounts = state.seasonCounts, sectionLabels = state.sectionLabels,
                 incompleteOf = state.episodesExpected.takeIf { state.episodesIncomplete }, error = state.episodesError, onRetry = vm::retryEpisodes,
                 code = { ep -> if (!ep.isEpisode) "" else if (state.rowNumbers.containsKey(ep.id)) state.rowNumbers[ep.id]?.let { "E$it" } ?: "" else episodeShort(ep) },
             )
-            "Details" -> DetailsTab(series, app.api, first)
+            "Details" -> DetailsTab(series, app.api, first, state.details)
             "Extras" -> ExtrasTab(state.extras, app.api, first)
-            else -> MoreLikeThisTab(series, app.api, related = state.related.mapNotNull { if (it.inLibrary) it.item else null }, onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, onOpenDiscover = onOpenDiscover, first = first)
+            else -> MoreLikeThisTab(series, app.api, state.similar, related = state.related.mapNotNull { if (it.inLibrary) it.item else null }, onOpenSeries = onOpenSeries, onOpenMovie = onOpenMovie, onOpenDiscover = onOpenDiscover, first = first)
         }
     }
 }
@@ -244,7 +248,6 @@ private fun watchlistAction(app: RoxyApp, item: Item, scope: kotlinx.coroutines.
 @Composable
 private fun TitlePage(
     title: Item, play: Item?, api: RoxyApi, actions: List<TitleAction>, tabs: List<String>, tab: Int, onTab: (Int) -> Unit,
-    backdropUrl: String? = null, logoUrl: String? = null,
     content: @Composable (first: FocusRequester) -> Unit,
 ) {
     val memory = rememberFocusMemory()
@@ -288,7 +291,7 @@ private fun TitlePage(
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(topHeight).clipToBounds().focusProperties { canFocus = !folded }) {
             Box(modifier = Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(TopBlockHeight)) {
-                val art = backdropUrl ?: api.imageUrl(title, "backdrop", widthPx(960.dp)) ?: play?.let { api.imageUrl(it, "thumb", widthPx(960.dp)) }
+                val art = seriesArt(api, title, widthPx(SeriesArtWidth)) ?: play?.let { api.imageUrl(it, "thumb", widthPx(SeriesArtWidth)) }
                 RoxyImage(art, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
                 // Scrims sized to the strips they tint (the copy's column, bottom 40 %), not the
                 // whole block; the left one stays near-solid under the text so the facts and
@@ -296,9 +299,10 @@ private fun TitlePage(
                 Box(modifier = Modifier.fillMaxWidth(0.62f).fillMaxHeight().background(Brush.horizontalGradient(0f to RoxyColors.background.copy(alpha = 0.97f), 0.55f to RoxyColors.background.copy(alpha = 0.85f), 1f to Color.Transparent)))
                 Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.4f).align(Alignment.BottomCenter).background(Brush.verticalGradient(0f to Color.Transparent, 1f to RoxyColors.background)))
                 Column(modifier = Modifier.padding(start = PageStart, top = 45.dp)) {
-                    Box(modifier = Modifier.height(125.dp).widthIn(max = 480.dp), contentAlignment = Alignment.BottomStart) {
-                        val logo = logoUrl ?: api.imageUrl(title, "logo", widthPx(480.dp))
-                        if (logo != null) AsyncImage(model = logo, contentDescription = title.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(240.dp).heightIn(max = 125.dp))
+                    Box(modifier = Modifier.height(SeriesLogoHeight).widthIn(max = 480.dp), contentAlignment = Alignment.BottomStart) {
+                        val logo = seriesLogo(api, title, LocalDensity.current)
+                        remember(logo) { tv.roxy.tv.ui.PageClock.names(title.id, "logo", logo) }
+                        if (logo != null) AsyncImage(model = logo, contentDescription = title.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(SeriesLogoWidth).heightIn(max = SeriesLogoHeight))
                         else Text(title.title, fontSize = 34.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(12.dp))
@@ -362,10 +366,10 @@ private fun TitlePage(
 /**
  * Every season as a row at the left ("Season 1: 11 episodes"), the focused season's
  * episodes at the right; Right from a season goes to its first episode. Counts come
- * from one small request per season, made once the tab opens.
+ * with the page ([seasonCounts]), or from a server without them, one small request per season.
  */
 @Composable
-private fun EpisodesTab(seasons: List<Item>, selected: Int, onSelectSeason: (Int) -> Unit, episodes: List<Item>, loading: Boolean, api: RoxyApi, onPlay: (Item) -> Unit, first: FocusRequester, onPlayFromStart: (Item) -> Unit = {}, code: (Item) -> String = { if (it.isEpisode) episodeShort(it) else "" }, sectionCounts: Map<String, Int> = emptyMap(), sectionLabels: Map<String, String> = emptyMap(), incompleteOf: Int? = null, error: String? = null, onRetry: () -> Unit = {}) {
+private fun EpisodesTab(pageId: String, seasons: List<Item>, selected: Int, onSelectSeason: (Int) -> Unit, episodes: List<Item>, loading: Boolean, api: RoxyApi, onPlay: (Item) -> Unit, first: FocusRequester, onPlayFromStart: (Item) -> Unit = {}, code: (Item) -> String = { if (it.isEpisode) episodeShort(it) else "" }, sectionCounts: Map<String, Int> = emptyMap(), seasonCounts: Map<String, Int> = emptyMap(), sectionLabels: Map<String, String> = emptyMap(), incompleteOf: Int? = null, error: String? = null, onRetry: () -> Unit = {}) {
     val firstEpisode = remember { FocusRequester() }
     var menuFor by remember { mutableStateOf<Item?>(null) }
     menuFor?.let { ep ->
@@ -375,16 +379,19 @@ private fun EpisodesTab(seasons: List<Item>, selected: Int, onSelectSeason: (Int
     // Keyed by the season ids: a reload brings new Item objects (fresh watch state) for the
     // same seasons, and counting them again cost one request per season every time.
     val seasonIds = remember(seasons) { seasons.joinToString(",") { it.id } }
-    var counts by remember(seasonIds) { mutableStateOf<Map<String, Int>>(emptyMap()) }
-    LaunchedEffect(seasonIds) {
+    var asked by remember(seasonIds) { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val counts = seasonCounts.ifEmpty { asked }
+    LaunchedEffect(seasonIds, seasonCounts.isEmpty()) {
+        if (seasonCounts.isNotEmpty()) return@LaunchedEffect
         for (s in seasons) {
             // An entry of the season list that is not a season (a group of specials, a film):
             // its count came with the list; asking for its "season's" episodes said 0.
             if (s.id in sectionCounts) continue
             val n = runCatching { api.items(type = "episode", parent = s.id, limit = 1).total }.getOrNull() ?: continue
-            counts = counts + (s.id to n)
+            asked = asked + (s.id to n)
         }
     }
+    tv.roxy.tv.ui.PageMarks(pageId, "seasons" to (!loading && seasons.withIndex().all { (i, s) -> i == selected || s.id in counts || s.id in sectionCounts }))
     Row(modifier = Modifier.fillMaxSize().padding(top = 27.dp)) {
         Column(modifier = Modifier.width(EpisodeListStart).padding(start = PageStart, end = EpisodeListStart - PageStart - SeasonPickerWidth)) {
             if (seasons.isEmpty()) {
@@ -462,9 +469,6 @@ private fun EpisodeRowsSkeleton() {
 @Composable
 private fun EpisodeRow(ep: Item, api: RoxyApi, index: Int, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null, code: String = if (ep.isEpisode) episodeShort(ep) else "") {
     val placeholder = !ep.isPlayable
-    // An episode's still; an extra's frame (its "thumb", made on request) before any
-    // backdrop; a film's backdrop. Extras asked for a backdrop only and showed none.
-    val imageType = if (ep.isEpisode || ep.images["thumb"] != null) "thumb" else "backdrop"
     val name = if (code.isEmpty()) ep.title else "$code - ${ep.title}"
     val audio = audioBadge(ep) ?: ep.availability?.takeIf { placeholder }?.replaceFirstChar { it.uppercase() }
     TvCard(onClick = onClick, onLongClick = onLongClick, modifier = modifier.alpha(if (placeholder) 0.5f else 1f)) {
@@ -472,7 +476,7 @@ private fun EpisodeRow(ep: Item, api: RoxyApi, index: Int, onClick: () -> Unit, 
             Box(modifier = Modifier.width(EpisodeThumbWidth).aspectRatio(16f / 9f)) {
                 // Watched, as on the phone: the still dimmed, a replay arrow, "Watched" in the corner.
                 val watched = ep.isWatched
-                RoxyImage(api.imageUrl(ep, imageType, widthPx(EpisodeThumbWidth)), code.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f))
+                RoxyImage(episodeStill(api, ep, widthPx(EpisodeThumbWidth)), code.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f))
                 if (watched) {
                     ReplayBadge(size = 44.dp, modifier = Modifier.align(Alignment.Center))
                     MinutesBadge("Watched", modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 3.dp))
@@ -504,11 +508,12 @@ private object TabCache {
 
 /** Facts about the title: the full synopsis, genres, year, studio, status, audio, cast. Focusable so it can be scrolled up to. */
 @Composable
-private fun DetailsTab(item: Item, api: RoxyApi, first: FocusRequester, loadDetails: suspend () -> ItemDetails? = { api.itemDetails(item.id) }) {
-    var details by remember(item.id) { mutableStateOf(TabCache.get("details/${item.id}") as? ItemDetails) }
-    LaunchedEffect(item.id) {
+private fun DetailsTab(item: Item, api: RoxyApi, first: FocusRequester, /** As they came with the page; null: asked for here. */ known: ItemDetails?) {
+    var read by remember(item.id) { mutableStateOf(TabCache.get("details/${item.id}") as? ItemDetails) }
+    val details = known ?: read
+    LaunchedEffect(item.id, known == null) {
         if (details != null) return@LaunchedEffect
-        details = runCatching { loadDetails() }.getOrNull()?.also { TabCache.put("details/${item.id}", it) }
+        read = runCatching { api.itemDetails(item.id) }.getOrNull()?.also { TabCache.put("details/${item.id}", it) }
     }
     val facts = buildList {
         item.genres.takeIf { it.isNotEmpty() }?.let { add("Genres" to it.joinToString(", ")) }
@@ -542,15 +547,17 @@ private fun DetailsTab(item: Item, api: RoxyApi, first: FocusRequester, loadDeta
  * Discover page (synopsis, facts, a request).
  */
 @Composable
-private fun MoreLikeThisTab(item: Item, api: RoxyApi, related: List<Item>, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit, first: FocusRequester) {
+private fun MoreLikeThisTab(item: Item, api: RoxyApi, /** As it came with the page; null: asked for here. */ known: List<DiscoverItem>?, related: List<Item>, onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpenDiscover: (type: String, tmdbId: Int) -> Unit, first: FocusRequester) {
     @Suppress("UNCHECKED_CAST")
-    var similar by remember(item.id) { mutableStateOf(TabCache.get("similar/${item.id}") as? List<DiscoverItem>) }
-    LaunchedEffect(item.id) {
+    var read by remember(item.id) { mutableStateOf(TabCache.get("similar/${item.id}") as? List<DiscoverItem>) }
+    val similar = known ?: read
+    LaunchedEffect(item.id, known == null) {
         if (similar != null) return@LaunchedEffect
-        similar = runCatching { api.similar(item.id) }.onSuccess { TabCache.put("similar/${item.id}", it) }.getOrDefault(emptyList())
+        read = runCatching { api.similar(item.id) }.onSuccess { TabCache.put("similar/${item.id}", it) }.getOrDefault(emptyList())
     }
     val cards: List<Any> = related + similar.orEmpty().filter { s -> related.none { it.id == s.libraryItemId } }
     val context = LocalContext.current
+    val pages = tv.roxy.tv.ui.pages()
     var titleMenuFor by remember { mutableStateOf<Item?>(null) } // hold OK on a poster: its menu
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { if (t.isMovie) onOpenMovie(t) else onOpenSeries(t) }) }
     if (similar != null && cards.isEmpty()) { PageMessage("Nothing like this in the library yet."); return }
@@ -565,7 +572,7 @@ private fun MoreLikeThisTab(item: Item, api: RoxyApi, related: List<Item>, onOpe
                 is Item -> PosterCard(c, api, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = { if (c.isMovie) onOpenMovie(c) else onOpenSeries(c) }, modifier = firstMod, onLongClick = { titleMenuFor = c })
                 is DiscoverItem -> UrlPosterCard(
                     title = c.title, url = c.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = firstMod,
-                    note = if (c.inLibrary) null else "Not in library",
+                    note = if (c.inLibrary) null else "Not in library", onFocused = { pages?.ahead?.rest(pages.of(c)) },
                     onClick = {
                         val id = c.libraryItemId
                         if (id != null) { val stub = Item(id = id, type = if (c.type == "movie") "movie" else "series", title = c.title); if (stub.isMovie) onOpenMovie(stub) else onOpenSeries(stub) }

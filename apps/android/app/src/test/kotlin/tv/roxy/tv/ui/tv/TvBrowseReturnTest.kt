@@ -90,6 +90,9 @@ class TvBrowseReturnTest {
         settle()
         compose.onNodeWithTag("rail-Browse").performClick()
         waitFor("the remote is on a category") { on() == "Newly Added" }
+        // (For a moment after the rail closed the remote's place is not remembered: nobody is that quick.)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        settle()
     }
 
     @Test fun theRemoteIsOnTheFilmItOpened() {

@@ -81,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.History
+import tv.roxy.tv.ui.readsAlbum
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.TabHeader
@@ -376,7 +377,7 @@ internal fun MusicSearchBody(
                             if (r.albums.isNotEmpty() && showsKind(only, "albums")) item(key = "albums") {
                                 RowHead("Albums", Icons.Outlined.Album, count = r.albums.size)
                                 LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
-                                    items(r.albums, key = { it.id }) { a -> SquareTile(a.title, a.artist, 106.dp, onClick = { onOpenAlbum(a) }) { Cover(a.art, a.title, it) } }
+                                    items(r.albums, key = { it.id }) { a -> SquareTile(a.title, a.artist, 106.dp, modifier = Modifier.readsAlbum(a.id), onClick = { onOpenAlbum(a) }) { Cover(a.art, a.title, it) } }
                                 }
                             }
                             if (r.artists.isNotEmpty() && showsKind(only, "artists")) item(key = "artists") {

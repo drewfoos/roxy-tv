@@ -61,7 +61,6 @@ import tv.roxy.tv.api.ItemDetails
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.api.tmdbSized
 import tv.roxy.tv.ui.Alike
-import tv.roxy.tv.ui.PictureAsk
 import tv.roxy.tv.ui.castLine
 import tv.roxy.tv.ui.components.ProgressBar
 import tv.roxy.tv.ui.components.widthPx
@@ -72,10 +71,10 @@ import tv.roxy.tv.ui.filmPicture
 import tv.roxy.tv.ui.filmPlayLabel
 import tv.roxy.tv.ui.filmYear
 import tv.roxy.tv.ui.ratingLine
+import tv.roxy.tv.ui.pages
 import tv.roxy.tv.ui.readsAhead
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsColors
-import kotlin.math.roundToInt
 
 /**
  * What stands under a film's banner, in the order Netflix gives it on a phone: the name
@@ -124,16 +123,6 @@ internal fun FilmInfo(
         FilmCredits(details, detailsKnown, onDetails)
         FilmSigns(movie, onDetails)
     }
-}
-
-/** The pictures a film's page opens with on this phone, as it asks for them ([tv.roxy.tv.ui.FilmPages] fetches them at the press that opens it). */
-internal fun phoneFilmPictures(api: RoxyApi, movie: Item, screen: android.util.DisplayMetrics): List<PictureAsk> {
-    val tall = (BannerHeight.value * screen.density).roundToInt()
-    val (w, h) = titleLogoBox(screen)
-    return listOfNotNull(
-        PhoneBanner.of(api, movie, screen.widthPixels, tall)?.let { PictureAsk(it, screen.widthPixels, tall) },
-        api.imageUrl(movie, "logo", w, h)?.let { PictureAsk(it, w, h, fills = false) },
-    )
 }
 
 internal val FilmButtonHeight = 46.dp
@@ -204,7 +193,7 @@ internal fun AlikeRow(row: List<Alike>, api: RoxyApi, onOpen: (Alike) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(AlikeGap)) {
         row.forEach { a ->
             val title = a.item?.title ?: a.found?.title.orEmpty()
-            Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).readsAhead(a.here).clickable(role = Role.Button) { onOpen(a) }) {
+            Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp)).readsAhead(pages()?.of(a)).clickable(role = Role.Button) { onOpen(a) }) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh)) {
                     val url = a.item?.let { api.imageUrl(it, "poster", widthPx(maxWidth)) } ?: tmdbSized(a.found?.poster, widthPx(maxWidth))
                     if (url != null) AsyncImage(model = url, contentDescription = title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

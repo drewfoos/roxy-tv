@@ -73,6 +73,7 @@ import androidx.navigation.toRoute
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.nav.Route
+import tv.roxy.tv.ui.nav.openPage
 import tv.roxy.tv.ui.nav.openTitleUnderPlayer
 import androidx.compose.ui.layout.onSizeChanged
 import tv.roxy.tv.ui.profiles.AvatarCircle
@@ -298,7 +299,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         goToSide(Side.Music)
         val pages = navs.getValue(Side.Music)
         pages.currentBackStackEntryFlow.first()
-        pages.navigate(to) { launchSingleTop = true }
+        pages.openPage(app, to, onTop = true)
         musicGoTo = null
     }
     LaunchedEffect(dock.isOpen) { if (dock.isOpen) { playerOpen = false; sheet.close(); names.close() } }
@@ -325,8 +326,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
 
     // The tapped item goes into the cache first, so the page can paint its header from it
     // while it slides in.
-    fun openSeries(item: Item) { app.items.put(item); nav.navigate(Route.Series(item.id, item.title)) }
-    fun openMovie(item: Item) { tv.roxy.tv.ui.FilmClock.open(item.id, app.scope); app.filmPages.opening(item); nav.navigate(Route.Movie(item.id, item.title)) }
+    fun openSeries(item: Item) { app.items.put(item); nav.openPage(app, Route.Series(item.id, item.title)) }
+    fun openMovie(item: Item) { app.items.put(item); nav.openPage(app, Route.Movie(item.id, item.title)) }
     // Every play on the phone (hero, Resume pill, downloads, episode rows, "Play on" from
     // another device) lands in the player.
     fun openEpisode(item: Item, fromStart: Boolean = false, startMs: Long? = null) {
@@ -441,7 +442,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 }
                 composable<Route.Discover> {
                     Page {
-                        PhoneDiscover(onOpen = { nav.navigate(Route.DiscoverDetail(it.type, it.tmdbId)) }, bottomInset = bottomInset, asked = discoverAsks.value, onAsked = { discoverAsks.value = null })
+                        PhoneDiscover(onOpen = { nav.openPage(app, Route.DiscoverDetail(it.type, it.tmdbId)) }, bottomInset = bottomInset, asked = discoverAsks.value, onAsked = { discoverAsks.value = null })
                     }
                 }
                 composable<Route.DiscoverDetail> { e ->
@@ -450,11 +451,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         PhoneDiscoverDetail(
                             type = r.type, tmdbId = r.tmdbId,
                             onBack = { nav.popBackStack() },
-                            onOpenSeries = { id, title -> nav.navigate(Route.Series(id, title)) }, // Discover has no library item to seed from
-                            onOpenMovie = { id, title -> nav.navigate(Route.Movie(id, title)) },
+                            onOpenSeries = { id, title -> nav.openPage(app, Route.Series(id, title)) }, // Discover has no library item to seed from
+                            onOpenMovie = { id, title -> nav.openPage(app, Route.Movie(id, title)) },
                             onMoreDetails = { title -> nav.navigate(Route.DiscoverMoreDetails(r.type, r.tmdbId, title)) },
                             onOpenPerson = { c -> nav.navigate(Route.Person(c.tmdbId, c.name)) },
-                            onOpenDiscover = { t, id -> nav.navigate(Route.DiscoverDetail(t, id)) },
+                            onOpenDiscover = { t, id -> nav.openPage(app, Route.DiscoverDetail(t, id)) },
                         )
                     }
                 }
@@ -483,13 +484,13 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         tv.roxy.tv.ui.phone.music.MusicHomePage(
                             bottomInset = bottomInset,
-                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
-                            onOpenPlaylist = { nav.navigate(Route.MusicPlaylist(it.id)) },
+                            onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
+                            onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) },
                         )
                     }
                 }
                 composable<Route.MusicPlaylists> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.navigate(Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
+                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
                 }
                 composable<Route.MusicPlaylist> { e ->
                     Page { tv.roxy.tv.ui.phone.music.MusicPlaylistPage(e.toRoute<Route.MusicPlaylist>().id, bottomInset, onBack = { nav.popBackStack() }) }
@@ -502,8 +503,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         tv.roxy.tv.ui.phone.music.MusicKeptPage(bottomInset, onBack = { nav.popBackStack() }, onOpenGroup = { g ->
                             val id = tv.roxy.tv.music.groupId(g.key)
                             when (tv.roxy.tv.music.groupKind(g.key)) {
-                                tv.roxy.tv.music.GROUP_ALBUM -> nav.navigate(Route.MusicAlbum(id))
-                                tv.roxy.tv.music.GROUP_PLAYLIST -> nav.navigate(Route.MusicPlaylist(id))
+                                tv.roxy.tv.music.GROUP_ALBUM -> nav.openPage(app, Route.MusicAlbum(id))
+                                tv.roxy.tv.music.GROUP_PLAYLIST -> nav.openPage(app, Route.MusicPlaylist(id))
                                 tv.roxy.tv.music.GROUP_LIKED -> nav.navigate(Route.MusicLiked)
                             }
                         })
@@ -537,7 +538,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         tv.roxy.tv.ui.phone.music.MusicSearchPage(
                             bottomInset,
-                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
+                            onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
                         )
                     }
                 }
@@ -545,7 +546,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         tv.roxy.tv.ui.phone.music.MusicLibraryPage(
                             bottomInset = bottomInset,
-                            onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.navigate(Route.MusicArtist(it.id)) },
+                            onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
                             onOpenGenre = { nav.navigate(Route.MusicGenre(it.name)) },
                         )
                     }
@@ -554,15 +555,15 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page {
                         tv.roxy.tv.ui.phone.music.MusicAlbumPage(
                             e.toRoute<Route.MusicAlbum>().id, bottomInset, onBack = { nav.popBackStack() },
-                            onOpenArtist = { id, _ -> nav.navigate(Route.MusicArtist(id)) },
+                            onOpenArtist = { id, _ -> nav.openPage(app, Route.MusicArtist(id)) },
                         )
                     }
                 }
                 composable<Route.MusicArtist> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicArtistPage(e.toRoute<Route.MusicArtist>().id, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }) }
+                    Page { tv.roxy.tv.ui.phone.music.MusicArtistPage(e.toRoute<Route.MusicArtist>().id, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.MusicGenre> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.navigate(Route.MusicAlbum(it.id)) }) }
+                    Page { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.Account> {
                     Page {
@@ -580,14 +581,14 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             onBack = { nav.popBackStack() },
                             onIdentify = { t -> nav.navigate(Route.Identify(t.id, t.title, t.type)) },
                             onEdit = { t -> nav.navigate(Route.EditMetadata(t.id, t.title)) },
-                            onOpen = { t -> if (t.type == "movie") nav.navigate(Route.Movie(t.id, t.title)) else nav.navigate(Route.Series(t.id, t.title)) },
+                            onOpen = { t -> if (t.type == "movie") nav.openPage(app, Route.Movie(t.id, t.title)) else nav.openPage(app, Route.Series(t.id, t.title)) },
                             onPickTitles = { nav.navigate(Route.LibraryRefreshPick) },
                             onAddFolder = { nav.navigate(Route.AddMediaFolder) },
                         )
                     }
                 }
                 composable<Route.AdminRequests> {
-                    Page { PhoneRequests(onBack = { nav.popBackStack() }, onOpen = { type, id -> nav.navigate(Route.DiscoverDetail(type, id)) }) }
+                    Page { PhoneRequests(onBack = { nav.popBackStack() }, onOpen = { type, id -> nav.openPage(app, Route.DiscoverDetail(type, id)) }) }
                 }
                 composable<Route.Users> {
                     Page { PhoneUsers(onBack = { nav.popBackStack() }) }
@@ -665,7 +666,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             onOpenSeries = { openSeries(it) },
                             onOpenDetails = { nav.navigate(Route.Details(it.id, it.title)) },
                             onOpenEpisode = { openEpisode(it) },
-                            onOpenDiscover = { nav.navigate(Route.DiscoverDetail(it.type, it.tmdbId)) },
+                            onOpenDiscover = { nav.openPage(app, Route.DiscoverDetail(it.type, it.tmdbId)) },
                         )
                     }
                 }
@@ -683,7 +684,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 composable<Route.Movie> { e ->
                     Page {
                         val r = e.toRoute<Route.Movie>()
-                        PhoneMovie(movieId = r.id, fallbackTitle = r.title, onBack = { nav.popBackStack() }, onOpenSeries = { openSeries(it) }, onOpenDetails = { nav.navigate(Route.Details(it.id, it.title)) }, onOpenMovie = { openMovie(it) }, onOpenDiscover = { nav.navigate(Route.DiscoverDetail(it.type, it.tmdbId)) })
+                        PhoneMovie(movieId = r.id, fallbackTitle = r.title, onBack = { nav.popBackStack() }, onOpenSeries = { openSeries(it) }, onOpenDetails = { nav.navigate(Route.Details(it.id, it.title)) }, onOpenMovie = { openMovie(it) }, onOpenDiscover = { nav.openPage(app, Route.DiscoverDetail(it.type, it.tmdbId)) })
                     }
                 }
                 composable<Route.Details> { e ->
@@ -697,8 +698,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                         val r = e.toRoute<Route.Person>()
                         PhonePerson(
                             tmdbId = r.tmdbId, fallbackName = r.name, onBack = { nav.popBackStack() },
-                            onOpenLibrary = { c -> val id = c.libraryItemId ?: return@PhonePerson; if (c.isMovie) nav.navigate(Route.Movie(id, c.title)) else nav.navigate(Route.Series(id, c.title)) },
-                            onOpenDiscover = { c -> nav.navigate(Route.DiscoverDetail(c.type, c.tmdbId)) },
+                            onOpenLibrary = { c -> val id = c.libraryItemId ?: return@PhonePerson; if (c.isMovie) nav.openPage(app, Route.Movie(id, c.title)) else nav.openPage(app, Route.Series(id, c.title)) },
+                            onOpenDiscover = { c -> nav.openPage(app, Route.DiscoverDetail(c.type, c.tmdbId)) },
                         )
                     }
                 }

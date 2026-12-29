@@ -34,7 +34,7 @@ class SeriesPageMemoryTest {
     @After fun reset() = Dispatchers.resetMain()
 
     /** The page read, opened on Season 1, then Season 2 picked and read. */
-    private fun visited(memory: PageMemory<SeriesPage>, key: String = "p:show"): SeriesViewModel {
+    private fun visited(memory: PageMemory<SeriesAsLeft>, key: String = "p:show"): SeriesViewModel {
         val server = FakeSeriesServer()
         val vm = SeriesViewModel(server, "show", show, memory, key)
         vm.load()
@@ -49,7 +49,7 @@ class SeriesPageMemoryTest {
     }
 
     @Test fun aSecondVisitOpensAsTheFirstWasLeft() {
-        val memory = PageMemory<SeriesPage>()
+        val memory = PageMemory<SeriesAsLeft>()
         visited(memory)
 
         val server = FakeSeriesServer()
@@ -80,7 +80,7 @@ class SeriesPageMemoryTest {
     }
 
     @Test fun anotherProfileStartsFresh() {
-        val memory = PageMemory<SeriesPage>()
+        val memory = PageMemory<SeriesAsLeft>()
         visited(memory, "drew:show")
         val other = SeriesViewModel(FakeSeriesServer(), "show", show, memory, "coffee:show")
         assertTrue(other.state.value.seasons.isEmpty())
@@ -88,7 +88,7 @@ class SeriesPageMemoryTest {
     }
 
     @Test fun aPageThatFailedIsNotRemembered() {
-        val memory = PageMemory<SeriesPage>()
+        val memory = PageMemory<SeriesAsLeft>()
         val server = FakeSeriesServer()
         val vm = SeriesViewModel(server, "show", show, memory, "p:show")
         vm.load()
@@ -109,7 +109,7 @@ class SeriesPageMemoryTest {
     // A series deleted on the server since the page was last read: the remembered page stayed
     // up with its episodes (none of which could play), on every visit, with no error.
     @Test fun aSeriesThatIsGoneIsNotShownFromMemory() {
-        val memory = PageMemory<SeriesPage>()
+        val memory = PageMemory<SeriesAsLeft>()
         visited(memory)
 
         val server = FakeSeriesServer()
@@ -123,7 +123,7 @@ class SeriesPageMemoryTest {
 
     // Any other failed re-read keeps the remembered page (a Wi-Fi drop is not a deletion).
     @Test fun aFailedReReadKeepsTheRememberedPage() {
-        val memory = PageMemory<SeriesPage>()
+        val memory = PageMemory<SeriesAsLeft>()
         visited(memory)
 
         val server = FakeSeriesServer()

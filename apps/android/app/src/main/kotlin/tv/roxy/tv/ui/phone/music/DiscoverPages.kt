@@ -201,7 +201,7 @@ private fun DiscoverSkeleton() {
 
 /** A page of the source's is read when it comes to the front, and again when the server is back; its cards go by the one store of gets, which is read once for it. */
 @Composable
-private fun <T> ReadsItself(vm: ReadViewModel<T>) {
+private fun <T : Any> ReadsItself(vm: ReadViewModel<T>) {
     val hands = LocalDiscover.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(); hands?.store?.gets?.want() }
     OnServerBack { vm.load() }

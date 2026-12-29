@@ -1,7 +1,6 @@
 package tv.roxy.tv.ui.tv
 
 import tv.roxy.tv.api.DiscoverFilm
-import tv.roxy.tv.api.DiscoverFilms
 import tv.roxy.tv.ui.FilmAction
 import tv.roxy.tv.ui.buttonFilms
 import tv.roxy.tv.ui.filmAction
@@ -240,6 +239,7 @@ private fun cardKey(rowKey: String, c: DiscoverItem) = "discover/$rowKey/${c.typ
 @Composable
 private fun DiscoverCard(c: DiscoverItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val dl = c.download
+    val pages = tv.roxy.tv.ui.pages()
     val note = when {
         c.inLibrary -> "In library"
         c.requestStatus == "declined" -> "Declined"
@@ -251,7 +251,7 @@ private fun DiscoverCard(c: DiscoverItem, onClick: () -> Unit, modifier: Modifie
         c.requestStatus != null || dl != null -> "Requested"
         else -> null
     }
-    UrlPosterCard(title = c.title, url = c.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = onClick, modifier = modifier, note = note)
+    UrlPosterCard(title = c.title, url = c.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = onClick, modifier = modifier, note = note, onFocused = { pages?.ahead?.rest(pages.of(c)) })
 }
 
 /**
@@ -266,19 +266,16 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
     val cacheKey = "$type:$tmdbId"
-    var detail by remember(type, tmdbId) { mutableStateOf(DetailCache.get(cacheKey)) }
+    val title = tv.roxy.tv.ui.rememberTitle(app, type, tmdbId)
+    val detail = title.detail
     var error by remember(type, tmdbId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     /** A film's request that was refused: its TMDB id and why, said on its pill. */
     var filmRefused by remember(type, tmdbId) { mutableStateOf<Pair<Int, String>?>(null) }
     LaunchedEffect(filmRefused) { if (filmRefused != null) { delay(15_000); filmRefused = null } }
-    suspend fun load() {
-        runCatching { app.api.discoverDetail(type, tmdbId) }
-            .onSuccess { detail = it; DetailCache.put(cacheKey, it) }
-            .onFailure { if (detail == null) error = tv.roxy.tv.data.friendlyError(it) }
-    }
-    // Opened again within a few minutes (Back and forth from Discover): shown from memory, no request.
-    LaunchedEffect(type, tmdbId) { if (detail == null) load() }
+    fun failed(t: Throwable?) { if (t != null && title.detail == null) error = tv.roxy.tv.data.friendlyError(t) }
+    suspend fun load() = failed(title.load())
+    LaunchedEffect(title) { failed(title.open()) }
     // A refused request (409 "already requested", network) stays a while; the next press clears it.
     LaunchedEffect(error, detail != null) { if (error != null && detail != null) { delay(15_000); error = null } }
     // A request's state moves while the page is open: fast while something downloads, 10 s
@@ -295,28 +292,15 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
         else -> 0L
     }
     PollWhileResumed(pollMs, key = "${reqNow?.id}/${reqNow?.status}") { load() }
-    // An anime series' films, placed among its seasons by the server (which also says which
-    // of them the Request brings). Asked for apart from the page: the first look reads
-    // AniList and can take a while.
-    var films by remember(type, tmdbId) { mutableStateOf<DiscoverFilms?>(null) }
-    val wantsFilms = type == "tv" && detail?.isAnime == true
-    var filmsTick by remember { mutableStateOf(0) }
-    // Answered: the look came back (with films, with none, or failed), or took too long.
-    var filmsAnswered by remember(type, tmdbId) { mutableStateOf(false) }
-    LaunchedEffect(type, tmdbId, wantsFilms, reqNow?.id, reqNow?.status, filmsTick) {
-        if (wantsFilms) {
-            tv.roxy.tv.ui.lookForFilms { app.api.discoverFilms(tmdbId) }?.let { films = it }
-            filmsAnswered = true
-        }
-    }
-    LaunchedEffect(type, tmdbId, wantsFilms) { if (wantsFilms) { kotlinx.coroutines.delay(tv.roxy.tv.ui.FilmsWaitMs); filmsAnswered = true } }
-    val filmsPending = tv.roxy.tv.ui.filmsPending(wantsFilms, filmsAnswered)
+    title.Rest()
+    val films = title.films
+    val filmsPending = title.filmsPending
     val d = detail
     // A title that could not be read: the TV's error panel (friendly words, Try again with
     // the remote's focus, the offline page while the server is away), read again by itself
     // when the server is back. It was raw text ("HTTP 502 GET /v1/discover/…: <html>…"),
     // nothing to press, and stayed until Back (error audit TV-6).
-    if (d == null) tv.roxy.tv.ui.components.OnServerBack { if (detail == null) { error = null; scope.launch { load() } } }
+    if (d == null) tv.roxy.tv.ui.components.OnServerBack { if (title.detail == null) { error = null; scope.launch { load() } } }
     if (d == null) {
         val e = error
         if (e != null) Column(Modifier.fillMaxSize().padding(start = TvDims.RailWidth, top = 60.dp)) {
@@ -324,7 +308,11 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
         } else DiscoverTitleSkeleton()
         return
     }
-    val mainFilms = if (wantsFilms) buttonFilms(films) else emptyList()
+    val art = discoverArt(d)
+    remember(art) { tv.roxy.tv.ui.PageClock.names(cacheKey, "picture", art) }
+    remember(d.logo) { tv.roxy.tv.ui.PageClock.names(cacheKey, "logo", d.logo) }
+    tv.roxy.tv.ui.PageMarks(cacheKey, "words" to true, "more" to !filmsPending)
+    val mainFilms = if (title.wantsFilms) buttonFilms(films) else emptyList()
     val filmsToRadarr = if (mainFilms.isEmpty()) "" else if (mainFilms.size == 1) " and 1 film to Radarr" else " and ${mainFilms.size} films to Radarr"
     val action = remember { FocusRequester() }
     LaunchedEffect(d.tmdbId) { retryEachFrame("discover title: action") { action.tryFocus() } }
@@ -374,13 +362,13 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
 
     Box(modifier = Modifier.fillMaxSize()) {
         // The art fills the screen; the copy sits on a near-solid scrim at the left.
-        RoxyImage(d.backdrop ?: d.poster, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
+        RoxyImage(art, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
         Box(modifier = Modifier.fillMaxWidth(0.74f).fillMaxHeight().background(Brush.horizontalGradient(0f to RoxyColors.background, 0.68f to RoxyColors.background.copy(alpha = 0.93f), 1f to Color.Transparent)))
         Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.45f).align(Alignment.BottomCenter).background(Brush.verticalGradient(0f to Color.Transparent, 1f to RoxyColors.background)))
         Column(modifier = Modifier.padding(start = 56.dp, top = 48.dp).width(520.dp)) {
-            Box(modifier = Modifier.height(110.dp).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
+            Box(modifier = Modifier.height(DiscoverLogoHeight).fillMaxWidth(), contentAlignment = Alignment.BottomStart) {
                 if (d.logo != null) {
-                    AsyncImage(model = d.logo, contentDescription = d.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(280.dp).height(110.dp))
+                    AsyncImage(model = d.logo, contentDescription = d.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(DiscoverLogoWidth).height(DiscoverLogoHeight))
                 } else {
                     Text(d.title, fontSize = 36.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, color = RoxyColors.onBackground)
                 }
@@ -459,7 +447,7 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                             // Said on the film's own pill, where the remote is: the page's line is far
                             // from it, at the top of the page (error audit TV-16).
                             runCatching { app.api.discoverRequest("movie", film) }.onFailure { filmRefused = film to tv.roxy.tv.api.errorWords(it).text }
-                            filmsTick++
+                            title.lookAgain()
                             busy = false
                           }
                         }
@@ -513,17 +501,6 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                 }
             }
         }
-    }
-}
-
-/** TMDB title pages already fetched this session, for a few minutes each. */
-private object DetailCache {
-    private const val FRESH_MS = 5 * 60_000L
-    private val map = HashMap<String, Pair<Long, DiscoverDetail>>()
-    @Synchronized fun get(key: String): DiscoverDetail? = map[key]?.takeIf { System.currentTimeMillis() - it.first < FRESH_MS }?.second
-    @Synchronized fun put(key: String, d: DiscoverDetail) {
-        if (map.size > 60) map.clear()
-        map[key] = System.currentTimeMillis() to d
     }
 }
 

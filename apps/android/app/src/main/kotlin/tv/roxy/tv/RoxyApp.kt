@@ -67,17 +67,23 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** Pictures fetched before the page that draws them asks (ui/PicturesAhead.kt). */
     internal val picturesAhead by lazy { tv.roxy.tv.ui.PicturesAhead(this) }
 
-    /** The films' pages, read before they are opened (ui/FilmPages.kt). */
-    val filmPages by lazy {
-        val onTv = isTelevision(this)
-        fun density() = resources.displayMetrics.let { androidx.compose.ui.unit.Density(it.density) }
-        tv.roxy.tv.ui.FilmPages(
+    /** The pages of films, series, Discover's titles and albums, read before they are opened (ui/Pages.kt, ui/PagesAhead.kt). */
+    val pages by lazy {
+        tv.roxy.tv.ui.Pages(
             api, items, scope,
-            pictures = { if (onTv) tv.roxy.tv.ui.tv.tvFilmPictures(api, it, density()) else tv.roxy.tv.ui.phone.phoneFilmPictures(api, it, resources.displayMetrics) },
-            posters = { if (onTv) tv.roxy.tv.ui.tv.tvFilmPosters(api, it, density()) else emptyList() },
+            draw = if (isTelevision(this)) tv.roxy.tv.ui.tv.TvPagePictures(api) { androidx.compose.ui.unit.Density(resources.displayMetrics.density) }
+            else tv.roxy.tv.ui.phone.PhonePagePictures(api, { resources.displayMetrics }, kept = { keptSongs.extras?.cover(it) }),
             toDisk = picturesAhead::toDisk, toMemory = picturesAhead::toMemory,
             profile = { prefs.session.value.profileId },
+            readAlbum = ::readAlbum,
         )
+    }
+
+    /** An album as the server has it now; one kept on this phone whole follows it (a song added to the album, one gone). */
+    private suspend fun readAlbum(id: String): tv.roxy.tv.api.AlbumDetail {
+        val key = tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, id)
+        val ticket = keptGroups.asking(key)
+        return api.music.album(id).also { keptGroups.seen(key, tv.roxy.tv.music.GroupRead(it.album.title, listOfNotNull(it.album.art), it.tracks), ticket) }
     }
 
     /** What a play request just read about its file, for the player it opens (see FetchedSources). */
@@ -400,7 +406,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             // The fade-in is one animation per card as thumbnails land: a phone shrugs, a TV's processor stutters.
             .crossfade(!isTelevision(this))
             .eventListener(object : coil3.EventListener() {
-                override fun onSuccess(request: coil3.request.ImageRequest, result: coil3.request.SuccessResult) { if (!tv.roxy.tv.ui.PicturesAhead.isAhead(request)) tv.roxy.tv.ui.FilmClock.picture(request.data.toString()) }
+                override fun onSuccess(request: coil3.request.ImageRequest, result: coil3.request.SuccessResult) { if (!tv.roxy.tv.ui.PicturesAhead.isAhead(request)) tv.roxy.tv.ui.PageClock.picture(request.data.toString()) }
             })
             // Kept in the system's folder for temporary files, which on a device is this app's own; on a computer
             // it is everybody's and stays: a unit test found the pictures of the runs before it (PictureLoaderPerAppTest).

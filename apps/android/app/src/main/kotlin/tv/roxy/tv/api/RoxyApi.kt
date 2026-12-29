@@ -72,8 +72,10 @@ class RoxyApi(private val prefs: Prefs) {
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
-        // Never hammer the server: at most a handful of calls in flight (images share this
-        // client), the rest queue. The server also rate-limits the JSON API per client.
+        // For the pictures (Coil's, which are enqueued): a page of posters is fetched a
+        // handful at a time. The app's own calls are not held by it: each runs at once, on
+        // its coroutine's thread (execute()), so what is asked for ahead of a page has a
+        // limit of its own (ui/PagesAhead.kt). The server also limits calls per client.
         .dispatcher(Dispatcher().apply { maxRequests = 12; maxRequestsPerHost = 6 })
         .addInterceptor(Interceptor { chain ->
             val asked = chain.request()
@@ -528,6 +530,18 @@ class RoxyApi(private val prefs: Prefs) {
 
     /** Everything a film's page shows, in one answer that waits for nobody. A server from before 2026-12-28 answers 404. */
     suspend fun filmPage(id: String): FilmPage = get("/v1/items/$id/page" + castAudio())
+
+    /**
+     * Everything a series' page shows, the same way, with the episodes of the season it opens
+     * on, or of [season]: the one on the screen of a page that is read again.
+     */
+    suspend fun seriesPage(id: String, season: String? = null): SeriesPage {
+        val audio = castAudio()
+        return get("/v1/items/$id/page" + audio + if (season == null) "" else (if (audio.isEmpty()) "?" else "&") + "episodes=" + season.urlEncoded())
+    }
+
+    /** Everything the page of a title on Discover shows. It waits only for a title TMDB was never asked about. */
+    suspend fun discoverPage(type: String, tmdbId: Int): DiscoverTitlePage = get("/v1/discover/$type/$tmdbId/page" + castAudio())
 
     /** The "More details" page: item, library facts, TMDB extras, provider links. */
     suspend fun itemDetails(id: String): ItemDetails = get("/v1/items/$id/details" + castAudio())
@@ -1464,6 +1478,38 @@ data class TrickplayManifest(
 @Serializable
 data class FilmPage(val item: Item, val partOf: List<Item> = emptyList(), val similar: List<DiscoverItem>? = null, val extras: List<Item> = emptyList(), val details: ItemDetails? = null)
 
+/**
+ * A series' page ([RoxyApi.seriesPage]). [similar], [details] and [discover] are null when
+ * TMDB or AniList was not asked for them yet, and [discover] for a series TMDB does not know
+ * (its names and seasons from .nfo files): there is nothing to ask for then.
+ */
+@Serializable
+data class SeriesPage(
+    val item: Item,
+    val seasons: List<Item> = emptyList(),
+    val sections: List<Section> = emptyList(),
+    /** How many episodes each season has, by its id. */
+    val counts: Map<String, Int> = emptyMap(),
+    /** What Play plays; null: nothing can. */
+    val next: Item? = null,
+    val episodes: SeasonEpisodes = SeasonEpisodes(),
+    val related: List<RelatedEntry> = emptyList(),
+    val partOf: List<Item> = emptyList(),
+    val extras: List<Item> = emptyList(),
+    val similar: List<DiscoverItem>? = null,
+    val details: ItemDetails? = null,
+    /** The title as Discover has it: the seasons the library lacks, the request. */
+    val discover: DiscoverDetail? = null,
+)
+
+/** The episodes under [parent]: a season, the series itself ([recursive]: one without seasons), or the film a film's entry of the season list shows. Fewer [items] than [total]: read the list by itself. */
+@Serializable
+data class SeasonEpisodes(val parent: String = "", val recursive: Boolean = false, val items: List<Item> = emptyList(), val total: Int = 0)
+
+/** The page of a title on Discover ([RoxyApi.discoverPage]). [films] (an anime series') and [details] are null when they were not asked for yet. */
+@Serializable
+data class DiscoverTitlePage(val title: DiscoverDetail, val films: DiscoverFilms? = null, val details: ItemDetails? = null)
+
 @Serializable
 data class RelatedResponse(val related: List<RelatedEntry> = emptyList(), val partOf: List<Item> = emptyList())
 
@@ -1905,6 +1951,8 @@ data class DiscoverDetail(
     val officialRating: String? = null,
     /** The vertical banner (TMDB's poster with no words on it, the server's copy): a server address, asked at its width. The phone's banner only. */
     val hero: String? = null,
+    /** These facts are hours old and are being read again: shown as they are, and asked for once more behind them ([RoxyApi.discoverDetail] waits for the new ones). */
+    val stale: Boolean = false,
 ) {
     val isMovie: Boolean get() = type == "movie"
     val inLibrary: Boolean get() = !libraryItemId.isNullOrEmpty()

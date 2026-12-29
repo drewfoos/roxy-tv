@@ -68,13 +68,16 @@ class PhoneBannerTest {
                 return@createContext
             }
             val base = "http://127.0.0.1:${address.port}"
+            val titles = mapOf(
+                "5" to """{"tmdbId":5,"type":"movie","title":"Found Film","poster":"$base/tmdb/p.jpg","backdrop":"$base/tmdb/b.jpg","hero":"/v1/discover/movie/5/images/hero?v=abc"}""",
+                "6" to """{"tmdbId":6,"type":"movie","title":"Wordy Film","poster":"$base/tmdb/p6.jpg","backdrop":"$base/tmdb/b6.jpg"}""",
+            )
+            val title = Regex("/v1/discover/movie/(\\d)/page").matchEntire(path)?.let { titles[it.groupValues[1]] }
             val body = when (path) {
                 "/v1/system/info" -> """{"product":"roxy","id":"srv-1"}"""
-                "/v1/discover/movie/5" -> """{"tmdbId":5,"type":"movie","title":"Found Film","poster":"$base/tmdb/p.jpg","backdrop":"$base/tmdb/b.jpg","hero":"/v1/discover/movie/5/images/hero?v=abc"}"""
-                "/v1/discover/movie/6" -> """{"tmdbId":6,"type":"movie","title":"Wordy Film","poster":"$base/tmdb/p6.jpg","backdrop":"$base/tmdb/b6.jpg"}"""
                 "/v1/home" -> home
                 "/v1/items/s1" -> showS1
-                else -> "{}"
+                else -> if (title != null) """{"title":$title,"films":null,"details":null}""" else "{}"
             }.toByteArray()
             ex.responseHeaders.add("Content-Type", "application/json")
             ex.sendResponseHeaders(200, body.size.toLong())

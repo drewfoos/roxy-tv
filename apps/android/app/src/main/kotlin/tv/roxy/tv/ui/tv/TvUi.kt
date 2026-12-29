@@ -92,7 +92,7 @@ import tv.roxy.tv.ui.components.tapClick
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.ProgressBar
-import tv.roxy.tv.ui.filmPages
+import tv.roxy.tv.ui.pages
 import tv.roxy.tv.ui.components.RoxyImage
 import tv.roxy.tv.ui.components.widthPx
 import tv.roxy.tv.ui.phone.ageLabel
@@ -418,9 +418,9 @@ fun PosterCard(
     /** A line under the name, which then has one line and not two: why a search found the title ("Also called ..."). */
     note: String? = null,
 ) {
-    // The remote resting on a film: its page is read, so that it opens with what it shows.
-    val pages = filmPages()
-    TvCard(onClick = onClick, modifier = modifier, onFocused = { pages?.rest(item); onFocused?.invoke() }, onLongClick = onLongClick) {
+    // The remote resting on a title: its page is read, so that it opens with what it shows.
+    val pages = pages()
+    TvCard(onClick = onClick, modifier = modifier, onFocused = { pages?.ahead?.rest(pages.of(item)); onFocused?.invoke() }, onLongClick = onLongClick) {
         Column(modifier = Modifier.width(width)) {
             RoxyImage(api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f))
             Column(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {

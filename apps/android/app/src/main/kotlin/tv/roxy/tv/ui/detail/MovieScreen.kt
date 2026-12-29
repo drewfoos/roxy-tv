@@ -12,7 +12,8 @@ import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.ItemDetails
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.Alike
-import tv.roxy.tv.ui.FilmPages
+import tv.roxy.tv.ui.PageRef
+import tv.roxy.tv.ui.Pages
 import tv.roxy.tv.ui.alikeOf
 
 data class MovieUiState(val loading: Boolean = true, val error: String? = null, val movie: Item? = null, val sides: MovieSides = MovieSides())
@@ -62,8 +63,8 @@ internal fun FilmPage.over(was: MovieSides?): MovieSides {
     )
 }
 
-/** A film's page: read in one answer ([FilmPages], which has often begun before the page opened), or from an older server in five. */
-class MovieViewModel(private val api: RoxyApi, private val movieId: String, private val pages: FilmPages, initial: Item? = null) : ViewModel() {
+/** A film's page: read in one answer ([Pages], which has often begun before the page opened), or from an older server in five. */
+class MovieViewModel(private val api: RoxyApi, private val movieId: String, private val pages: Pages, initial: Item? = null) : ViewModel() {
     private val _state = MutableStateFlow(MovieUiState(movie = initial, sides = movieSides.get(movieId) ?: MovieSides()))
     val state: StateFlow<MovieUiState> = _state
 
@@ -74,7 +75,7 @@ class MovieViewModel(private val api: RoxyApi, private val movieId: String, priv
     fun load() {
         val first = loads++ == 0
         viewModelScope.launch {
-            runCatching { pages.read(movieId, first) }
+            runCatching { pages.ahead.read(PageRef(pages.film, movieId), first) }
                 .onSuccess { page -> if (page != null) put(page) else inParts() }
                 .onFailure { failed(it) }
         }
@@ -91,7 +92,7 @@ class MovieViewModel(private val api: RoxyApi, private val movieId: String, priv
 
     private suspend fun inParts() {
         runCatching { api.item(movieId) }
-            .onSuccess { _state.value = _state.value.copy(loading = false, error = null, movie = it); pages.lacking() }
+            .onSuccess { _state.value = _state.value.copy(loading = false, error = null, movie = it); pages.ahead.lacking(pages.film) }
             .onFailure { failed(it) }
         side("related", { api.related(movieId).partOf }) { r -> copy(partOf = r.getOrNull() ?: partOf ?: emptyList()) }
         similar()
