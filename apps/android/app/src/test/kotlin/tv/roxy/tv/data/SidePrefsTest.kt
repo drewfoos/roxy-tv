@@ -27,7 +27,7 @@ class SidePrefsTest {
 
     @After fun stop() {
         // As found: the store is one per process, and other classes read it.
-        runBlocking { prefs.setSide("video"); prefs.setHasMusic(false); prefs.clearSession() }
+        runBlocking { prefs.setSide("video"); prefs.setHasMusic(false); prefs.setHasManga(false); prefs.setMangaLook(tv.roxy.tv.manga.MangaLook()); prefs.clearSession() }
         scope.cancel()
     }
 
@@ -75,5 +75,26 @@ class SidePrefsTest {
         }
         assertEquals("on disk", false, nextStart { it.hasMusic.value })
         assertEquals("the side is the device's habit, not the server's: kept, and not shown while there is no music", "music", nextStart { it.side.value })
+    }
+
+    // Manga by the same rules, and how it is shown on this phone.
+    @Test fun whetherTheServerHasMangaIsKnownAtTheNextStartAndForgottenAtASignOut() {
+        assertEquals(false, prefs.hasManga.value)
+        runBlocking { prefs.saveSession(Session(serverUrl = "http://server.test", token = "t")); prefs.setHasManga(true) }
+        assertEquals(true, nextStart { it.hasManga.value })
+        val idle = CoroutineScope(SupervisorJob() + kotlinx.coroutines.test.StandardTestDispatcher())
+        val p = Prefs(context, idle)
+        runBlocking { p.setHasManga(true); p.clearSession() }
+        assertEquals("in memory at once", false, p.hasManga.value)
+        idle.cancel()
+        assertEquals("on disk", false, nextStart { it.hasManga.value })
+    }
+
+    @Test fun howMangaIsShownIsKeptOnThePhone() {
+        val mine = tv.roxy.tv.manga.MangaLook(shelf = false, sort = "added", back = "white")
+        runBlocking { prefs.setMangaLook(mine) }
+        assertEquals(mine, nextStart { it.mangaLook.value })
+        assertEquals("words of a later app", tv.roxy.tv.manga.MangaLook(shelf = false), tv.roxy.tv.manga.MangaLook.of("""{"shelf":false,"glow":{"a":1}}"""))
+        assertEquals("nothing that can be read", tv.roxy.tv.manga.MangaLook(), tv.roxy.tv.manga.MangaLook.of("{"))
     }
 }

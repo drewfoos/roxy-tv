@@ -232,6 +232,14 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val hasMusic: StateFlow<Boolean> get() = _hasMusic
     private val _hasMusic: MutableStateFlow<Boolean>
 
+    /** The same of manga. */
+    val hasManga: StateFlow<Boolean> get() = _hasManga
+    private val _hasManga: MutableStateFlow<Boolean>
+
+    /** How manga is shown on this phone (manga/Look.kt). */
+    val mangaLook: StateFlow<tv.roxy.tv.manga.MangaLook> get() = _mangaLook
+    private val _mangaLook: MutableStateFlow<tv.roxy.tv.manga.MangaLook>
+
     suspend fun setSide(key: String) {
         if (_side.value == key) return
         _side.value = key
@@ -366,6 +374,18 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_HAS_MUSIC] = on }
     }
 
+    suspend fun setHasManga(on: Boolean) {
+        if (_hasManga.value == on) return
+        _hasManga.value = on
+        write { it[KEY_HAS_MANGA] = on }
+    }
+
+    suspend fun setMangaLook(look: tv.roxy.tv.manga.MangaLook) {
+        if (_mangaLook.value == look) return
+        _mangaLook.value = look
+        write { it[KEY_MANGA_LOOK] = look.kept() }
+    }
+
     private val _serverPins: MutableStateFlow<List<ServerPin>>
 
     /** Remember [id] as the server at [url] called [name]; replaces an older pin for that address or id. */
@@ -414,6 +434,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _toldUpdate = MutableStateFlow(seed[KEY_TOLD_UPDATE] ?: 0)
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
+        _hasManga = MutableStateFlow(seed[KEY_HAS_MANGA] ?: false)
+        _mangaLook = MutableStateFlow(tv.roxy.tv.manga.MangaLook.of(seed[KEY_MANGA_LOOK]))
         _musicLevelling = MutableStateFlow(tv.roxy.tv.music.levellingMode(seed[KEY_MUSIC_LEVELLING_MODE], seed[KEY_MUSIC_LEVELLING]))
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
         _musicMobileQuality = MutableStateFlow(tv.roxy.tv.music.songQuality(seed[KEY_MUSIC_MOBILE_QUALITY]))
@@ -595,6 +617,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _cachedProfiles.value = null
         // Whether there is music is the server's: the next sign-in may be to one with none.
         _hasMusic.value = false
+        _hasManga.value = false
         // Everything of the session but the address, so the file says what memory says: keys
         // left behind (admin, the avatar's version and key, setup) came back at the next start,
         // on a session with no login.
@@ -617,6 +640,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it.remove(KEY_SERVER_ID)
             it.remove(KEY_OWN_ADDRESSES)
             it.remove(KEY_HAS_MUSIC)
+            it.remove(KEY_HAS_MANGA)
         }
     }
 
@@ -749,6 +773,8 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_TOLD_UPDATE = intPreferencesKey("told_update")
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
+        val KEY_HAS_MANGA = booleanPreferencesKey("server_has_manga")
+        val KEY_MANGA_LOOK = stringPreferencesKey("manga_look")
         /** What levelling was before it had a Loud: on or off. Read for [KEY_MUSIC_LEVELLING_MODE] when that is not set. */
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")
         val KEY_MUSIC_LEVELLING_MODE = stringPreferencesKey("music_levelling_mode")

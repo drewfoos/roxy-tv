@@ -51,7 +51,7 @@ class Places(
     @Synchronized private fun drawer(of: String): Map<String, Place> =
         kept.getString(of, null)?.let { runCatching { Json.decodeFromString(shape, it) }.getOrNull() }?.filterValues { it.page >= 0 }.orEmpty()
 
-    @Synchronized private fun put(of: String, id: String, place: Place?) {
+    @Synchronized internal fun put(of: String, id: String, place: Place?) {
         val all = if (place != null) drawer(of) + (id to place) else drawer(of) - id
         kept.edit { if (all.isEmpty()) remove(of) else putString(of, Json.encodeToString(shape, all)) }
     }

@@ -64,6 +64,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** Items the lists have shown, so a detail page can draw its header before its own fetch lands. */
     val items = ItemCache()
 
+    /** The manga side: its places, its pages' files, its last answers (manga/MangaReading.kt). */
+    val manga by lazy { tv.roxy.tv.manga.MangaReading(this, api) { prefs.session.value.profileId } }
+
     /** Pictures fetched before the page that draws them asks (ui/PicturesAhead.kt). */
     internal val picturesAhead by lazy { tv.roxy.tv.ui.PicturesAhead(this) }
 
@@ -382,6 +385,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         // And what was watched elsewhere meanwhile reaches the downloads (offline audit OV-1).
         server.onBack = {
             scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnFromServer(api) }; sendListens(); sendMarks(); lookAgainAtTheQueue(); settleKeptSongs()
+            scope.launch { manga.places.tellUnsent() }
             // "Server not answering. Press Play to try again." (or, with no network, its own words): it is back (PM-3).
             if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)
         }
@@ -433,7 +437,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
          * The SharedPreferences files read on the main thread (a page, the player's start), by
          * name: loaded ahead at the start. A new one goes here too (PrefsReadAheadTest).
          */
-        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio", "roxy-lines")
+        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio", "roxy-lines", "roxy-manga")
 
         /** How long a log out waits for the listens that wait to be sent first (RoxyApp.logOut). */
         const val LOG_OUT_SENDS_MS = 5_000L

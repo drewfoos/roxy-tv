@@ -43,10 +43,16 @@ class PageLane(private val scope: CoroutineScope, private val fetch: suspend (St
         next()
     }
 
-    /** Asks again for [url], or for every page on screen that did not come. */
-    fun again(url: String? = null) {
-        for (one in seen) if ((url == null || one == url) && states[one] == PageState.Failed) { drop(one); begin(one) }
+    /** Asks again for the pages on screen that did not come: the server is back. */
+    fun again() {
+        for (url in seen) if (states[url] == PageState.Failed) { drop(url); begin(url) }
         next()
+    }
+
+    /** Asks for [url] anew, whatever became of it. */
+    fun again(url: String) {
+        drop(url)
+        begin(url)
     }
 
     fun close() {
