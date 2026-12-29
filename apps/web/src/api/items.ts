@@ -182,6 +182,22 @@ export function pickAudio(tracks: MediaStream[], wantLang = 'eng'): MediaStream 
   return best
 }
 
+/** A commentary, or a description for the blind: in the film's language, and not its sound. */
+const BESIDE_THE_FILM = /comment|descri/i
+
+/**
+ * The track among `tracks` that is the sound `heard` in another file of the same video: its
+ * language and title, else its language (releases name the same dub differently), never a
+ * commentary unless that is what was heard. Null: there is none, or its language is not
+ * known. The app's soundLike.
+ */
+export function soundLike(heard: MediaStream, tracks: MediaStream[]): MediaStream | null {
+  const lang = lang3(heard.language)
+  if (!lang || lang === 'und') return null
+  const same = tracks.filter((t) => lang3(t.language) === lang)
+  return same.find((t) => (t.title ?? '') === (heard.title ?? '')) ?? same.find((t) => !BESIDE_THE_FILM.test(t.title ?? '')) ?? null
+}
+
 // A signs & songs track goes by many names: "Signs/Songs", "Forced", "[FOR DUB]",
 // "English [ForcedNarrative]", "Dubtitles" (the Android app's list, MpvTracks.signsRegex).
 const SIGNS_TITLE = /\b(signs?|songs?|s&s|forced\w*|for dub|dubtitles?)\b/i

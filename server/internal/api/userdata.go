@@ -97,6 +97,10 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		// does the same): the item's runtime is whichever version was scanned last, so a
 		// theatrical cut never reached 90% of the extended one's length.
 		SourceID string `json:"sourceId"`
+		// The size of the file playing (bytes), as the player was told it: with sourceId it
+		// says which file the track numbers are of (store.PlayedFile). A file replaced while
+		// it plays, and one written over under the same name, plays on.
+		SourceSize int64 `json:"sourceSize"`
 		// The length of what is playing (ms), as the player knows it. Used only when
 		// sourceId no longer names one of the item's versions (an offline report sent after
 		// the item was recreated: new item, new source ids): the version of that length is
@@ -151,9 +155,8 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		runtime = *it.RuntimeMs
 	}
 	var segs []model.MediaSegment
-	version := body.SourceID // its tracks are the ones chosen (store.SetProgressMinFrom)
 	if v := s.playedVersion(r.Context(), it.ID, body.SourceID, body.DurationMs); v != nil {
-		runtime, segs, version = v.DurationMs, v.Segments, v.ID
+		runtime, segs = v.DurationMs, v.Segments
 	}
 	played, minMs := playStateEnding(body.PositionMs, runtime, endingStart(runtime, segs))
 	// A replayed offline report (At set) from before the item's latest activity (finished
@@ -177,7 +180,7 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		if body.KnewPlayed != nil && !*body.KnewPlayed {
 			rewatchMs = store.UnknowingRewatchMs(runtime, minMs)
 		}
-		applied, err = s.store.SetProgressMinFrom(r.Context(), p.ScopeID, it.GUID, version, at, body.PositionMs, minMs, rewatchMs, body.AudioIndex, body.SubtitleIndex)
+		applied, err = s.store.SetProgressMinFrom(r.Context(), p.ScopeID, it.GUID, store.PlayedFile{SourceID: body.SourceID, Size: body.SourceSize}, at, body.PositionMs, minMs, rewatchMs, body.AudioIndex, body.SubtitleIndex)
 	}
 	if err != nil {
 		serverError(w, r, err)

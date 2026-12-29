@@ -46,7 +46,7 @@ class ProgressReporter(
     data class Report(
         val reason: String, val itemId: String, val positionMs: Long,
         val audioIndex: Int?, val subtitleIndex: Int?, val ageMs: Long,
-        val sourceId: String?, val durationMs: Long?,
+        val sourceId: String?, val durationMs: Long?, val sourceSize: Long? = null,
     )
 
     constructor(sink: Sink, scope: CoroutineScope, monoNow: () -> Long, wallNow: () -> Long = System::currentTimeMillis) :
@@ -123,7 +123,7 @@ class ProgressReporter(
      * Report [posSec] for [itemId]: queued now, sent soon. Returns the report, or null when
      * nothing is reported (position 0, a tick with no change).
      */
-    fun report(reason: String, itemId: String, posSec: Double, audioIndex: Int?, subtitleIndex: Int?, sourceId: String?, durationMs: Long?): Report? {
+    fun report(reason: String, itemId: String, posSec: Double, audioIndex: Int?, subtitleIndex: Int?, sourceId: String?, durationMs: Long?, sourceSize: Long? = null): Report? {
         val positionMs = (posSec * 1000).toLong()
         notePosition(posSec)
         if (positionMs <= 0) return null
@@ -132,7 +132,7 @@ class ProgressReporter(
         if (audioIndex != lastAudio || subtitleIndex != lastSub) { lastAudio = audioIndex; lastSub = subtitleIndex; lastPosAt = monoNow() }
         // How long ago this position was reached (or the tracks picked): a player left paused
         // that reports on closing is older than an episode finished on another device since.
-        val r = Report(reason, itemId, positionMs, audioIndex, subtitleIndex, monoNow() - lastPosAt, sourceId, durationMs)
+        val r = Report(reason, itemId, positionMs, audioIndex, subtitleIndex, monoNow() - lastPosAt, sourceId, durationMs, sourceSize)
         sink.persist(r)
         if (reason == "stop" || reason == "end") queue.refresh.set(true)
         queue.drainSoon(::drain)

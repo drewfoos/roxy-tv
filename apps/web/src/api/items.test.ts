@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, starScore, timeLeftLabel } from './items'
+import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, seriesPlayLabel, sortEpisodes, soundLike, starScore, timeLeftLabel } from './items'
 import type { Item, MediaSource, MediaStream } from './types'
 
 const item = (p: Partial<Item>) => ({ id: 'x', type: 'episode', title: 'T', ...p }) as Item
@@ -244,6 +244,25 @@ describe('minutesLabel', () => {
     expect(starScore(0)).toBe('0.0')
     expect(starScore(null)).toBeNull()
     expect(starScore(undefined)).toBeNull()
+  })
+})
+
+// The sound that goes on when a title's file is another one while it plays: the app's
+// soundLike (FileGoneTest), case for case.
+describe('soundLike', () => {
+  const a = (index: number, language?: string, title?: string) => ({ index, type: 'audio', codec: 'aac', language, title }) as MediaStream
+  const now = [a(1, 'jpn'), a(2, 'eng', 'Commentary with the director'), a(3, 'eng'), a(4, 'eng', 'Stereo')]
+  it('is the language and the title, else the language, and no commentary', () => {
+    expect(soundLike(a(1, 'eng', 'English Dub'), now)?.index).toBe(3)
+    expect(soundLike(a(1, 'en', 'Stereo'), now)?.index).toBe(4)
+    expect(soundLike(a(1, 'eng', 'Commentary with the director'), now)?.index).toBe(2)
+    expect(soundLike(a(2, 'jpn', 'Japanese'), now)?.index).toBe(1)
+  })
+  it('is nothing when there is none, or its language is not known', () => {
+    expect(soundLike(a(1, 'fre'), now)).toBeNull()
+    expect(soundLike(a(1, 'und'), [a(1, 'und')])).toBeNull()
+    expect(soundLike(a(1), [a(1)])).toBeNull()
+    expect(soundLike(a(1, 'eng'), now.slice(0, 2))).toBeNull()
   })
 })
 

@@ -28,6 +28,8 @@ export interface Place {
   audio?: number
   sub?: number
   sourceId?: string
+  /** How large that file is: the track numbers are of this one, whatever has its name by now. */
+  sourceSize?: number
   durationMs?: number
   state: 'playing' | 'paused' | 'stopped'
   /** When the place was reached (Date.now()): what the report's age is counted from when it is sent. */
@@ -63,7 +65,7 @@ const listeners = new Set<(itemId: string, outcome: PlaceOutcome) => void>()
 let timer: ReturnType<typeof setTimeout> | null = null
 
 function post(p: Place): Promise<void> {
-  return api.progress(p.itemId, p.positionMs, p.audio, p.sub, Math.max(0, Date.now() - p.reachedAt), p.sourceId, p.durationMs, p.state)
+  return api.progress(p.itemId, p.positionMs, p.audio, p.sub, Math.max(0, Date.now() - p.reachedAt), p.sourceId, p.durationMs, p.state, p.sourceSize)
 }
 
 function tell(itemId: string, outcome: PlaceOutcome) {

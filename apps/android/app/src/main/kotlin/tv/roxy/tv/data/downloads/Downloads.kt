@@ -102,6 +102,8 @@ data class PendingProgress(
     /** The version played (its length decides "watched"), and that length. */
     val sourceId: String? = null,
     val durationMs: Long? = null,
+    /** How large that file is: which file the track numbers are of, when the server has another by now. */
+    val sourceSize: Long? = null,
     /**
      * The same moment as [at], as time since boot, and which boot that was: the age of the
      * entry no longer depends on the date staying put (see [pendingAgeMs]). Null on an entry
@@ -737,7 +739,7 @@ class Downloads(
      * one played on, see [Prefs.forgetProfile]) nothing is queued for the server: sent with
      * no profile, the rest of the film would land in the login's default profile.
      */
-    fun recordProgress(itemId: String, positionMs: Long, reportedToServer: Boolean, played: Boolean = false, audioIndex: Int? = null, subtitleIndex: Int? = null, ageMs: Long = 0, sourceId: String? = null, durationMs: Long? = null, durableNow: Boolean = false, profile: String? = prefs.session.value.profileId): Boolean {
+    fun recordProgress(itemId: String, positionMs: Long, reportedToServer: Boolean, played: Boolean = false, audioIndex: Int? = null, subtitleIndex: Int? = null, ageMs: Long = 0, sourceId: String? = null, durationMs: Long? = null, sourceSize: Long? = null, durableNow: Boolean = false, profile: String? = prefs.session.value.profileId): Boolean {
         val reportedToServer = reportedToServer || profile != prefs.session.value.profileId
         _index.update { idx ->
             val e = idx.entries[itemId]
@@ -756,7 +758,7 @@ class Downloads(
             val ago = ageMs.coerceAtLeast(0)
             val knew = if (played) null else knewOf(idx.pendingProgress, profile, itemId, startedKnowing[profile to itemId])
             val pending = pendingAfter(idx.pendingProgress, profile, itemId, reportedToServer,
-                PendingProgress(profile, itemId, positionMs, clock.wallMs() - ago, played, audioIndex, subtitleIndex, sourceId, durationMs,
+                PendingProgress(profile, itemId, positionMs, clock.wallMs() - ago, played, audioIndex, subtitleIndex, sourceId, durationMs, sourceSize,
                     elapsedAt = clock.elapsedMs() - ago, bootCount = clock.bootCount(), knewPlayed = knew))
             idx.copy(entries = entries, pendingProgress = pending)
         }
@@ -860,7 +862,7 @@ class Downloads(
                 // of two dates; at stays for an older server.
                 val age = ageOf(p)
                 if (p.played) api.setPlayed(p.itemId, true, at = p.at, ageMs = age, profileId = p.profileId)
-                else api.progress(p.itemId, p.positionMs, p.audioIndex, p.subtitleIndex, at = p.at, ageMs = age, sourceId = p.sourceId, durationMs = p.durationMs, profileId = p.profileId, knewPlayed = p.knewPlayed)
+                else api.progress(p.itemId, p.positionMs, p.audioIndex, p.subtitleIndex, at = p.at, ageMs = age, sourceId = p.sourceId, durationMs = p.durationMs, profileId = p.profileId, knewPlayed = p.knewPlayed, sourceSize = p.sourceSize)
             },
             remove = { p ->
                 _index.update { idx -> idx.copy(pendingProgress = idx.pendingProgress - p) }

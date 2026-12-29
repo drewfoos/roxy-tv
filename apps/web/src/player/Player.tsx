@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { api } from '../api/client'
 import { connection } from '../api/connection'
-import { ageLabel, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource } from '../api/items'
+import { ageLabel, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, primarySource, soundLike } from '../api/items'
 import { lang3, prefs } from '../api/prefs'
 import { pictureShape } from './shape'
 import { SUBTITLES_OFF, type Item, type MediaSegment, type MediaStream, type TrickplayManifest } from '../api/types'
@@ -77,15 +77,19 @@ function empty(v: HTMLVideoElement): void {
  * off, and the track C would turn on is the preferred one. Worked out again for every
  * item: the Watch page keeps one Player across episodes (so fullscreen survives Autoplay
  * Next), and the next episode must not inherit the last one's tracks.
+ *
+ * `heard`: the sound of this title's file until now, when it goes on in another one of it
+ * (see otherFile): it stays in that language, whatever is saved by the old file's numbers.
  */
-function initialTracks(item: Item, source: ReturnType<typeof primarySource>, audioTracks: MediaStream[], subTracks: MediaStream[]) {
+function initialTracks(item: Item, source: ReturnType<typeof primarySource>, audioTracks: MediaStream[], subTracks: MediaStream[], heard: MediaStream | null = null) {
   const p = prefs.get()
   const saved = item.userData?.audioIndex
   // A saved track this player cannot use (a picture-based PGS subtitle: only text tracks
   // are listed here) counts as no choice: the profile decides, and nothing is saved back
   // (see ownTracks), so the other device keeps it.
   const savedAudio = saved != null && audioTracks.some((t) => t.index === saved) ? saved : null
-  const audio = savedAudio ?? pickAudio(audioTracks, p.audioLang)?.index ?? null
+  const goesOn = heard && soundLike(heard, audioTracks)
+  const audio = goesOn?.index ?? savedAudio ?? pickAudio(audioTracks, p.audioLang)?.index ?? null
   const rawSub = item.userData?.subtitleIndex
   const savedSub = rawSub === SUBTITLES_OFF || (rawSub != null && subTracks.some((t) => t.index === rawSub)) ? rawSub : null
   // Nothing in the viewer's language (nor untagged): subtitles start off, and C turns on
@@ -417,6 +421,8 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
   const opening = useRef<number | null>(startsAt)
   /** The title that goes on in another file of its own with the item given next (see otherFile). */
   const movesTo = useRef<string | null>(null)
+  /** The sound that title has in the file it had until now. */
+  const heard = useRef<MediaStream | null>(null)
   const onOtherFileRef = useRef(onOtherFile)
   onOtherFileRef.current = onOtherFile
   const autoplayRef = useRef(true)
@@ -515,12 +521,12 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
       // Not taken, it is kept and sent again (placeSaves), and said below; it is also no
       // longer "the report sent", so the same place is reported again (at a pause, on close).
       void placeSaves
-        .send({ itemId: item.id, title: item.title, positionMs, audio, sub, sourceId: sourceId || undefined, durationMs: duration > 0 ? Math.round(duration * 1000) : undefined, state, reachedAt: Date.now() - ageMs })
+        .send({ itemId: item.id, title: item.title, positionMs, audio, sub, sourceId: sourceId || undefined, sourceSize: source?.size || undefined, durationMs: duration > 0 ? Math.round(duration * 1000) : undefined, state, reachedAt: Date.now() - ageMs })
         .then((ok) => {
           if (!ok && lastSent.current === sent) lastSent.current = ''
         })
     },
-    [item.id, item.title, absTime, audioIndex, subIndex, subsOn, sourceId, duration],
+    [item.id, item.title, absTime, audioIndex, subIndex, subsOn, sourceId, source?.size, duration],
   )
   // The server not taking this title's reports (its disk full, its database failing, or
   // not answering them while it answers the rest): said for as long as it lasts, from the
@@ -827,6 +833,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
         }
         if (my !== loadGen.current) return 'moved'
         movesTo.current = item.id
+        heard.current = audioTracks.find((t) => t.index === audioIndexRef.current) ?? null
         if (await (onOtherFileRef.current?.() ?? Promise.resolve(false)).catch(() => false)) return true
         movesTo.current = null
         if (my !== loadGen.current) return 'moved'
@@ -934,12 +941,12 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     })
     subsRef.current = subs
     // This item's own tracks, not the previous episode's (the Player is reused).
-    const tracks = initialTracks(item, source, audioTracks, subTracks)
+    const tracks = initialTracks(item, source, audioTracks, subTracks, goesOn ? heard.current : null)
     setAudioIndex(tracks.audio)
     setSubIndex(tracks.sub)
     setSubsOn(tracks.subsOn)
     setTracksOf(item.id)
-    ownTracks.current = { audio: tracks.ownAudio, sub: tracks.ownSub }
+    ownTracks.current = { audio: goesOn ? ownTracks.current.audio : tracks.ownAudio, sub: tracks.ownSub }
     skipped.current.clear()
     if (wishRef.current.on === null) {
       wishRef.current = { quality: prefs.get().quality, on: null }

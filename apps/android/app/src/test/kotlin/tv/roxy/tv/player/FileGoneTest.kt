@@ -1,5 +1,6 @@
 package tv.roxy.tv.player
 
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,8 +24,8 @@ import org.robolectric.annotation.LooperMode
 class FileGoneTest {
     private var world: PlayerWorld? = null
     @After fun over() { world?.close() }
-    private fun playing(onPhone: Set<Int> = emptySet(), start: Int = 100, quality: String = "original") =
-        PlayerWorld(quality, start = start, onPhone = onPhone, fullscreen = true, settings = { it.copy(autoplay = true, nextCard = false) }).also { world = it }.shown().plays()
+    private fun playing(onPhone: Set<Int> = emptySet(), start: Int = 100, quality: String = "original", audioIndex: Int? = null) =
+        PlayerWorld(quality, start = start, audioIndex = audioIndex, onPhone = onPhone, fullscreen = true, settings = { it.copy(autoplay = true, nextCard = false) }).also { world = it }.shown().plays()
 
     private val PlayerWorld.now get() = session.itemId
     private fun PlayerWorld.shows(at: Double, why: String = "") = assertEquals(why, at, shown, 1.2)
@@ -115,6 +116,92 @@ class FileGoneTest {
         assertNull(w.session.refused)
         assertTrue("says \"${w.session.osd}\"", w.session.osd.orEmpty().contains("replaced"))
         assertTrue("Next is still there", w.session.ui.hasNext)
+    }
+
+    // An import deletes the old file first: the item goes with it and is made anew, under another
+    // id. Looked for in the show's list by the old one, it was not there, "nothing follows", and
+    // the player closed at the episode's end (seen on the TV, 2026-12-28).
+    @Test fun whatFollowsIsKnownThoughTheEpisodeWasMadeAnew() {
+        val w = playing()
+        w.isReplaced(1, anew = true)
+        w.jumpsAndIsRefused(700.0)
+        w.mpv.refused(404); w.quiet(); w.idle(500); w.quiet()
+        assertTrue("${w.mpv.asked}", "/stream/s1b" in w.lastAsked)
+        w.plays()
+        assertTrue("Next is still there", w.session.ui.hasNext)
+        w.mpv.leapsToItsEnd(); w.quiet()
+        w.idle(6_000, step = 250); w.quiet()
+        assertEquals("${w.hostCalls}", "i2", w.now)
+        assertFalse("${w.hostCalls}", "ended" in w.hostCalls)
+    }
+
+    @Test fun theNextOneMadeAnewIsFollowedByTheOneAfterIt() {
+        val w = playing()
+        w.isReplaced(2, anew = true)
+        w.session.playNext(); w.quiet()
+        w.mpv.refused(404); w.quiet(); w.idle(500); w.quiet()
+        assertTrue("${w.mpv.asked}", "/stream/s2b" in w.lastAsked)
+        w.plays()
+        assertTrue("the third follows", w.session.ui.hasNext)
+        w.session.playNext(); w.quiet()
+        assertEquals("i3", w.now)
+    }
+
+    @Test fun anEpisodeGoneForGoodHasItsPlaceByItsNumber() {
+        val w = playing()
+        fun next(id: String) = runBlocking { tv.roxy.tv.ui.nextEpisodeLookup(w.app, id) }
+        w.goesFromTheServer(2)
+        assertEquals("i3", next("i2").getOrThrow()?.item?.id)
+        w.failing += "/v1/items/i1"
+        w.isReplaced(1, anew = true)
+        assertTrue("not known is not \"nothing\"", next("i1").isFailure)
+    }
+
+    @Test fun whatComesAfterANumber() {
+        fun ep(s: Int?, n: Int?) = tv.roxy.tv.api.Item(id = "s${s}e$n", type = "episode", seasonAired = s, indexAired = n)
+        val list = listOf(ep(1, 1), ep(1, 2), ep(0, 1), ep(1, 4), ep(2, 2), ep(0, 2))
+        fun after(s: Int?, n: Int?) = tv.roxy.tv.ui.afterNumber(list, ep(s, n)).firstOrNull()?.id
+        assertEquals("what stands after the second, the special between too", "s0e1", after(1, 3))
+        assertEquals("s2e2", after(1, 5))
+        assertEquals("the first of its season", "s2e2", after(2, 1))
+        assertEquals("s0e2", after(2, 9))
+        assertNull("a season nobody has", after(3, 1))
+        assertNull("a special's number says nothing of its place", after(0, 3))
+        assertNull(after(null, 3)); assertNull(after(1, null))
+    }
+
+    // The dub was the old file's second sound track and is the new one's first: the choice saved
+    // by the number, and the settings, are both for Japanese (seen on the TV, 2026-12-28).
+    @Test fun theSoundGoesOnInItsLanguageInTheNewFile() {
+        for (sameName in listOf(false, true)) {
+            val w = playing(audioIndex = 2)
+            w.plays(12.0)
+            assertEquals("English, chosen before", "2", w.lib.now("aid").toString())
+            val said = w.server.seen.last { it.path == "/v1/me/progress" }.body
+            assertTrue("which file the numbers are of is not said: $said", "\"audioIndex\":2" in said && "\"sourceSize\":6000000000" in said)
+            w.isReplaced(1, sameName, turned = true)
+            w.jumpsAndIsRefused(700.0)
+            w.mpv.refused(if (sameName) 403 else 404); w.quiet(); w.idle(500); w.quiet()
+            assertTrue("${w.mpv.asked}", (if (sameName) "/stream/s1" else "/stream/s1b") in w.lastAsked)
+            assertEquals("opened on the Japanese", "1", w.lib.now("aid").toString())
+            w.plays(12.0)
+            val then = w.server.seen.last { it.path == "/v1/me/progress" }.body
+            assertTrue("the new file's numbers: $then", "\"audioIndex\":1" in then && "\"sourceSize\":6000001000" in then)
+            w.close(); world = null
+        }
+    }
+
+    @Test fun aSoundIsKnownInAnotherFileByItsLanguage() {
+        fun track(n: Int, lang: String?, title: String? = null, type: String = "audio") = tv.roxy.tv.api.MediaStream(index = n, type = type, language = lang, title = title)
+        val new = listOf(track(1, "jpn"), track(2, "eng", "Commentary with the director"), track(3, "eng"), track(4, "eng", "Stereo"), track(5, "fre", type = "subtitle"))
+        assertEquals(3, soundLike(track(1, "eng", "English Dub"), new))
+        assertEquals("the same title first", 4, soundLike(track(1, "ENG", "Stereo"), new))
+        assertEquals(2, soundLike(track(1, "eng", "Commentary with the director"), new))
+        assertEquals(1, soundLike(track(2, "jpn", "Japanese"), new))
+        assertNull("no such sound", soundLike(track(1, "fre"), new))
+        assertNull("a language nobody knows", soundLike(track(1, "und"), listOf(track(1, "und"))))
+        assertNull(soundLike(track(1, null), listOf(track(1, null))))
+        assertNull("only a commentary in it", soundLike(track(1, "eng"), new.take(2)))
     }
 
     @Test fun theNewFileMayComeAMomentLater() {

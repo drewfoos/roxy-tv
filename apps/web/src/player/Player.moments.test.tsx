@@ -816,6 +816,30 @@ describe('the file goes while it plays', () => {
     expect(page.ended).toBe(0)
   })
 
+  // Seen on a TV (2026-12-28): a dub was replaced by a file with both, whose first track is
+  // the Japanese, and the choice of "track 1" was read as that; the settings ask for it too.
+  it('goes on in the language it was in, whatever is saved by the old file\'s numbers', async () => {
+    const sound = (index: number, language: string, title?: string) => ({ index, type: 'audio', codec: 'aac', language, title }) as const
+    const dub = episode('a', { at: 600 })
+    dub.userData!.audioIndex = 1
+    dub.mediaSources![0] = { ...dub.mediaSources![0], size: 1_000, streams: [dub.mediaSources![0].streams![0], sound(1, 'eng', 'English Dub')] }
+    const both = another()
+    both.userData!.audioIndex = 1
+    both.mediaSources![0].streams = [both.mediaSources![0].streams![0], sound(1, 'jpn'), sound(2, 'eng', 'Commentary'), sound(3, 'eng')]
+    comesAt(1, both)
+    await open(Player, dub)
+    await comes()
+    await plays(20)
+    expect(server.saved.at(-1)).toMatchObject({ audio: 1, of: 'src-a 1000' })
+    await gone()
+    await wait(100)
+    expect(film().src).toContain('/v1/sources/src-new/remux')
+    expect(film().src).toContain('audio=3')
+    await opens()
+    await plays(20)
+    expect(server.saved.at(-1)).toMatchObject({ audio: 3, of: 'src-new 2000' })
+  })
+
   it('looks a while for it: an import takes the old one away first', async () => {
     const looks = comesAt(3)
     await playing()

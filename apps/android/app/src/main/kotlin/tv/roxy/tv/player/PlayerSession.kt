@@ -616,6 +616,8 @@ class PlayerSession(
     private var itemContainer: String? = null
     /** The file's tracks as the server lists them (null: not known), for the sound of a file come back to from a conversion. */
     private var itemStreams: List<tv.roxy.tv.api.MediaStream>? = null
+    /** The item whose sound was last reported, and that sound: what goes on when its file is another one (see [goOnIn]). */
+    private var heard: Pair<String, tv.roxy.tv.api.MediaStream>? = null
     /** The playing file's own fonts, in a folder, when it was opened with them apart (Fonts.kt); a reload of it opens the same way. */
     private var itemFonts: String? = null
     /** The fonts the playing file was opened without, on their way behind it (FontStore.ForStart.rest), and whether the line has room for them. */
@@ -1564,11 +1566,15 @@ class PlayerSession(
         val token = runCatching { app.api.mediaToken(file.id) }.getOrNull()
         if (destroyed || mine != decided) return
         app.fetchedSources.put(file.asMediaSource())
+        // The sound goes on in the language it was in. Not by what is saved: the reports from the
+        // old file were read as the new one's numbers (a dub went on in Japanese, 2026-12-28), and
+        // the settings may prefer a language the old file had no track of.
+        val sameSound = heard?.takeIf { it.first == itemId }?.let { soundLike(it.second, file.streams) }
         sourceId = file.id
         // The choices saved for this video, as the server has carried them over to this file's tracks.
         savedSubsOff = item.userData?.subtitleIndex == -1
         savedSubIndex = item.userData?.subtitleIndex?.takeIf { it > 0 }
-        savedAudioIndex = item.userData?.audioIndex?.takeIf { it > 0 }
+        savedAudioIndex = sameSound ?: item.userData?.audioIndex?.takeIf { it > 0 }
         fromTheServer(token, IN_THE_NEW_FILE)
     }
 
@@ -3065,9 +3071,11 @@ class PlayerSession(
                 savedSub = savedSubIndex.takeIf { subPick == null },
             )
         }.getOrDefault(null to null)
+        if (audioIndex != null) itemStreams?.firstOrNull { it.type == "audio" && it.index == audioIndex }?.let { heard = id to it }
         // The version playing and its length: the server decides "watched" by them, and finds
         // the version by its length when an offline copy is sent after the item was recreated.
-        val r = reporter.report(reason, id, pos, audioIndex, subIndex, sourceId, knownDuration()?.let { (it * 1000).toLong() }) ?: return
+        // Its size says what file the track numbers are of (it may be another one there by now).
+        val r = reporter.report(reason, id, pos, audioIndex, subIndex, sourceId, knownDuration()?.let { (it * 1000).toLong() }, fileSize.takeIf { it > 0 }) ?: return
         app.remote.reportState(id, title, r.positionMs, reason == "pause" || reason == "stop" || (reason != "resume" && ui.paused))
         // A pause or stop is when the launcher's Watch Next row should show this title at this position.
         if (reason == "pause" || reason == "stop") {
@@ -3313,6 +3321,21 @@ internal fun preloadAid(savedIndex: Int?, pick: TrackPick?, streams: List<tv.rox
     if (savedIndex == null) return null
     return idOf(audio.indexOfFirst { it.index == savedIndex })
 }
+
+/**
+ * The number of the track among [streams] that is the sound [heard] in another file of the same
+ * video: its language and title, else its language (releases name the same dub differently),
+ * never a commentary unless that is what was heard. Null: there is none, or its language is
+ * not known.
+ */
+internal fun soundLike(heard: tv.roxy.tv.api.MediaStream, streams: List<tv.roxy.tv.api.MediaStream>): Int? {
+    val lang = heard.language.orEmpty().lowercase().takeIf { it.isNotEmpty() && it != "und" } ?: return null
+    val same = streams.filter { it.type == "audio" && !it.isExternal && it.language.orEmpty().lowercase() == lang }
+    return (same.firstOrNull { it.title.orEmpty() == heard.title.orEmpty() } ?: same.firstOrNull { !besideTheFilm(it.title) })?.index
+}
+
+/** A commentary, or a description for the blind: in the language of the film, and not its sound. */
+private fun besideTheFilm(title: String?) = title.orEmpty().let { it.contains("comment", ignoreCase = true) || it.contains("descri", ignoreCase = true) }
 
 /**
  * Whether a video opens with its controls up. On a page (the phone: [fullscreen] is not

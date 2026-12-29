@@ -57,7 +57,9 @@ export function Watch() {
   if (!item) return <LoadError error={loaded.error ?? 'Not found'} onRetry={() => setTries((n) => n + 1)} />
   if (!isPlayable(item)) return <div className="empty">This title has no file to play yet.</div>
 
-  const at = siblings.findIndex((e) => e.id === item.id)
+  // By the id it was asked for as well: one whose file was replaced since this list was read
+  // has been made anew under another id, which the old one leads to.
+  const at = siblings.findIndex((e) => e.id === item.id || e.id === loaded.id)
   const next = at >= 0 ? (siblings.slice(at + 1).find(isPlayable) ?? null) : null
   // Once: this one plays on until the next one's facts are in, and is asked again meanwhile
   // (Next pressed twice, or its end reached). Each time put that page into the history again.
@@ -65,12 +67,15 @@ export function Watch() {
     if (next && next.id !== id) nav(`/watch/${next.id}`, { replace })
   }
   // The file that plays was deleted or replaced on the server: the item as it is there now.
+  // An import deletes the old file first, so it may have been made anew under another id: it
+  // keeps the one it has here, for it is the same video that goes on (to the player and in
+  // the list of what follows; the server knows it by both).
   const otherFile = async () => {
     const now = await api.item(item.id)
     const had = primarySource(item)
     const has = primarySource(now)
     if (!has || (has.id === had?.id && has.size === had.size)) return false
-    setLoaded((was) => (was?.item?.id === now.id && was.id === id ? { id, item: now, error: null } : was))
+    setLoaded((was) => (was?.item?.id === item.id && was.id === id ? { id, item: { ...now, id: item.id }, error: null } : was))
     return true
   }
   const prev = at > 0 ? (siblings.slice(0, at).reverse().find(isPlayable) ?? null) : null

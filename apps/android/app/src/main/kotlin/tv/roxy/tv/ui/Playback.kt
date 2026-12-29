@@ -239,14 +239,42 @@ suspend fun nextEpisodeLookup(context: Context, itemId: String, have: () -> Play
     val ordered = inPlayOrder(online ?: app.downloads.episodesOf(seriesId))
     if (online != null) app.showOrders.learn(seriesId, ordered)
     val at = ordered.indexOfFirst { it.id == current.id }
-    if (at < 0) return Result.success(null)
-    val next = ordered.drop(at + 1).firstOrNull { it.isPlayable && (online != null || app.downloads.localFile(it.id) != null) } ?: return Result.success(null)
+    val after = when {
+        at >= 0 -> ordered.drop(at + 1)
+        online == null -> return Result.success(null)
+        else -> {
+            // The library has it under another id by now: its file was replaced (an import deletes
+            // the old one first, and the item goes with it and is made anew). The old id still
+            // names it there. "Nothing follows" closed the player at the episode's end.
+            val now = runCatching { app.api.item(itemId) }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if ((it as? tv.roxy.tv.api.ApiException)?.code != 404) return Result.failure(it)
+                null
+            }
+            val there = ordered.indexOfFirst { it.id == now?.id }
+            if (there >= 0) ordered.drop(there + 1) else afterNumber(ordered, current)
+        }
+    }
+    val next = after.firstOrNull { it.isPlayable && (online != null || app.downloads.localFile(it.id) != null) } ?: return Result.success(null)
     // Away, the list is the downloads': the show's own episodes in between are not in it. They
     // are its regular episodes that come after this one and before the next (the specials
     // between are left out: they were never offered next on the way).
     val skipped = if (online != null) emptyList() else skippedOver(current, next, app.downloads.episodesOf(seriesId))
     have()?.let { h -> if (h.item.id == next.id && !h.local && app.downloads.localFile(next.id) == null) return Result.success(h.copy(skipped = skipped)) }
     return playRequest(context, next).map { it.copy(skipped = skipped) }
+}
+
+/**
+ * What comes after an episode the library does not have any more: what stands after its number
+ * in [ordered]. Nothing for a special, whose number says nothing of where it is watched.
+ */
+internal fun afterNumber(ordered: List<Item>, gone: Item): List<Item> {
+    val season = gone.seasonAired?.takeIf { it > 0 } ?: return emptyList()
+    val number = gone.indexAired ?: return emptyList()
+    val before = ordered.indexOfLast { it.seasonAired == season && (it.indexAired ?: Int.MAX_VALUE) <= number }
+    if (before >= 0) return ordered.drop(before + 1)
+    val first = ordered.indexOfFirst { it.seasonAired == season && (it.indexAired ?: 0) > number }
+    return if (first >= 0) ordered.drop(first) else emptyList()
 }
 
 /**

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -127,5 +128,81 @@ func TestReportedLengthMustMatchAVersion(t *testing.T) {
 	}
 	if d, ok := s.playedLength(ctx, "f", "a", 0); !ok || d != 7_200_000 {
 		t.Fatalf("a valid source decides: %d %v", d, ok)
+	}
+}
+
+// An episode's file is replaced while it plays (its item made anew, the old id leading
+// there): the player goes on reporting from the old one. The place is kept, and the choice
+// of the old file's track 1, its dub, does not become the new file's track 1, its Japanese.
+func TestAReplacedFilesTracksAreNotTheNewOnes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	u := &model.User{ID: "u1", Name: "viewer"}
+	if err := st.CreateUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	scope, _ := st.DefaultProfileID(ctx, u.ID)
+	lib := &model.Library{Name: "A", Kind: model.KindSeries, Root: "/a"}
+	if err := st.CreateLibrary(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	const length = int64(1_420_000)
+	episode := func(itemID, srcID string, size int64, langs ...string) {
+		t.Helper()
+		runtime := length
+		if err := st.UpsertItem(ctx, &model.Item{ID: itemID, GUID: "g-e1", LibraryID: lib.ID, Type: model.TypeEpisode, Title: "E1", RuntimeMs: &runtime}); err != nil {
+			t.Fatal(err)
+		}
+		src := &model.MediaSource{ID: srcID, ItemID: itemID, Size: size, DurationMs: length, IsPrimary: true,
+			Parts: []model.MediaPart{{ID: "p-" + srcID, Path: "/a/" + srcID + ".mkv", Size: size, DurationMs: length}}}
+		for i, l := range langs {
+			src.Streams = append(src.Streams, model.MediaStream{Index: i + 1, Type: model.StreamAudio, Codec: "aac", Language: l})
+		}
+		if err := st.ReplaceSource(ctx, src, "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{store: st}
+	report := func(ms int64, more string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/me/progress", strings.NewReader(fmt.Sprintf(`{"itemId":"old","positionMs":%d,"durationMs":%d,"audioIndex":1,%s}`, ms, length, more)))
+		req = req.WithContext(auth.WithPrincipal(req.Context(), &model.Principal{UserID: u.ID, User: u, ScopeID: scope}))
+		rec := httptest.NewRecorder()
+		s.progress(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+	episode("old", "dub", 742, "eng")
+	report(390_000, `"sourceId":"dub","sourceSize":742`)
+	if err := st.RecordDeparture(ctx, "/a/dub.mkv"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteSource(ctx, "dub"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteItem(ctx, "old"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond) // the new one came after the old one left
+	episode("new", "dual", 1483, "jpn", "eng")
+	if _, err := st.SettleDepartures(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// With the size, and from an app that does not say it.
+	for i, more := range []string{`"sourceId":"dub","sourceSize":742`, `"sourceId":"dub"`} {
+		at := int64(400_000 + 10_000*i)
+		report(at, more)
+		d, err := st.GetUserItemData(ctx, scope, "g-e1")
+		if err != nil || d == nil || d.PositionMs != at {
+			t.Fatalf("%s: the place saved is %+v (%v), want %d", more, d, err, at)
+		}
+		if d.AudioStreamIndex == nil || *d.AudioStreamIndex != 2 {
+			t.Fatalf("%s: the dub was chosen, read back as %v; want the new file's English (2)", more, d.AudioStreamIndex)
+		}
 	}
 }

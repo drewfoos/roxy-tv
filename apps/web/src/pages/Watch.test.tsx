@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('../api/client', () => ({ api, px: (n: number) => n, ApiError: class extends Error {} }))
 /** What the page gave the player last. */
-const player = vi.hoisted(() => ({ props: null as null | { item: { id: string }; onNext: () => void; onEnded: () => void } }))
+const player = vi.hoisted(() => ({ props: null as null | { item: Item; next: Item | null; onNext: () => void; onEnded: () => void; onOtherFile: () => Promise<boolean> } }))
 vi.mock('../player/Player', () => ({ Player: (props: never) => ((player.props = props), null) }))
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
@@ -100,5 +100,37 @@ describe('the watch page', () => {
     await act(async () => back())
     await act(async () => {})
     expect(player.props!.item.id).toBe('e1')
+  })
+
+  // An import deletes the old file before the new one is there: the episode goes with it and is
+  // made anew, under another id. The new file was asked for and thrown away (another id), and an
+  // episode opened by its old id had nothing after it (seen on the TV first, 2026-12-28).
+  it('goes on in the new file of an episode made anew, and knows what follows', async () => {
+    const ep = (id: string, n: number, file = 'src-' + id): Item => ({ id, type: 'episode', title: 'Episode ' + n, seriesId: 's', seasonNumber: 1, episodeNumber: n, mediaSources: [{ id: file, size: 10, streams: [] }] }) as unknown as Item
+    api.allItems.mockResolvedValue({ items: [ep('e1', 1), ep('e2', 2), ep('e3', 3)] } as never)
+    const now: Record<string, Item> = { e1: ep('e1', 1), e2: ep('e2', 2), e3: ep('e3', 3) }
+    api.item.mockImplementation((id: string) => Promise.resolve(now[id] ?? ({ id: 's', type: 'series', title: 'S' } as unknown as Item)))
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/watch/e1']}>
+          <Routes>
+            <Route path="/watch/:id" element={<Watch />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+    await act(async () => {})
+    now.e1 = ep('e1-anew', 1, 'better')
+    now.e2 = ep('e2-anew', 2, 'better2')
+    let there = false
+    await act(async () => { there = await player.props!.onOtherFile() })
+    expect(there).toBe(true)
+    expect(player.props!.item.mediaSources![0].id).toBe('better')
+    expect(player.props!.item.id).toBe('e1') // the same video to the player: it goes on where it is
+    expect(player.props!.next?.id).toBe('e2')
+    await act(async () => player.props!.onEnded())
+    await act(async () => {})
+    expect(player.props!.item.mediaSources![0].id).toBe('better2')
+    expect(player.props!.next?.id).toBe('e3')
   })
 })

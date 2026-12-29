@@ -52,8 +52,13 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
         {"index":4,"type":"subtitle","codec":"ass","language":"eng","title":"Signs"}]"""
     /** Episodes whose file is another one by now: its id (the same one: another file under the same name). */
     val replaced = ConcurrentHashMap<Int, String>()
+    /** Of those, the ones whose new file has its sound the other way round: 1 the dub (with no title), 2 the Japanese. */
+    val turned: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     /** Episodes that have no file (any more): the library has no such item, as after its last file went. */
     val gone: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    /** Of those, the ones whose item was made anew with the file, under another id ("i1n"); the old id still names it (GetItemOrMoved). */
+    val anew: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    private fun idOf(n: Int) = if (n in anew) "i${n}n" else "i$n"
     /** How many times episode n's file was replaced: the media token is for one of them (server/internal/api/mediatoken.go, anotherFile). */
     val version = ConcurrentHashMap<Int, Int>()
     /** Addresses that end so are answered with 500. */
@@ -66,12 +71,14 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
     }
     /** Episode [n]'s file as the page that was pressed read it with the item. */
     fun source(n: Int) = """{"id":"${sourceOf(n)}",${sourceFields(n)},"segments":$segments}"""
-    private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n) + 1_000 * (version[n] ?: 0)},"durationMs":${if (replaced.containsKey(n)) 1450000 else 1440000},"streams":$streams"""
+    private fun sourceFields(n: Int) = """"container":"matroska,webm","size":${fileBytes(n) + 1_000 * (version[n] ?: 0)},"durationMs":${if (replaced.containsKey(n)) 1450000 else 1440000},"streams":${if (n in turned) turnedStreams else streams}"""
+    private val turnedStreams = """[$video,{"index":1,"type":"audio","codec":"aac","language":"eng"},{"index":2,"type":"audio","codec":"aac","language":"jpn","isDefault":true},
+        {"index":3,"type":"subtitle","codec":"ass","language":"eng"}]"""
     private fun sourceOf(n: Int) = replaced[n] ?: "s$n"
     /** The library has this file ("s1", or "s1b": the one that took its place). */
     private fun has(source: String) = source[1].digitToInt().let { it !in gone && source == sourceOf(it) }
     private fun last(path: String) = path.substringAfterLast('/')
-    fun item(n: Int) = """{"id":"i$n","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,
+    fun item(n: Int) = """{"id":"${idOf(n)}","type":"episode","title":"Episode $n","seriesId":"show","seasonAired":1,"indexAired":$n,"runtimeMs":1440000,"hasMedia":true,${if (n in turned) "\"userData\":{\"audioIndex\":2}," else ""}
         "mediaSources":[{"id":"${sourceOf(n)}","isPrimary":true,${sourceFields(n)},"segments":$segments}]}"""
     private fun refusedHead(path: String): Pair<Int, String?> = if (path.startsWith("/v1/stream/s") && !has(last(path))) 404 to "file_gone" else head
     val server = RecordingServer(answerHeaders = { r -> if (r.method == "HEAD") listOfNotNull(refusedHead(r.path).second?.let { "X-Roxy-Code" to it }).toMap() else emptyMap() }) { r ->
@@ -82,12 +89,12 @@ internal class ShowServer(private val segments: String = """[{"type":"intro","st
             r.path == "/v1/system/info" -> 200 to """{"product":"roxy","id":"srv-1","api":{"level":1,"minClient":0}}"""
             r.method == "HEAD" -> refusedHead(r.path).first to ""
             r.path.startsWith("/v1/sources/s") && !has(r.path.split('/')[3]) -> 404 to """{"error":"This video is no longer in the library.","code":"file_gone"}"""
-            r.path.startsWith("/v1/items/i") && last(r.path).drop(1).toInt() in gone -> 404 to """{"error":"not found"}"""
+            r.path.startsWith("/v1/items/i") && last(r.path)[1].digitToInt() in gone -> 404 to """{"error":"not found"}"""
             r.path.endsWith("/token") -> 200 to """{"token":"tok${version(r.path.split('/')[3])}","expiresAt":"2099-01-01T00:00:00Z"}"""
             r.path.startsWith("/v1/sources/") && r.path.count { it == '/' } == 3 -> 200 to """{"id":"${last(r.path)}",${sourceFields(last(r.path)[1].digitToInt())},"segments":$segments}"""
             r.path.endsWith("/subtitles/1000") -> 200 to "[Script Info]"
             r.path == "/v1/items" -> 200 to """{"items":[${(1..3).filter { it !in gone }.joinToString(",") { item(it) }}],"total":3}"""
-            r.path.startsWith("/v1/items/i") && r.path.count { it == '/' } == 3 -> 200 to item(r.path.last().digitToInt())
+            r.path.startsWith("/v1/items/i") && r.path.count { it == '/' } == 3 -> 200 to item(last(r.path)[1].digitToInt())
             r.path == "/v1/me/progress" || r.path.startsWith("/v1/me/") -> 204 to ""
             else -> 404 to """{"error":"no"}"""
         }
@@ -151,8 +158,22 @@ internal class PlayerWorld(
     /** Episode [n]'s file is gone from the server: deleted, its item with it. What plays of it goes on for as long as it is held. */
     fun goesFromTheServer(n: Int) { show.gone += n; seeksGoByTheServer() }
 
-    /** Episode [n] has another file on the server by now ("s1b"; [sameName]: under the old one's name, so with its id). */
-    fun isReplaced(n: Int, sameName: Boolean = false) {
+    /**
+     * Episode [n] has another file on the server by now ("s1b"; [sameName]: under the old one's name, so with its id).
+     * [turned]: with its sound tracks the other way round, and the choice saved for it read by the old file's numbers.
+     * [anew]: the old file was deleted before the new one was there, as an import does: the item went with it and was made anew.
+     */
+    fun isReplaced(n: Int, sameName: Boolean = false, turned: Boolean = false, anew: Boolean = false) {
+        if (anew) show.anew += n
+        if (turned) {
+            show.turned += n
+            lib.nextTracks = listOf(
+                mapOf("id" to 1, "type" to "video", "codec" to "h264", "ff-index" to 0),
+                mapOf("id" to 1, "type" to "audio", "codec" to "aac", "lang" to "eng", "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 1),
+                mapOf("id" to 2, "type" to "audio", "codec" to "aac", "lang" to "jpn", "default" to true, "demux-channel-count" to 2, "demux-samplerate" to 48000, "ff-index" to 2),
+                mapOf("id" to 1, "type" to "sub", "codec" to "ass", "lang" to "eng", "ff-index" to 3),
+            )
+        }
         goesFromTheServer(n)
         show.replaced[n] = (show.replaced[n] ?: "s$n") + if (sameName) "" else "b"
         show.version[n] = (show.version[n] ?: 0) + 1

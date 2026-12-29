@@ -479,9 +479,11 @@ export const api = {
   // left paused cannot undo an episode finished on another device since.
   // sourceId: the version playing; its own length decides "watched".
   // durationMs: its length, by which the server finds the version if sourceId is gone.
+  // sourceSize: how large it is: with sourceId, which file the track numbers are of (one
+  // replaced on the server while it plays goes on playing here).
   // state: what the player is doing, for the admin's "Now playing" ('stopped' = it closed).
-  progress: (itemId: string, positionMs: number, audioIndex?: number, subtitleIndex?: number, ageMs?: number, sourceId?: string, durationMs?: number, state?: 'playing' | 'paused' | 'stopped') =>
-    request<void>('POST', '/v1/me/progress', { itemId, positionMs, audioIndex, subtitleIndex, ageMs, sourceId, durationMs, state }, true, true),
+  progress: (itemId: string, positionMs: number, audioIndex?: number, subtitleIndex?: number, ageMs?: number, sourceId?: string, durationMs?: number, state?: 'playing' | 'paused' | 'stopped', sourceSize?: number) =>
+    request<void>('POST', '/v1/me/progress', { itemId, positionMs, audioIndex, subtitleIndex, ageMs, sourceId, sourceSize, durationMs, state }, true, true),
   /** What the player is doing, when there is no new position to save with it. */
   playState: (itemId: string, state: 'playing' | 'paused' | 'stopped') => request<void>('POST', '/v1/me/playing', { itemId, state }, true, true),
   setPlayed: (itemId: string, on: boolean) => (on ? post<{ userData: UserData }>(`/v1/me/played/${itemId}`) : del<{ userData: UserData }>(`/v1/me/played/${itemId}`)),

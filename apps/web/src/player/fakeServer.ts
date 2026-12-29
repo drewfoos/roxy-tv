@@ -17,7 +17,7 @@ export const server = {
   code: '',
   waiting: [] as { what: string; go: () => void }[],
   /** [again]: it was not taken before (the server was away), and is sent again with its age. */
-  saved: [] as { item: string; ms: number; again: boolean; state?: string; audio?: number }[],
+  saved: [] as { item: string; ms: number; again: boolean; state?: string; audio?: number; /** The file the numbers are of: its id and size. */ of?: string }[],
   notTaken: [] as string[],
   tokens: 0,
   reset() {
@@ -45,10 +45,10 @@ export const api = {
   remuxUrl: (id: string, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/remux?start=${start}&audio=${audio}&mt=${mt}`,
   transcodeUrl: (id: string, to: { height: number; light: boolean }, audio: number | null, start: number, mt: string) => `/v1/sources/${id}/transcode?height=${to.height}&light=${to.light}&start=${start}&audio=${audio}&mt=${mt}`,
   remuxStart: (_id: string, start: number) => ask('zero ' + start, () => keyframe(start)),
-  progress: (item: string, ms: number, audio?: number, _sub?: number, _age?: number, _source?: string, _length?: number, state?: string) => {
+  progress: (item: string, ms: number, audio?: number, _sub?: number, _age?: number, source?: string, _length?: number, state?: string, size?: number) => {
     const it = `${item} ${ms}`
     if (!server.up) return server.notTaken.push(it), Promise.reject(gone())
-    server.saved.push({ item, ms, again: server.notTaken.includes(it), state, audio })
+    server.saved.push({ item, ms, again: server.notTaken.includes(it), state, audio, of: `${source} ${size}` })
     return Promise.resolve()
   },
   playState: () => (server.up ? Promise.resolve() : Promise.reject(gone())),

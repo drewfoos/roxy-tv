@@ -55,7 +55,7 @@ const RewatchMinMs = 30_000
 // On a watched item it follows [RewatchMinMs]: a watched item is never also part-way,
 // which used to show "Watched" in the episode list and "Resume" on Home at once.
 func (s *Store) SetProgress(ctx context.Context, userID, guid string, positionMs int64, audio, sub *int) error {
-	_, err := s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, "", RewatchMinMs, 0)
+	_, err := s.setProgress(ctx, userID, guid, positionMs, audio, sub, "", RewatchMinMs, 0)
 	return err
 }
 
@@ -69,20 +69,28 @@ func (s *Store) SetProgressMin(ctx context.Context, userID, guid string, asOf *t
 	if asOf != nil {
 		stamp = asOfStamp(*asOf)
 	}
-	return s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, stamp, minMs, minMs)
+	return s.setProgress(ctx, userID, guid, positionMs, audio, sub, stamp, minMs, minMs)
 }
 
-// SetProgressMinFrom is SetProgressMin for a report that names the version playing
-// ([sourceID]): the tracks chosen are that version's (see chosenAudio). "" is the item's
-// primary version. [rewatchMs] is how far into an item the store has as watched the
+// SetProgressMinFrom is SetProgressMin for a report that names the file playing: its
+// tracks are the ones chosen, and when the item has that file no more the choice saved
+// before stays (see PlayedFile). [rewatchMs] is how far into an item the store has as watched the
 // position must be to begin a rewatch: [minMs] for a viewer who knew it was watched, more
 // for one who did not (see UnknowingRewatchMs).
-func (s *Store) SetProgressMinFrom(ctx context.Context, userID, guid, sourceID string, asOf *time.Time, positionMs, minMs, rewatchMs int64, audio, sub *int) (bool, error) {
+func (s *Store) SetProgressMinFrom(ctx context.Context, userID, guid string, file PlayedFile, asOf *time.Time, positionMs, minMs, rewatchMs int64, audio, sub *int) (bool, error) {
 	stamp := ""
 	if asOf != nil {
 		stamp = asOfStamp(*asOf)
 	}
-	return s.setProgressRewatch(ctx, userID, guid, sourceID, positionMs, audio, sub, stamp, minMs, minMs, max(rewatchMs, minMs))
+	return s.setProgressRewatch(ctx, userID, guid, file, positionMs, audio, sub, stamp, minMs, minMs, max(rewatchMs, minMs))
+}
+
+// PlayedFile is the file a report was made from: the version's id, and the file's size as
+// the player was told it (0: not said). The zero value says nothing: the item's primary
+// version is meant.
+type PlayedFile struct {
+	SourceID string
+	Size     int64
 }
 
 // UnknowingRewatchMs is where a rewatch begins for a viewer who did not know the item was
@@ -119,7 +127,7 @@ const ShortItemMs = 300_000
 // statement, so a live report from another device cannot land between a separate check
 // and the write and then be wound back. False when it was not applied.
 func (s *Store) SetProgressAsOf(ctx context.Context, userID, guid string, at time.Time, positionMs int64, audio, sub *int) (bool, error) {
-	return s.setProgress(ctx, userID, guid, "", positionMs, audio, sub, asOfStamp(at), RewatchMinMs, 0)
+	return s.setProgress(ctx, userID, guid, positionMs, audio, sub, asOfStamp(at), RewatchMinMs, 0)
 }
 
 // asOfStamp is the stored form of a replayed report's time, which is both what it is
@@ -174,22 +182,22 @@ const orUnknown = ` OR (user_item_data.played = 0 AND user_item_data.play_count 
 // unwatched item keeps any position. The two are separate arguments because the minimum
 // of a short item IS [RewatchMinMs]: telling "no minimum" from the value let a peek at a
 // short episode through to Continue Watching.
-func (s *Store) setProgress(ctx context.Context, userID, guid, sourceID string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin int64) (bool, error) {
-	return s.setProgressRewatch(ctx, userID, guid, sourceID, positionMs, audio, sub, asOf, minMs, unwatchedMin, minMs)
+func (s *Store) setProgress(ctx context.Context, userID, guid string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin int64) (bool, error) {
+	return s.setProgressRewatch(ctx, userID, guid, PlayedFile{}, positionMs, audio, sub, asOf, minMs, unwatchedMin, minMs)
 }
 
 // setProgressRewatch is setProgress with where a rewatch of a watched item begins given
 // apart ([rewatchMs], never under [minMs]): a position under it on a watched item is a
 // peek, which changes nothing.
-func (s *Store) setProgressRewatch(ctx context.Context, userID, guid, sourceID string, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin, rewatchMs int64) (bool, error) {
+func (s *Store) setProgressRewatch(ctx context.Context, userID, guid string, file PlayedFile, positionMs int64, audio, sub *int, asOf string, minMs, unwatchedMin, rewatchMs int64) (bool, error) {
 	newPos, newStamp := positionMs, any(stampOr(asOf))
 	if positionMs < unwatchedMin {
 		newPos, newStamp = 0, nil
 	}
-	a, b := intPtrNull(audio), intPtrNull(sub)
 	res, err := execSQL(ctx, s.db, `INSERT INTO user_item_data (scope_id, item_guid, position_ms, last_played_at, audio_stream_index, subtitle_stream_index,
 			audio_stream_key, subtitle_stream_key, audio_stream_key_for, subtitle_stream_key_for)
-		VALUES (?, ?, ?, ?, ?, ?, `+chosenAudio+`, `+chosenSubtitle+`, ?, ?)
+		SELECT ?, ?, ?, ?, `+chosenAudio+`, `+chosenSubtitle+`, `+chosenAudioKey+`, `+chosenSubtitleKey+`, `+chosenAudio+`, `+chosenSubtitle+`
+		FROM `+chosen+` WHERE true
 		ON CONFLICT(scope_id, item_guid) DO UPDATE SET
 			position_ms = CASE WHEN user_item_data.played = 1 AND excluded.position_ms < ? THEN user_item_data.position_ms
 				WHEN excluded.position_ms < ? THEN 0 ELSE excluded.position_ms END,
@@ -203,7 +211,8 @@ func (s *Store) setProgressRewatch(ctx context.Context, userID, guid, sourceID s
 			subtitle_stream_key = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key ELSE excluded.subtitle_stream_key END,
 			audio_stream_key_for = CASE WHEN excluded.audio_stream_index IS NULL THEN user_item_data.audio_stream_key_for ELSE excluded.audio_stream_key_for END,
 			subtitle_stream_key_for = CASE WHEN excluded.subtitle_stream_index IS NULL THEN user_item_data.subtitle_stream_key_for ELSE excluded.subtitle_stream_key_for END`+unlessNewer,
-		userID, guid, newPos, newStamp, a, b, a, a, guid, sourceID, b, b, guid, sourceID, a, b,
+		userID, guid, newPos, newStamp,
+		intPtrNull(audio), intPtrNull(sub), file.SourceID, guid, file.SourceID, file.Size, file.Size, file.SourceID, file.SourceID,
 		rewatchMs, unwatchedMin, minMs, rewatchMs, rewatchMs, rewatchMs, asOf, asOf, asOf)
 	return applied(res, err)
 }
@@ -227,22 +236,37 @@ func (s *Store) setProgressRewatch(ctx context.Context, userID, guid, sourceID s
 // the number is read as it is.
 const trackKey SQL = `COALESCE(st.language, '') || char(31) || COALESCE(st.title, '')`
 
-// chosenIn ends chosenAudio and chosenSubtitle: the stream of that number in the version
-// named (a report's sourceId, when it is one of the item's), else in the primary one.
-// When that version has no stream of the number the key is empty, which no track's is,
-// so nothing is read back for it; an item with no version known keeps no key (read as it
-// is). Takes the index, the item's GUID and the source id.
-const chosenIn = ` AND st.stream_index = ?), '') END
-	FROM (SELECT (SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id
-		WHERE i.guid = ? ORDER BY ms.id = ? DESC, ms.is_primary DESC, ms.id LIMIT 1) AS id) src) END`
+// chosen is what a report chose (audio, sub: the numbers it gave) and the version those
+// numbers are of (file): the item's primary one when the report names none, else the one
+// it names, and only while that is the file it was made from. With its size said (see
+// PlayedFile) that is the item's version of that size, under whatever name it has by now
+// (a renamed file is another version id), and never another file written over it; without,
+// the version of that id. No file: the one that plays has left the library. A television
+// goes on playing it from the handle it has, and its "track 1" was looked up in the file
+// that had taken its place: the English dub of the old one was saved as the Japanese of
+// the new one, and the next opening was in Japanese (2026-12-28).
+//
+// Takes the two numbers, the source id, the item's GUID, the source id, the size twice,
+// and the source id twice.
+const chosen SQL = `(SELECT ? AS audio, ? AS sub, ? AS source, (SELECT ms.id FROM media_sources ms JOIN items i ON i.id = ms.item_id
+		WHERE i.guid = ? AND CASE WHEN ? = '' THEN 1 WHEN ? > 0 THEN ms.size = ? ELSE ms.id = ? END
+		ORDER BY ms.id = ? DESC, ms.is_primary DESC, ms.id LIMIT 1) AS file) chosen`
 
-// chosenAudio and chosenSubtitle are the key of the track a report chose (none for no
-// choice, or subtitles off). Each takes the index twice, then the GUID and the source id.
+// chosenAudio and chosenSubtitle are the numbers as they are saved: none (which leaves the
+// saved choice as it is) when they are of a file the item has no more. Subtitles off (-1)
+// is no track of any file, and stands.
+//
+// chosenAudioKey and chosenSubtitleKey are the keys of those tracks. When the file has no
+// stream of the number the key is empty, which no track's is, so nothing is read back for
+// it; an item with no version known, in a report that names none, keeps no key (its number
+// is read as it is).
 const (
-	chosenAudio = `CASE WHEN COALESCE(?, -1) < 0 THEN NULL ELSE (SELECT CASE WHEN src.id IS NULL THEN NULL
-		ELSE COALESCE((SELECT ` + trackKey + ` FROM media_streams st WHERE st.source_id = src.id AND st.type = 'audio'` + chosenIn
-	chosenSubtitle = `CASE WHEN COALESCE(?, -1) < 0 THEN NULL ELSE (SELECT CASE WHEN src.id IS NULL THEN NULL
-		ELSE COALESCE((SELECT ` + trackKey + ` FROM media_streams st WHERE st.source_id = src.id AND st.type = 'subtitle'` + chosenIn
+	chosenAudio    SQL = `CASE WHEN chosen.source = '' OR chosen.file IS NOT NULL OR chosen.audio < 0 THEN chosen.audio END`
+	chosenSubtitle SQL = `CASE WHEN chosen.source = '' OR chosen.file IS NOT NULL OR chosen.sub < 0 THEN chosen.sub END`
+	chosenAudioKey     = `CASE WHEN COALESCE(chosen.audio, -1) >= 0 AND chosen.file IS NOT NULL THEN COALESCE((SELECT ` + trackKey + `
+		FROM media_streams st WHERE st.source_id = chosen.file AND st.type = 'audio' AND st.stream_index = chosen.audio), '') END`
+	chosenSubtitleKey = `CASE WHEN COALESCE(chosen.sub, -1) >= 0 AND chosen.file IS NOT NULL THEN COALESCE((SELECT ` + trackKey + `
+		FROM media_streams st WHERE st.source_id = chosen.file AND st.type = 'subtitle' AND st.stream_index = chosen.sub), '') END`
 )
 
 // primaryNow is the item's primary version, inside a read of user_item_data.
@@ -253,6 +277,12 @@ const primaryNow SQL = `(SELECT ms.id FROM media_sources ms JOIN items i ON i.id
 // columns of a read of user_item_data. The saved number while it is still the track, else
 // the first track of the primary version that is (written as two reads: an ORDER BY that
 // names the outer row is refused by the SQLite of other tools reading the file).
+//
+// An audio choice is above all a language, and releases name the same track differently (a
+// dub titled "English Dub" gave way to one with no title, 2026-12-28, and the choice was
+// lost): with no track of that language and title, it is the first of that language that
+// is not a commentary or a description for the blind. Not so for subtitles: a language has
+// several kinds of them (dialogue, signs, SDH), and the player's own rule tells them apart.
 const (
 	savedAudio = `CASE WHEN audio_stream_index IS NULL OR audio_stream_key IS NULL THEN audio_stream_index
 		ELSE COALESCE(
@@ -260,7 +290,10 @@ const (
 				AND st.type = 'audio' AND ` + trackKey + ` = user_item_data.audio_stream_key),
 			CASE WHEN audio_stream_key_for <> audio_stream_index THEN audio_stream_index END,
 			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
-				AND ` + trackKey + ` = user_item_data.audio_stream_key)) END`
+				AND ` + trackKey + ` = user_item_data.audio_stream_key),
+			(SELECT MIN(st.stream_index) FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.type = 'audio'
+				AND st.language <> '' AND st.language = substr(user_item_data.audio_stream_key, 1, instr(user_item_data.audio_stream_key, char(31)) - 1)
+				AND COALESCE(st.title, '') NOT LIKE '%comment%' AND COALESCE(st.title, '') NOT LIKE '%descri%')) END`
 	savedSubtitle = `CASE WHEN subtitle_stream_index IS NULL OR subtitle_stream_index < 0 OR subtitle_stream_key IS NULL THEN subtitle_stream_index
 		ELSE COALESCE(
 			(SELECT st.stream_index FROM media_streams st WHERE st.source_id = ` + primaryNow + ` AND st.stream_index = user_item_data.subtitle_stream_index

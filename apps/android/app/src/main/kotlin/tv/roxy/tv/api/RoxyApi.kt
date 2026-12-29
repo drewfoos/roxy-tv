@@ -787,9 +787,11 @@ class RoxyApi(private val prefs: Prefs) {
      * stale one cannot undo what another device did since; [at] is for older servers.
      * [profileId]: the profile that watched, sent with this request whichever profile is
      * active now (a queued report); null = the active one, as every other call.
+     * [sourceSize]: how large the file playing is, which says with [sourceId] what file the
+     * track numbers are of: one replaced on the server while it plays goes on playing here.
      */
-    suspend fun progress(itemId: String, positionMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null, at: Long? = null, ageMs: Long? = null, sourceId: String? = null, durationMs: Long? = null, profileId: String? = null, knewPlayed: Boolean? = null) {
-        val body = ProgressRequest(itemId, positionMs, audioIndex, subtitleIndex, at, ageMs, sourceId, durationMs, knewPlayed)
+    suspend fun progress(itemId: String, positionMs: Long, audioIndex: Int? = null, subtitleIndex: Int? = null, at: Long? = null, ageMs: Long? = null, sourceId: String? = null, durationMs: Long? = null, profileId: String? = null, knewPlayed: Boolean? = null, sourceSize: Long? = null) {
+        val body = ProgressRequest(itemId, positionMs, audioIndex, subtitleIndex, at, ageMs, sourceId, durationMs, knewPlayed, sourceSize)
         postNoBody("/v1/me/progress", json.encodeToString(ProgressRequest.serializer(), body), profileId)
     }
 
@@ -2295,7 +2297,7 @@ data class WebhookEventsResponse(val events: List<WebhookEvent> = emptyList())
 @Serializable
 private data class ProgressRequest(val itemId: String, val positionMs: Long, val audioIndex: Int? = null, val subtitleIndex: Int? = null, val at: Long? = null, val ageMs: Long? = null, val sourceId: String? = null, val durationMs: Long? = null,
     /** What the viewing knew of the item's watched state when it began (offline audit OA-1). */
-    val knewPlayed: Boolean? = null)
+    val knewPlayed: Boolean? = null, val sourceSize: Long? = null)
 
 /**
  * Subtitle tracks as mpv will number them (1..N in container order; embedded first,
