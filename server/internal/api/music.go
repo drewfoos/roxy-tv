@@ -1251,7 +1251,8 @@ func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
 	}
 	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
 		width = snapWidth(width)
-		variant := fmt.Sprintf("%s.w%d.jpg", path, width)
+		s.coverAsked(width)
+		variant := coverCopy(path, width)
 		// A picture that cannot be made smaller (a file whose header reads as an image
 		// and whose body does not decode: a cover saved with a bad checksum), or that is
 		// no larger than what is asked for, is sent as it is: a browser is more forgiving

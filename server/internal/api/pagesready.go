@@ -82,6 +82,7 @@ func (s *Server) makePagesReady(ctx context.Context, st *pagesReady, gap time.Du
 		}
 	}
 	s.makeTitlePictures(ctx, st)
+	s.makeMusicCovers(ctx, min(gap, coversReadyGap))
 	s.makeDiscoverBanners(ctx, st.front, gap)
 }
 
@@ -381,7 +382,7 @@ func (a askedPicture) same(b askedPicture) bool { return a.Type == b.Type && a.W
 
 const (
 	askedKey      = "films:pictures"
-	askedMax      = 24                  // sizes remembered: a few for each kind of device
+	askedMax      = 32                  // sizes remembered: a few for each kind of device
 	askedLife     = 60 * 24 * time.Hour // a device that is gone
 	askedPageLife = time.Minute         // a page asks for its pictures right behind itself
 	askedEarly    = time.Second         // or just before: they cross on the way

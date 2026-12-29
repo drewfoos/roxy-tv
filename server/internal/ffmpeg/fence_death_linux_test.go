@@ -96,7 +96,8 @@ func TestAFencedProgramEndsWithItsServer(t *testing.T) {
 			}
 			_ = server.Wait()
 			for began := time.Now(); running(); time.Sleep(10 * time.Millisecond) {
-				if time.Since(began) > time.Second {
+				// (It is told at once, but on a machine short of memory it may need seconds to go; one not told sleeps for 60.)
+				if time.Since(began) > 10*time.Second {
 					t.Fatal("the program runs on after its server was killed")
 				}
 			}
