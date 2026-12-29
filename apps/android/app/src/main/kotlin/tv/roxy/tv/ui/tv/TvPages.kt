@@ -23,7 +23,7 @@ internal val SeriesLogoWidth = 240.dp
 internal val SeriesLogoHeight = 125.dp
 internal val EpisodeThumbWidth = 192.dp
 /** The cover beside an album's songs. */
-internal val AlbumCoverSize = 190.dp
+internal val AlbumCoverSize = 220.dp
 /** The box a Discover title's logo stands in. */
 internal val DiscoverLogoWidth = 280.dp
 internal val DiscoverLogoHeight = 110.dp

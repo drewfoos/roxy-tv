@@ -72,7 +72,7 @@ class TvMusicReturnTest {
                 val holder = rememberSaveableStateHolder()
                 TvShell(current = rail.takeIf { there }, onSelect = { rail = it }, onSwitchProfile = {}, music = true) {
                     if (there && rail == RailPage.Music) holder.SaveableStateProvider("music") {
-                        TvMusicLibraryBody(shelves(emptyList()), "albums", Shown.Ready(albums), NowPlaying(), hands, onShelf = {}, onRetry = {})
+                        TvMusicLibraryBody(shelves(), "albums", Shown.Ready(albums), NowPlaying(), hands, onShelf = {}, onRetry = {})
                     }
                     else Box(Modifier.size(10.dp).focusable())
                 }

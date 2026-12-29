@@ -22,7 +22,7 @@ class NoRawErrorTextTest {
     // (The last: the mapping's words cut up again, as "substringAfter(": ")" did to the raw line before.)
 
     @Test fun noPageShowsAnExceptionsOwnText() {
-        val found = pages.filter { it.name != "TvMusic.kt" }.flatMap { f ->
+        val found = pages.flatMap { f ->
             f.readLines().mapIndexedNotNull { i, line -> if (raw.containsMatchIn(line) && "Timber" !in line) "${f.relativeTo(root)}:${i + 1}: ${line.trim()}" else null }
         }
         assertEquals(emptyList<String>(), found)

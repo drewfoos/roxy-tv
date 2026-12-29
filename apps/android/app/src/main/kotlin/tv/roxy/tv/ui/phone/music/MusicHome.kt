@@ -126,7 +126,7 @@ class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = R
         val shown = _state.value as? MusicHomeState.Ready
         _state.value = shown?.copy(refreshing = pulled) ?: MusicHomeState.Loading
         viewModelScope.launch {
-            runCatching { read() }
+            runCatching { readMusicHome(music, seed) }
                 .onSuccess { _state.value = MusicHomeState.Ready(it) }
                 .onFailure { t ->
                     Timber.w(t, "music home")
@@ -135,14 +135,15 @@ class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = R
             loading = false
         }
     }
+}
 
-    private suspend fun read(): MusicHomeData = coroutineScope {
-        val home = async { music.home() }
-        val playlists = async { runCatching { music.playlists() }.onFailure { Timber.w(it, "music home: playlists") }.getOrDefault(emptyList()) }
-        val explore = async { runCatching { music.albums(AlbumsQuery(sort = "random", seed = seed, limit = HOME_ROW)).albums }.onFailure { Timber.w(it, "music home: albums") }.getOrDefault(emptyList()) }
-        val artists = async { runCatching { music.artists(ArtistsQuery(sort = "tracks", limit = HOME_ROW)).artists }.onFailure { Timber.w(it, "music home: artists") }.getOrDefault(emptyList()) }
-        MusicHomeData(home.await(), playlists.await(), explore.await(), artists.await())
-    }
+/** What Home is made of, read: the server's home answer, and beside it the rows whose failing only leaves them out. [seed]: see [MusicHomeViewModel]. (The TV's Home is made of the same.) */
+suspend fun readMusicHome(music: MusicApi, seed: Long): MusicHomeData = coroutineScope {
+    val home = async { music.home() }
+    val playlists = async { runCatching { music.playlists() }.onFailure { Timber.w(it, "music home: playlists") }.getOrDefault(emptyList()) }
+    val explore = async { runCatching { music.albums(AlbumsQuery(sort = "random", seed = seed, limit = HOME_ROW)).albums }.onFailure { Timber.w(it, "music home: albums") }.getOrDefault(emptyList()) }
+    val artists = async { runCatching { music.artists(ArtistsQuery(sort = "tracks", limit = HOME_ROW)).artists }.onFailure { Timber.w(it, "music home: artists") }.getOrDefault(emptyList()) }
+    MusicHomeData(home.await(), playlists.await(), explore.await(), artists.await())
 }
 
 /**

@@ -98,7 +98,8 @@ class TvMusicTest {
     )
     private val sheet = SheetHost()
     private val menus by lazy { tv.roxy.tv.ui.phone.music.MusicMenus(player, sheet, tv.roxy.tv.ui.phone.music.NameHost(), ToastHost(), tv.roxy.tv.ui.phone.music.MusicGo(), NoActions, scope) }
-    private fun hands(hearts: Hearts? = null) = TvMusicHands(player, menus, sheet, hearts, open = { opened += it })
+    private fun hands(hearts: Hearts? = null, reads: MusicBrowse? = null) = TvMusicHands(player, menus, sheet, hearts, open = { opened += it }, reads = reads, radio = { of -> radios += of.kind + " " + of.id; listOf(c) })
+    private val radios = ArrayList<String>()
 
     private object NoActions : tv.roxy.tv.api.MusicActions {
         override suspend fun playlists(): List<MusicPlaylist> = emptyList()
@@ -168,27 +169,39 @@ class TvMusicTest {
 
     // ---- shelves and tiles
 
-    @Test fun theLibrarysListIsTheFixedWaysThenTheGenresFullestFirst() {
-        val all = shelves(listOf(MusicGenre("Ambient", trackCount = 3), MusicGenre("Rock", trackCount = 40), MusicGenre("Jazz", trackCount = 3)))
-        assertEquals(listOf("search", "played", "added", "most", "songs", "albums", "artists", "playlists", "genre:Rock", "genre:Ambient", "genre:Jazz"), all.map { it.key })
-        assertEquals("Rock", all[8].label)
+    @Test fun theListIsSevenWaysAndTheGenresAreOneOfThem() = runBlocking {
+        assertEquals(listOf("search", "home", "songs", "albums", "artists", "playlists", "genres"), shelves().map { it.key })
+        val genres = suspend { listOf(MusicGenre("Ambient", trackCount = 3), MusicGenre("Rock", trackCount = 40), MusicGenre("Jazz", trackCount = 3)) }
+        val tiles = readShelf("genres", Library(), genres = genres)
+        assertEquals("the fullest first", listOf("Rock", "Ambient", "Jazz"), tiles.map { it.title })
+        assertEquals(listOf(Route.MusicGenre("Rock"), "40 songs"), tiles[0].let { listOf(it.open, it.line) })
+    }
+
+    @Test fun aListIsReadInTheOrderChosenAndTheOrderChosenAgainTurnsItAround() = runBlocking {
+        val lib = Library()
+        assertEquals("sorted as the phone's lists are", listOf(true, true, true, false, false), listOf("songs", "albums", "artists", "playlists", "genres").map { sortsOf(it).isNotEmpty() })
+        val set = ArrayList<tv.roxy.tv.ui.phone.music.Order>()
+        val sorts = sortsOf("songs")
+        val sheet = sortSheet(sorts, firstOrder("songs")) { set += it }
+        assertEquals(sorts.map { it.label }, sheet.entries.map { it.label })
+        sheet.entries[1].onSelect()
+        sheet.entries[0].onSelect()
+        assertEquals(listOf(sorts[1].id, sorts[0].id), set.map { it.sort })
+        assertEquals("the one it has: turned around", !firstOrder("songs").down, set[1].down)
+        readShelf("songs", lib, set[0])
+        assertEquals(listOf("songs by " + sorts[1].id), lib.asked)
+        assertTrue("each order is a list of its own among the kept ones", ShelfCache.keyOf("songs", set[0]) != ShelfCache.keyOf("songs", set[1]))
     }
 
     @Test fun aShelfHoldsSongsOrThingsThatOpenAPage() = runBlocking {
         val lib = Library()
-        assertEquals("a song played twice is there once", listOf("song:b", "song:a"), readShelf("played", lib).map { it.key })
-        assertEquals(listOf("song:c"), readShelf("most", lib).map { it.key })
-        val added = readShelf("added", lib)
-        assertEquals(listOf("album:al1", "song:c"), added.map { it.key })
-        assertEquals(Route.MusicAlbum("al1"), added[0].open)
-        assertEquals(c, added[1].track)
         assertEquals(listOf("song:a", "song:b", "song:c"), readShelf("songs", lib).map { it.key })
+        assertEquals(Route.MusicAlbum("al1"), readShelf("albums", lib).single().open)
         assertEquals(Route.MusicArtist("ar1"), readShelf("artists", lib).single().open)
         assertEquals("3 songs", readShelf("artists", lib).single().line)
         val lists = readShelf("playlists", lib)
         assertEquals("the liked songs are a playlist among the playlists", listOf(Route.MusicLiked, Route.MusicPlaylist("pl1")), lists.map { it.open })
-        readShelf("genre:Rock", lib)
-        assertEquals(listOf("songs by title", "artists by name", "artists by name", "songs by artist of Rock"), lib.asked)
+        assertEquals(listOf("songs by title", "albums by artist", "artists by name", "artists by name"), lib.asked)
         assertEquals(emptyList<MusicTile>(), readShelf("nothing", lib))
     }
 
@@ -208,16 +221,53 @@ class TvMusicTest {
 
     @Test fun holdingOkOnASongBringsItsMenu() {
         holdTile(albumTile(album), hands())
-        assertNull("a thing that opens a page has its menu there", sheet.ask)
+        assertNull("nothing to read its songs with: no menu", sheet.ask)
         holdTile(songTile(b), hands())
         assertEquals("Song b", sheet.ask?.title)
         assertEquals(listOf("Play next", "Add to queue", "Add to playlist…", "Start radio", "Go to artist", "Go to album"), sheet.ask?.entries?.map { it.label })
     }
 
-    @Test fun whatWasFoundIsSongsThenAlbumsThenArtists() = runBlocking {
+    @Test fun holdingOkOnAnAlbumBringsItsMenuAndItsSongsAreReadOnlyWhenOneIsChosen() {
+        val lib = Library()
+        val h = hands(reads = lib)
+        assertTrue(holds(albumTile(album), h) && holds(artistTile(artist), h) && holds(playlistTile(list), h) && !holds(albumTile(album), hands()))
+        holdTile(albumTile(album), h)
+        assertEquals("Tidelands", sheet.ask?.title)
+        assertEquals("the pair at the top, then the rest", listOf("Play next", "Add to queue"), tv.roxy.tv.ui.phone.music.sheetParts(sheet.ask!!.entries).second.map { it.label })
+        assertEquals(emptyList<String>(), did)
+        sheet.ask!!.entries.first { it.label == "Play" }.onSelect()
+        assertEquals("played from the album, as its own page would", listOf("play abc from 0 of album al1"), did)
+    }
+
+    @Test fun aMixPlaysAndHeldHasItsMenu() {
+        val mix = MusicTile("mix:ar1", "Kite", "Mix", radio = tv.roxy.tv.api.RadioOf("artist", "ar1"))
+        val h = hands(reads = Library())
+        holdTile(mix, h)
+        assertEquals("Kite", sheet.ask?.title)
+        sheet.ask!!.entries.first { it.label == "Go to artist" }.onSelect()
+        assertEquals(listOf<Route>(Route.MusicArtist("ar1")), opened)
+        assertEquals("the radio is asked for only when its songs are wanted", emptyList<String>(), radios)
+        sheet.ask!!.entries.first { it.label == "Play" }.onSelect()
+        assertEquals(listOf("artist ar1"), radios)
+        assertEquals(listOf("play c from 0"), did)
+    }
+
+    @Test fun whatWasFoundIsSongsThenAlbumsThenArtistsEachUnderItsHead() = runBlocking {
         val found = foundTiles(Library().search("ki"))
         assertEquals(listOf("song:b", "album:al1", "artist:ar1"), found.map { it.key })
-        assertEquals(listOf("Kite", "Album  ·  Kite", "Artist"), found.map { it.line })
+        assertEquals(listOf("Kite", "Kite", "3 songs"), found.map { it.line })
+        val parts = foundParts(found)
+        assertEquals(listOf("Songs" to TileForm.Row, "Albums" to TileForm.Cover, "Artists" to TileForm.Round), parts.map { it.head to it.form })
+        assertEquals("a kind of which nothing was found has no head", listOf("Songs", "Artists"), foundParts(found.filter { it.open !is Route.MusicAlbum }).map { it.head })
+    }
+
+    @Test fun theCellsOfAGridBeginEachPartOnALineOfItsOwn() {
+        fun songs(n: Int) = (1..n).map { songTile(song("s$it")) }
+        val cells = cellsOf(listOf(TilePart("Songs", null, TileForm.Row, songs(3)), TilePart("Albums", null, TileForm.Cover, listOf(albumTile(album)))))
+        assertEquals(listOf("#Songs", "song:s1", "song:s2", "song:s3", "#Albums", "album:al1"), cells.map { it.key })
+        assertEquals(listOf(true, false, true), cells.subList(1, 4).map { it.first })
+        assertEquals("Up from the first line of all is the way out", listOf(true, true, false, false), listOf(cells[1], cells[2], cells[3], cells[5]).map { it.top })
+        assertEquals(listOf(SLOTS, SLOTS / 2, SLOTS / 2), cells.take(3).map { it.span })
     }
 
     @Test fun aPageOfSongsSaysWhatItIsAndWhereItsQueueComesFrom() = runBlocking {
@@ -286,35 +336,38 @@ class TvMusicTest {
         val picked = ArrayList<String>()
         val state = mutableStateOf<Shown<List<MusicTile>>>(Shown.Reading)
         val now = mutableStateOf(NowPlaying())
+        val shelf = mutableStateOf("songs")
         compose.mainClock.autoAdvance = false
-        compose.setContent { TvMusicLibraryBody(shelves(listOf(MusicGenre("Rock", 4))), "songs", state.value, now.value, hands(), onShelf = { picked += it }, onRetry = {}) }
+        compose.setContent { TvMusicLibraryBody(shelves(), shelf.value, state.value, now.value, hands(), onShelf = { picked += it }, onRetry = {}) }
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithTag("music-reading").assertExists()
         compose.onNodeWithText("Albums").performClick()
         assertEquals(listOf("albums"), picked)
-        state.value = Shown.Ready(listOf(songTile(a), songTile(b), albumTile(album)))
+        state.value = Shown.Ready(listOf(songTile(a), songTile(b)))
         drawn()
-        compose.onAllNodes(hasTestTag("music-tile")).assertCountEquals(3)
+        compose.onAllNodes(hasTestTag("music-tile")).assertCountEquals(2)
         compose.onAllNodes(hasTestTag("tile-plays"), useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithText("Song b").performClick()
         assertEquals(listOf("play ab from 1"), did)
-        compose.onNodeWithText("Tidelands").performClick()
-        assertEquals(listOf<Route>(Route.MusicAlbum("al1")), opened)
         now.value = NowPlaying(track = b, playing = true, index = 1, count = 2)
         drawn()
         compose.onAllNodes(hasTestTag("tile-plays"), useUnmergedTree = true).assertCountEquals(1)
+        shelf.value = "albums"
+        state.value = Shown.Ready(listOf(albumTile(album)))
+        drawn()
+        compose.onNodeWithText("Tidelands").performClick()
+        assertEquals(listOf<Route>(Route.MusicAlbum("al1")), opened)
         state.value = Shown.Ready(emptyList())
         drawn()
         compose.onNodeWithText("Nothing here yet.").assertExists()
         assertEquals("No playlists yet.", emptyShelfSays("playlists"))
-        assertEquals("Nothing was played yet.", emptyShelfSays("played"))
     }
 
     @Test fun theMusicPageHasItsSearchAndItsWayToWhatPlays() {
         val now = mutableStateOf(NowPlaying())
         val found = mutableStateOf<Shown<List<MusicTile>>?>(null)
         compose.mainClock.autoAdvance = false
-        compose.setContent { TvMusicLibraryBody(shelves(emptyList()), SEARCH_SHELF, Shown.Reading, now.value, hands(), onShelf = {}, onRetry = {}, words = "ki", found = found.value) }
+        compose.setContent { TvMusicLibraryBody(shelves(), SEARCH_SHELF, Shown.Reading, now.value, hands(), onShelf = {}, onRetry = {}, words = "ki", found = found.value) }
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("Type a song's, an album's or an artist's name.").assertExists()
         compose.onAllNodes(hasTestTag("music-reading")).assertCountEquals(0) // the search is no shelf that is read
@@ -337,7 +390,7 @@ class TvMusicTest {
         val songs = (1..60).map { songTile(song("s$it")) }
         val albums = (1..60).map { albumTile(MusicAlbum(id = "al$it", title = "Album $it")) }
         val selected = mutableStateOf("songs")
-        compose.setContent { TvMusicLibraryBody(shelves(emptyList()), selected.value, Shown.Ready(if (selected.value == "songs") songs else albums), NowPlaying(), hands(), onShelf = {}, onRetry = {}) }
+        compose.setContent { TvMusicLibraryBody(shelves(), selected.value, Shown.Ready(if (selected.value == "songs") songs else albums), NowPlaying(), hands(), onShelf = {}, onRetry = {}) }
         compose.onNodeWithTag("music-tiles").performScrollToIndex(48)
         compose.onAllNodes(hasText("Song s1")).assertCountEquals(0)
         selected.value = "albums"
@@ -347,11 +400,12 @@ class TvMusicTest {
 
     // tv-jank.md: changing the shelf composed the whole new grid in one frame (50-111 ms on the TV, 4-8 ms a tile).
     @Test fun anotherShelfComesInAFewTilesAFrame() {
-        val songs = (1..60).map { songTile(song("s$it")) }
+        // (Two shelves of the same tiles: the songs' are rows, more of them on a screen.)
+        val songs = (1..60).map { albumTile(MusicAlbum(id = "s$it", title = "Song s$it")) }
         val albums = (1..60).map { albumTile(MusicAlbum(id = "al$it", title = "Album $it")) }
-        val selected = mutableStateOf("songs")
+        val selected = mutableStateOf("playlists")
         compose.mainClock.autoAdvance = false
-        compose.setContent { TvMusicLibraryBody(shelves(emptyList()), selected.value, Shown.Ready(if (selected.value == "songs") songs else albums), NowPlaying(), hands(), onShelf = {}, onRetry = {}) }
+        compose.setContent { TvMusicLibraryBody(shelves(), selected.value, Shown.Ready(if (selected.value == "playlists") songs else albums), NowPlaying(), hands(), onShelf = {}, onRetry = {}) }
         compose.mainClock.advanceTimeBy(1_000)
         val full = compose.onAllNodes(hasTestTag("music-tile")).fetchSemanticsNodes().size
         assertTrue("the screen holds rows of tiles ($full)", full >= 8)
@@ -379,7 +433,7 @@ class TvMusicTest {
         compose.mainClock.autoAdvance = false
         compose.setContent { TvMusicSongsBody(songs, now.value, hands(hearts)) }
         compose.mainClock.advanceTimeBy(300)
-        compose.onNodeWithText("PLAY").assertExists()
+        compose.onNode(hasTestTag("songs-play") and hasText("Play")).assertExists()
         compose.onNodeWithTag("songs-play").performClick()
         compose.onNodeWithTag("songs-shuffle").performClick()
         compose.onNodeWithText("Song c").performClick()
@@ -389,7 +443,7 @@ class TvMusicTest {
         now.value = NowPlaying(track = c, playing = true, index = 2, count = 3, from = PlayedFrom.album("al1"))
         drawn()
         compose.onAllNodes(hasTestTag("row-plays"), useUnmergedTree = true).assertCountEquals(1)
-        compose.onNodeWithText("PAUSE").assertExists()
+        compose.onNode(hasTestTag("songs-play") and hasText("Pause")).assertExists()
         compose.onNodeWithTag("songs-play").performClick()
         compose.onNodeWithText("Song c").performClick()
         compose.onNodeWithText("Song a").performClick()
@@ -397,12 +451,12 @@ class TvMusicTest {
         // The same song, but of another queue (a playlist's): this page did not start it.
         now.value = NowPlaying(track = c, playing = true, index = 0, count = 1, from = PlayedFrom.playlist("pl1"))
         drawn()
-        compose.onNodeWithText("PLAY").assertExists()
-        compose.onNodeWithText("LIKE").assertExists()
+        compose.onNode(hasTestTag("songs-play") and hasText("Play")).assertExists()
+        compose.onNode(hasTestTag("songs-heart") and hasContentDescription("Like")).assertExists()
         compose.onNodeWithTag("songs-heart").performClick()
         drawn()
         assertEquals(listOf("album al1 true"), saved)
-        compose.onNodeWithText("LIKED").assertExists()
+        compose.onNode(hasTestTag("songs-heart") and hasContentDescription("Liked")).assertExists()
     }
 
     @Test fun whatPlaysHasItsButtonsItsQueueAndItsLyrics() {
@@ -421,22 +475,25 @@ class TvMusicTest {
         drawn()
         compose.onNode(hasTestTag("now-position") and hasText("1:10")).assertExists() // it follows the song
         at = 65_000
-        for (says in listOf("Next", "Previous", "Pause", "Shuffle", "Forward ten seconds", "Back ten seconds")) compose.onNode(hasContentDescription(says)).performClick()
-        assertEquals(listOf("next", "previous", "toggle", "shuffle is true", "seek 75000", "seek 55000"), did)
+        for (says in listOf("Next", "Previous", "Pause", "Shuffle")) compose.onNode(hasContentDescription(says)).performClick()
+        assertEquals(listOf("next", "previous", "toggle", "shuffle is true"), did)
         did.clear()
-        // The queue: OK on another song goes to it; OK on the one that plays goes back to the player's buttons, on
+        // The queue stands beside the player when it is asked for: OK on another song goes to it; OK on the one that plays goes back to the player's buttons, on
         // Play/Pause, and does not pause it (Drew 2026-12-16).
+        compose.onAllNodes(hasTestTag("now-queue")).assertCountEquals(0)
+        compose.onNode(hasContentDescription("Queue")).performClick()
+        drawn()
         compose.onNodeWithText("Song c").performClick()
         compose.onAllNodes(hasText("Song a")).onLast().performClick() // (the first is the page's own title)
         drawn()
         assertEquals(listOf("jump 2"), did)
         compose.onNode(hasContentDescription("Pause")).assertIsFocused()
-        compose.onNode(hasContentDescription("Show the lyrics")).performClick()
+        compose.onNode(hasContentDescription("Lyrics")).performClick()
         drawn()
         compose.onNodeWithTag("now-lyrics").assertExists()
         compose.onNodeWithText("the line being sung").assertExists()
         compose.onAllNodes(hasTestTag("now-queue")).assertCountEquals(0)
-        compose.onNode(hasContentDescription("Show the queue")).performClick()
+        compose.onNode(hasContentDescription("Queue")).performClick()
         drawn()
         compose.onNodeWithTag("now-queue").assertExists()
         // Held: the button offers Play.
@@ -450,10 +507,10 @@ class TvMusicTest {
     @Test fun aQueueRowActsOnTheQueueAsItIsWhenItIsChosen() {
         // (A row's menu opens on OK held down, which a test cannot press: what its entries do is queueEntries, tested on
         // the phone; here, that the TV hands them the queue as it is, and presses go by the entry.)
-        val page = java.io.File("src/main/kotlin/tv/roxy/tv/ui/tv/TvMusic.kt").readText()
-        val at = page.indexOf("fun TvNowPlaying(")
+        val page = java.io.File("src/main/kotlin/tv/roxy/tv/ui/tv/TvMusicPlaying.kt").readText()
+        val at = page.indexOf("fun QueueSide(")
         val body = page.substring(at, page.indexOf("\n}\n", at))
-        assertTrue("val latestQueue by androidx.compose.runtime.rememberUpdatedState(queue)" in body)
+        assertTrue("val latestQueue by rememberUpdatedState(queue)" in body)
         assertTrue("queueEntries(e.key, { latestQueue }, hands.player)" in body)
         assertTrue("{ queue }" !in body)
         assertTrue("q.entries.indexOfFirst { it.key == e.key }" in body && "hands.player.jump(i)" !in body)

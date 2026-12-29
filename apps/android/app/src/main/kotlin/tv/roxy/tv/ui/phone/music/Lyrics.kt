@@ -100,7 +100,7 @@ sealed interface LyricsState {
 
 /** A song's words as they are read: none to ask for, being read, read, or failed. Asked for once a song, when they are first looked at. */
 @Composable
-private fun wordsOf(track: MusicTrack, read: suspend (id: String) -> Lyrics): LyricsState {
+internal fun wordsOf(track: MusicTrack, read: suspend (id: String) -> Lyrics): LyricsState {
     var state by remember(track.id) { mutableStateOf<LyricsState>(if (track.lyrics == null) LyricsState.None else WordsRead.of(track.id)?.let { LyricsState.Ready(it) } ?: LyricsState.Reading) }
     LaunchedEffect(track.id) {
         // Read before (they were looked at, put away and looked at again): they are there, and the server is not asked twice.

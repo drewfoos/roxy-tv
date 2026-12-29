@@ -42,7 +42,6 @@ import tv.roxy.tv.api.DiscoverSimilar
 import tv.roxy.tv.api.DiscoverSource
 import tv.roxy.tv.api.GetState
 import tv.roxy.tv.api.MusicDiscoverRow
-import tv.roxy.tv.api.MusicGenre
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.music.Discover
 import tv.roxy.tv.music.DiscoverRows
@@ -98,13 +97,12 @@ class TvMusicDiscoverTest {
     // ---- the list, the shelf and its tiles
 
     @Test fun theListHasDiscoverOnlyOnAServerWithAMusicSource() {
-        val genres = listOf(MusicGenre("Rock", trackCount = 40))
-        assertEquals(listOf("search", "played", "added", "most", "songs", "albums", "artists", "playlists", "genre:Rock"), shelves(genres).map { it.key })
-        val with = shelves(genres, discover = true)
-        assertEquals("one more way of looking, after what was played and before the library's own lists", listOf("search", "played", "added", "most", DISCOVER_SHELF, "songs", "albums", "artists", "playlists", "genre:Rock"), with.map { it.key })
-        assertEquals("Discover", with[4].label)
-        // The source is taken away while the page is on its shelf: the page is on the library's first shelf, not on one that is gone.
-        assertEquals(listOf("played", DISCOVER_SHELF, "albums", "albums"), listOf(shelfShown(DISCOVER_SHELF, discover = false), shelfShown(DISCOVER_SHELF, discover = true), shelfShown("albums", discover = false), shelfShown("albums", discover = true)))
+        assertEquals(listOf("search", "home", "songs", "albums", "artists", "playlists", "genres"), shelves().map { it.key })
+        val with = shelves(discover = true)
+        assertEquals("one more way of looking, after Home and before the library's own lists", listOf("search", "home", DISCOVER_SHELF, "songs", "albums", "artists", "playlists", "genres"), with.map { it.key })
+        assertEquals("Discover", with[2].label)
+        // The source is taken away while the page is on its shelf: the page is on Home, not on a shelf that is gone.
+        assertEquals(listOf("home", DISCOVER_SHELF, "albums", "albums"), listOf(shelfShown(DISCOVER_SHELF, discover = false), shelfShown(DISCOVER_SHELF, discover = true), shelfShown("albums", discover = false), shelfShown("albums", discover = true)))
     }
 
     @Test fun theShelfHoldsTheSongsOfEveryRowEachOnce() {
@@ -207,13 +205,13 @@ class TvMusicDiscoverTest {
     private fun press(keys: List<Key>) { for (k in keys) { compose.onRoot().performKeyInput { pressKey(k) }; compose.waitForIdle() } }
 
     @Test fun theRemoteGetsASuggestionAndTheFocusStaysOnItsTileAndMovesOnWhenTheTileGoes() {
-        var selected by mutableStateOf("played")
+        var selected by mutableStateOf("home")
         val rows = DiscoverRows.State(page(a, b, c))
         compose.setContent {
             val gets by store.gets.now.collectAsState()
             val gone by store.hidden.version.collectAsState()
             val state = if (selected == DISCOVER_SHELF) androidx.compose.runtime.remember(gets, gone) { discoverShelf(rows, gets, store.hidden::has) } else Shown.Ready(emptyList())
-            TvMusicLibraryBody(shelves(emptyList(), discover = true), selected, state, NowPlaying(), hands, onShelf = { selected = it }, onRetry = {})
+            TvMusicLibraryBody(shelves(discover = true), selected, state, NowPlaying(), hands, onShelf = { selected = it }, onRetry = {})
         }
         compose.waitForIdle()
         // Into the list (its first row), then down it to Discover: the list is walked with the remote.
@@ -250,7 +248,7 @@ class TvMusicDiscoverTest {
     @Test fun theShelfDrawsEachTilesNoteAndSaysWhatItIsDoingWhenItHasNone() {
         var state by mutableStateOf<Shown<List<MusicTile>>>(Shown.Reading)
         compose.mainClock.autoAdvance = false
-        compose.setContent { TvMusicLibraryBody(shelves(emptyList(), discover = true), DISCOVER_SHELF, state, NowPlaying(), hands, onShelf = {}, onRetry = {}) }
+        compose.setContent { TvMusicLibraryBody(shelves(discover = true), DISCOVER_SHELF, state, NowPlaying(), hands, onShelf = {}, onRetry = {}) }
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("Looking for songs you do not have yet…").assertExists()
         store.gets.seen(listOf(get(b, GetState.FETCHING, progress = 0.4)), null, ++ticks)

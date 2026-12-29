@@ -680,7 +680,7 @@ class MusicShots {
         compose.setContent {
             Box(Modifier.fillMaxSize().background(tv.roxy.tv.ui.theme.RoxyColors.background)) {
                 tv.roxy.tv.ui.tv.TvMusicLibraryBody(
-                    tv.roxy.tv.ui.tv.shelves(listOf(tv.roxy.tv.api.MusicGenre("Pop", 120), tv.roxy.tv.api.MusicGenre("Rock", 80)), discover = true), tv.roxy.tv.ui.tv.DISCOVER_SHELF,
+                    tv.roxy.tv.ui.tv.shelves(discover = true), tv.roxy.tv.ui.tv.DISCOVER_SHELF,
                     tv.roxy.tv.ui.tv.Shown.Ready(tiles), tv.roxy.tv.music.NowPlaying(), tv.roxy.tv.ui.tv.TvMusicHands(tv.roxy.tv.ui.phone.music.PlayerHands(), null, tv.roxy.tv.ui.phone.music.SheetHost(), null), onShelf = {}, onRetry = {},
                 )
             }

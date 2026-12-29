@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
@@ -82,6 +83,8 @@ fun PlayerBackdrop(
     picture: (@Composable (String) -> Unit)? = null,
     own: ImageBitmap? = null,
     scene: SceneLight? = null,
+    /** How far down the shading under the album's name reaches: less on a screen that is wide and low. */
+    topShade: Dp = TOP_SHADE_HEIGHT,
 ) {
     if (!backdropWorn(kind)) return
     val still = rememberAnimationsOff()
@@ -108,7 +111,7 @@ fun PlayerBackdrop(
         }
         // Under the album's name at the top: solid down past the words, then gone.
         Box(
-            modifier = Modifier.fillMaxWidth().height(TOP_SHADE_HEIGHT).drawBehind {
+            modifier = Modifier.fillMaxWidth().height(topShade).drawBehind {
                 val top = shade().top
                 drawRect(Brush.verticalGradient(0f to page.copy(alpha = top), 0.6f to page.copy(alpha = top), 1f to page.copy(alpha = 0f)))
             },
@@ -248,13 +251,14 @@ class SceneLight {
 /**
  * The lightest a scene of lights or discs is behind the words at [seconds] (the music at
  * its loudest), as drawn on a [w] by [h] screen: at the top (the album's name: the top 14%)
- * and on the lower panel (from 60% of the height down); each channel taken up to the next
+ * and on the lower panel (from 60% of the height down; from 43% on a screen wider than
+ * high, whose panel begins there: TvMusicPlaying.kt); each channel taken up to the next
  * sixteenth, so a scene that hardly changes says nothing new.
  */
 fun sceneLight(kind: String, palette: IntArray, w: Float, h: Float, seconds: Float, age: Float): CoverLight {
     val m = Ambient.moment(kind, w, h, seconds, age, glow = 1f, palette = palette)
-    val columns = if (kind == Ambient.LIGHTS) LIGHTS_COLUMNS else BOKEH_COLUMNS
-    return CoverLight(top = upToSixteenths(Ambient.lightestIn(m, columns, 0f, 0.14f)), low = upToSixteenths(Ambient.lightestIn(m, columns, 0.6f, 1f)))
+    val columns = columnsOf(kind, wide = w > h)
+    return CoverLight(top = upToSixteenths(Ambient.lightestIn(m, columns, 0f, 0.14f)), low = upToSixteenths(Ambient.lightestIn(m, columns, if (w > h) 0.43f else 0.6f, 1f)))
 }
 
 internal fun upToSixteenths(colour: Int): Int {
@@ -496,7 +500,7 @@ private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float,
         }
     }
     GridBackdrop(
-        if (kind == Ambient.LIGHTS) LIGHTS_COLUMNS else BOKEH_COLUMNS, "player-$kind", seconds, level,
+        columnsOf(kind, wide = shape.first > shape.second), "player-$kind", seconds, level,
         paint = { w, h, s, glow, verts, out ->
             // Where nothing may move, the swinging beams stand where they come to rest.
             Ambient.colours(Ambient.moment(kind, w, h, s, age = if (still) Ambient.SWING_SECONDS else s, glow = glow, palette = colours()), verts, out)
@@ -505,6 +509,9 @@ private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float,
 }
 
 internal const val LIGHTS_COLUMNS = 16
+
+/** How many columns a scene's grid has. A screen wider than high needs more for the same roundness: the discs and the glows are sized by its lesser side. */
+internal fun columnsOf(kind: String, wide: Boolean): Int = (if (kind == Ambient.LIGHTS) LIGHTS_COLUMNS else BOKEH_COLUMNS) * (if (wide) 7 else 4) / 4
 
 /** How often a moving scene says what lies behind the words (it moves slowly; the music is counted at its loudest). */
 internal const val SAY_EVERY_MS = 100L

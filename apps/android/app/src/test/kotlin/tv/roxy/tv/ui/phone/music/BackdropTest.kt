@@ -244,13 +244,17 @@ class BackdropTest {
         val black = 0xFF000000.toInt()
         // White across its top third only: the album's name lies on white, the panel's words on black.
         val top = IntArray(side * side) { if (it / side < 10) white else black }
-        assertEquals(CoverLight(white, black), CoverLight.of(top, side).copy(vivid = emptyList()))
-        // White down its left and right edges only: cut off on a phone held upright.
+        assertEquals(CoverLight(white, black, wideTop = white, wideLow = black), CoverLight.of(top, side).copy(vivid = emptyList()))
+        // White down its left and right edges only: cut off on a phone held upright, there on a TV.
         val edges = IntArray(side * side) { if (it % side < 6 || it % side >= 26) white else black }
-        assertEquals(CoverLight(black, black), CoverLight.of(edges, side).copy(vivid = emptyList()))
+        assertEquals(CoverLight(black, black, wideTop = white, wideLow = white), CoverLight.of(edges, side).copy(vivid = emptyList()))
+        assertEquals("a TV goes by its own two", CoverLight(white, white), CoverLight.of(edges, side).copy(vivid = emptyList()).across())
+        // White at its very top and foot: cut off on a TV, there on a phone.
+        val ends = IntArray(side * side) { if (it / side < 6 || it / side >= 26) white else black }
+        assertEquals(CoverLight(white, white, wideTop = black, wideLow = black), CoverLight.of(ends, side).copy(vivid = emptyList()))
         // White in its lower half: the panel's words lie on it.
         val low = IntArray(side * side) { if (it / side >= 20) white else black }
-        assertEquals(CoverLight(black, white), CoverLight.of(low, side).copy(vivid = emptyList()))
+        assertEquals(CoverLight(black, white, wideTop = black, wideLow = white), CoverLight.of(low, side).copy(vivid = emptyList()))
     }
 
     @Test fun theMeshIsShadedByItsLightestColourLifted() {

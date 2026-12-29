@@ -292,16 +292,17 @@ fun backdropEntry(kind: String, open: () -> Unit): SheetEntry =
 /**
  * The list of backgrounds, the one worn marked; a press wears it. "Your picture" with no
  * picture chosen yet asks for one first ([pickPicture]: Android's photo picker), and once
- * there is one, the list offers to choose another.
+ * there is one, the list offers to choose another. On a TV, which has no picker, there is
+ * no such choice ([pickPicture] null).
  */
-fun backdropChoices(kind: String, hasPicture: Boolean, set: (String) -> Unit, pickPicture: () -> Unit): SheetAsk = SheetAsk(
+fun backdropChoices(kind: String, hasPicture: Boolean, set: (String) -> Unit, pickPicture: (() -> Unit)?): SheetAsk = SheetAsk(
     "Background", "Behind the player",
-    entries = BACKDROPS.map { (k, name) ->
+    entries = BACKDROPS.filter { pickPicture != null || it.first != IMAGE }.map { (k, name) ->
         val worn = k == kind || (k == "off" && !backdropWorn(kind))
         SheetEntry(name, icon = if (worn) Icons.Filled.RadioButtonChecked else Icons.Outlined.RadioButtonUnchecked, detail = if (k == IMAGE && !hasPicture) "Choose one" else null) {
-            if (k == IMAGE && !hasPicture) pickPicture() else set(k)
+            if (k == IMAGE && !hasPicture) pickPicture?.invoke() else set(k)
         }
-    } + listOfNotNull(if (hasPicture) SheetEntry("Choose another picture", icon = Icons.Outlined.AddPhotoAlternate) { pickPicture() } else null),
+    } + listOfNotNull(if (hasPicture && pickPicture != null) SheetEntry("Choose another picture", icon = Icons.Outlined.AddPhotoAlternate) { pickPicture() } else null),
 )
 
 /** The player's menu entry that says which visualisers are on and opens the list of them ([visualiserChoices]; Visualisers.kt). */
