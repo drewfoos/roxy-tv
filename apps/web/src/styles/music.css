@@ -815,11 +815,23 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
 .wr-card b { font-size: 22px; font-weight: 900; }
 .wr-card span:last-child { font-size: 28px; }
 /* The card stands apart from the buttons under it, and carries an X that puts it away for the year. */
+.music__first { display: flex; flex-direction: column-reverse; }
 .wr-wrap { position: relative; margin-bottom: 24px; }
 .wr-wrap .wr-card { padding-right: 64px; }
-.wr-close { position: absolute; top: 50%; right: calc(var(--gutter) + 12px); transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.22); color: #fff; cursor: pointer; }
+.wr-close { position: absolute; top: 50%; right: 12px; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, 0.22); color: #fff; cursor: pointer; }
 .wr-close:hover, .wr-close:focus-visible { background: rgba(0, 0, 0, 0.4); }
 .wr-close svg { width: 18px; height: 18px; }
+/* With the room for it, a card of its own size at the end of the buttons' line: as wide as the page it was a
+   band of colour with a few words at one end and its star at the other. */
+@media (min-width: 960px) {
+  .music__first { flex-direction: row; align-items: center; justify-content: space-between; gap: 32px; margin-bottom: 32px; }
+  .music__first .music__actions, .music__first .wr-wrap { margin-bottom: 0; }
+  .wr-wrap { flex: none; width: 340px; }
+  .wr-wrap .wr-card { justify-content: flex-start; gap: 14px; padding: 11px 56px 11px 18px; border-radius: 14px; }
+  .wr-card small { font-size: 11px; line-height: 16px; }
+  .wr-card b { display: block; font-size: 18px; line-height: 24px; }
+  .wr-card span:last-child { order: -1; font-size: 26px; line-height: 1; }
+}
 
 /* A playlist's change the server did not take: the list as arranged, with Try again and Undo (pages/Music.tsx). */
 .music .mnotsaved { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255, 107, 107, 0.12); color: #ffd0cc; font-size: 14px; line-height: 20px; }

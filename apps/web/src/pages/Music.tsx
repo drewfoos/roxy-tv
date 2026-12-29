@@ -411,38 +411,41 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   )
   return (
     <>
-      {wrapShown && (
-        <div className="music__pad wr-wrap">
-          <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
-            <span>
-              <small>ROXY WRAPPED</small>
-              <b>Your {wrapYear} in music</b>
-            </span>
-            <span aria-hidden="true">✦</span>
-          </Link>
-          <button
-            type="button"
-            className="wr-close"
-            data-testid="wrapped-close"
-            aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
-            title="Hide until next year"
-            onClick={() => {
-              closeWrapped(profileId, wrapYear)
-              setWrapClosedFor(`${profileId}:${wrapYear}`)
-            }}
-          >
-            <IconClose />
+      {/* The page's buttons, and Wrapped's card in its season: at their right on a wide window, over them on a narrow one. */}
+      <div className="music__pad music__first">
+        <div className="music__actions">
+          <ShuffleAll />
+          <button className="btn btn--grey" onClick={() => setParams({ tab: 'liked' }, { replace: true })}>
+            Liked songs
           </button>
+          <span className="music__count">
+            {plural(d.counts.tracks, 'song')} · {plural(d.counts.artists, 'artist')} · {plural(d.counts.albums, 'album')}
+          </span>
         </div>
-      )}
-      <div className="music__actions music__pad">
-        <ShuffleAll />
-        <button className="btn btn--grey" onClick={() => setParams({ tab: 'liked' }, { replace: true })}>
-          Liked songs
-        </button>
-        <span className="music__count">
-          {plural(d.counts.tracks, 'song')} · {plural(d.counts.artists, 'artist')} · {plural(d.counts.albums, 'album')}
-        </span>
+        {wrapShown && (
+          <div className="wr-wrap">
+            <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
+              <span>
+                <small>ROXY WRAPPED</small>
+                <b>Your {wrapYear} in music</b>
+              </span>
+              <span aria-hidden="true">✦</span>
+            </Link>
+            <button
+              type="button"
+              className="wr-close"
+              data-testid="wrapped-close"
+              aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
+              title="Hide until next year"
+              onClick={() => {
+                closeWrapped(profileId, wrapYear)
+                setWrapClosedFor(`${profileId}:${wrapYear}`)
+              }}
+            >
+              <IconClose />
+            </button>
+          </div>
+        )}
       </div>
       {recent.length > 0 && (
         <Row title="Jump back in" squares>
