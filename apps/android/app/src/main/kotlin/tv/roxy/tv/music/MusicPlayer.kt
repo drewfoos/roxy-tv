@@ -460,7 +460,17 @@ class MusicPlayer(
         c.play()
     }
 
-    fun seekTo(ms: Long) = withController { it.seekTo(ms.coerceAtLeast(0)) }
+    /**
+     * The song goes on from [ms] (paused, it stands there). Media3 takes a song it has not
+     * opened yet (the kept queue before the first Play, a song still on its way) for one that
+     * cannot be moved in, and drops such a call without a word: the line went back by itself a
+     * moment later. The song of the queue can be gone to at any place all the same.
+     */
+    fun seekTo(ms: Long) = withController { c ->
+        val to = ms.coerceAtLeast(0)
+        if (c.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) c.seekTo(to)
+        else if (c.mediaItemCount > 0) c.seekTo(c.currentMediaItemIndex, to)
+    }
 
     /** Shuffle on: what is still to come is shuffled. Off: the order from before, at the same song. */
     fun shuffle(on: Boolean) {

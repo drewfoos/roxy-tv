@@ -219,7 +219,9 @@ class MusicWalkTest(private val seed: Long) {
                     6 -> step("previous") { m.previous(); jumped = true; newPlay = true }
                     7 -> step("previous on the lock screen") { w.controls.seekToPrevious(); jumped = true; newPlay = true }
                     8, 9, 10 -> toggle()
-                    11 -> { val at = r.nextLong(lengths[n.track!!.id.drop(1).toInt()] * 1000L); step("drag to ${at / 1000} s") { m.seekTo(at); jumped = true } }
+                    11 -> { val at = r.nextLong(lengths[n.track!!.id.drop(1).toInt()] * 1000L); step("drag to ${at / 1000} s") { m.seekTo(at); jumped = true }
+                        // It stands there, whatever the song was doing: playing, paused, on its way, not asked for yet.
+                        if (m.now.value.track?.id == n.track.id && kotlin.math.abs(m.positionMs - at) > 1_500) fail("dragged to $at, and it stands at ${m.positionMs}") }
                     12 -> { val i = r.nextInt(q.size); step("row ${i + 1} of the queue") { m.jump(i); newPlay = true; jumped = true; wants = true; held = false } }
                     13 -> step("shuffle ${!n.shuffled}") { m.shuffle(!n.shuffled) }
                     14 -> step("repeat") { m.cycleRepeat() }

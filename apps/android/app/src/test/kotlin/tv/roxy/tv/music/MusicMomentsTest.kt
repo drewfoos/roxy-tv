@@ -47,6 +47,61 @@ class MusicMomentsTest {
         assertTrue("silent for ${silence()} ms", silence() < 200)
     }
 
+    // ---- a place gone to before the song is there ----
+
+    /** The app opened again, its song paused where it was left and not fetched yet: a drag along its line went back by itself a moment later (seen on a TV, 2026-12-29). */
+    @Test fun aDragAlongTheLineOfASongNotFetchedYetHolds() = world {
+        play(1, 2)
+        run(10_000)
+        music.toggle()
+        run(1_000)
+        endService()
+        startService()
+        Speaker.forget()
+        val asked = server.asked.size
+        music.seekTo(25_000)
+        run(1_000)
+        assertEquals("where it stands", 25_000, music.positionMs)
+        assertEquals("nothing is fetched for it before Play", asked, server.asked.size)
+        // (Closed again before Play: the next time it stands there too.)
+        endService()
+        assertEquals("kept", 25_000, music.positionMs)
+        startService()
+        music.toggle()
+        run(5_000)
+        assertEquals("and where it plays from", listOf(1 to 25), heard().map { it.first to it.second.first() })
+    }
+
+    /** …and so did one along the line of a song that was still on its way. */
+    @Test fun aDragWhileTheSongIsStillOnItsWayHolds() = world {
+        server.line = SongServer.Line.Dead
+        play(1, 2)
+        run(500)
+        music.seekTo(20_000)
+        run(1_000)
+        assertEquals("where it stands", 20_000, music.positionMs)
+        server.line = SongServer.Line.Well
+        assertTrue(until(60_000) { Speaker.heard.isNotEmpty() })
+        run(3_000)
+        assertEquals("and where it plays from", 1 to 20, heard().first().let { it.first to it.second.first() })
+    }
+
+    /** …to its very start too. */
+    @Test fun aDragToTheStartOfASongNotFetchedYetHolds() = world {
+        play(1)
+        run(25_000)
+        music.toggle()
+        run(500)
+        endService()
+        startService()
+        music.seekTo(0)
+        run(500)
+        assertTrue("it stands at ${music.positionMs}", music.positionMs < 10)
+        music.toggle()
+        run(5_000)
+        assertEquals(0, Speaker.since(now - 4_900).first().from)
+    }
+
     // ---- the line gone, and back ----
 
     /** MA-1: with the line back, the app still took the server for away for some seconds and refused its own calls: two songs were passed over as "could not be played". */
