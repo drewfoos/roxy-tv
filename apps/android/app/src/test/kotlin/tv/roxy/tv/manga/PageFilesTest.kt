@@ -45,7 +45,7 @@ class PageFilesTest {
                 "/slow" -> {
                     ex.sendResponseHeaders(200, 0)
                     begun.countDown()
-                    try { while (true) { ex.responseBody.write(ByteArray(64 * 1024)); ex.responseBody.flush(); Thread.sleep(5) } } catch (_: IOException) { cutOff.countDown() }
+                    try { repeat(2000) { ex.responseBody.write(ByteArray(4 * 1024)); ex.responseBody.flush(); Thread.sleep(5) } } catch (_: IOException) { cutOff.countDown() }
                 }
                 else -> { val b = ByteArray(100_000) { 7 }; ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) } }
             }

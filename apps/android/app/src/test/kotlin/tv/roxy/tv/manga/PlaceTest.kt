@@ -80,6 +80,17 @@ class PlaceTest {
         k.close()
     }
 
+    @Test fun `asked less and less often while the server stays away`() = runTest {
+        answer = IOException("down")
+        val k = places().Keeper("v", 100, backgroundScope)
+        k.reached(5)
+        advanceTimeBy(SETTLE_MS + 1)
+        // After 4 s, 8 more, 16 more, then every 30.
+        val after = listOf(4_000L, 8_000L, 16_000L, 30_000L, 30_000L).map { advanceTimeBy(it - 2); val before = told.size; advanceTimeBy(2); before to told.size }
+        assertEquals(listOf(1 to 2, 2 to 3, 3 to 4, 4 to 5, 5 to 6), after)
+        k.close()
+    }
+
     @Test fun `told as soon as the server is back`() = runTest {
         answer = IOException("down")
         val k = places().Keeper("v", 100, backgroundScope)
