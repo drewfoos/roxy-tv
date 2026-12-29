@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -185,6 +186,7 @@ type tmdbImage struct {
 	FilePath string  `json:"file_path"`
 	Lang     string  `json:"iso_639_1"`
 	Votes    float64 `json:"vote_average"`
+	Width    int     `json:"width"`
 }
 
 type tmdbImages struct {
@@ -425,7 +427,7 @@ func (t *TMDB) setImages(r *Result, poster, backdrop string, imgs *tmdbImages) {
 		// Textless art where the client draws the logo over the picture: the banner on
 		// title pages and the Home hero. TMDB marks textless renditions with no language
 		// and sorts each list by votes, so the first language-less one is the best.
-		backdrops = textlessPaths(imgs.Backdrops)
+		backdrops = bannerFirst(imgs.Backdrops)
 		heroes = textlessPaths(imgs.Posters)
 		for _, p := range imgs.Posters {
 			if !strings.HasSuffix(strings.ToLower(p.FilePath), ".svg") {
@@ -455,6 +457,46 @@ func (t *TMDB) setImages(r *Result, poster, backdrop string, imgs *tmdbImages) {
 	r.setImage("backdrop", sized("original", backdrops)...)
 	r.setImage("hero", sized("original", heroes)...)
 	r.setImage("logo", sized(logoSize, logos)...)
+}
+
+// BannerWidth is how wide a backdrop should be to be a title's banner: the title pages and
+// Home draw it up to the whole width of a window, on a monitor that is 2560 or 3440 px.
+const BannerWidth = 2500
+
+// BannerPick says which of a title's textless backdrops is its banner, by their widths
+// (TMDB's order: best voted first; 0 = unknown): the first that is wide enough among the
+// best few, else the first of 1080p, else the best voted. The best voted alone was 1920 px
+// or less for 41 of a library's 89 titles, stretched soft, where 30 of those had a 4K one
+// a place or two below it (2026-12-29). Only the best few: further down are pictures
+// hardly anybody voted for.
+func BannerPick(widths []int) int {
+	few := widths[:min(len(widths), 6)]
+	for _, least := range []int{BannerWidth, 1900} {
+		for i, w := range few {
+			if w >= least {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// bannerFirst is textlessPaths with the banner (BannerPick) in front of the rest.
+func bannerFirst(list []tmdbImage) []string {
+	paths := textlessPaths(list)
+	width := map[string]int{}
+	for _, im := range list {
+		width[im.FilePath] = im.Width
+	}
+	widths := make([]int, len(paths))
+	for i, p := range paths {
+		widths[i] = width[p]
+	}
+	if at := BannerPick(widths); at > 0 {
+		pick := paths[at]
+		paths = append([]string{pick}, slices.Delete(paths, at, at+1)...)
+	}
+	return paths
 }
 
 // textlessPaths are the images of a list with no words on them (no language), best first.

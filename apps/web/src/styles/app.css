@@ -186,7 +186,8 @@ img { display: block; }
   .hero__bg::after { content: none; }
   /* The shade under the words and the pills, and a hairline round the card. */
   .hero__slide::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); background: linear-gradient(to right, rgba(11, 11, 15, 0.8) 0%, rgba(11, 11, 15, 0.55) 30%, rgba(11, 11, 15, 0) 60%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 60%, rgba(11, 11, 15, 0.6) 100%); }
-  .hero__grid { column-gap: 20px; padding: 24px var(--hero-pad) var(--hero-pad); }
+  /* (Under the buttons: the pills, 8 px high, and 22 px above them.) */
+  .hero__grid { column-gap: 20px; padding: 24px var(--hero-pad) calc(var(--hero-pad) + 30px); }
   .hero__head { grid-column: 1 / span 4; justify-content: flex-start; }
   .hero__head > a { justify-content: flex-start; }
   .hero__logo { object-position: left bottom; }
@@ -194,8 +195,8 @@ img { display: block; }
   .hero__body { grid-column: 1 / span 6; align-items: flex-start; text-align: left; }
   .hero__meta { margin-top: 20px; }
   .hero__actions { margin-top: 24px; }
-  /* In the card's corner, level with the middle of the Play button (44 px to their 24). */
-  .hero__pills { position: absolute; right: calc(var(--gutter) + var(--hero-pad) - 4px); bottom: calc(var(--hero-pad) + 10px); min-height: 0; padding: 0; }
+  /* In the card, under the Play button and in line with it (a pill has 4 px at its sides, 8 above and below). */
+  .hero__pills { position: absolute; left: calc(var(--gutter) + var(--hero-pad) - 4px); bottom: calc(var(--hero-pad) - 8px); min-height: 0; padding: 0; }
   .hero__pill { margin: 0; }
   /* In the gutters, at the card's middle (the card starts 16 px down). */
   .hero__arrow { display: grid; top: calc(50% + 8px); }
@@ -1148,7 +1149,7 @@ button.setup__back:hover { background: rgba(255,255,255,0.08); }
 .dlcard__groups span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dlcard__groups em { font-style: normal; color: var(--muted); }
 .dlcard__actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
-.dtitle__tagline { margin: 0 0 12px; font-style: italic; color: var(--muted); }
+.dtitle__tagline { margin: 20px 0 12px; font-style: italic; color: var(--muted); }
 .dtitle__line { margin-top: 16px; font-size: 13px; color: var(--muted); }
 .dtitle__line--bad { color: var(--error); }
 .dtitle__row { display: flex; gap: 12px; margin-top: 10px; }

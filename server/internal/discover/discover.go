@@ -1016,6 +1016,23 @@ type tmdbDetail struct {
 type tmdbArt struct {
 	FilePath string `json:"file_path"`
 	Lang     string `json:"iso_639_1"`
+	Width    int    `json:"width"`
+}
+
+// pickBanner returns the textless backdrop a title's page draws across the window: the rule
+// of the library's titles (metadata.BannerPick). "" when every one has words on it.
+func pickBanner(list []tmdbArt) string {
+	var paths []string
+	var widths []int
+	for _, a := range list {
+		if metadata.Textless(a.Lang) && !strings.HasSuffix(strings.ToLower(a.FilePath), ".svg") {
+			paths, widths = append(paths, a.FilePath), append(widths, a.Width)
+		}
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	return paths[metadata.BannerPick(widths)]
 }
 
 // pickArt returns the first (most voted) image in lang, skipping SVGs the app can't draw.
@@ -1079,13 +1096,16 @@ func (s *Service) readTitle(ctx context.Context, kind string, tmdbID int) (*Deta
 		d.GenreIDs = append(d.GenreIDs, g.ID)
 	}
 	item := s.toItem(ctx, d.tmdbListEntry, kind)
-	item.Backdrop = s.tmdb.ImageURL("w1280", d.BackdropPath)
+	// The original: this one is drawn across the whole window, and w1280 (TMDB's next size
+	// down) was stretched up to 2.7 times. Clients ask for a smaller one where they draw it
+	// smaller (their tmdbSized).
+	item.Backdrop = s.tmdb.ImageURL("original", d.BackdropPath)
 	item.Poster = s.tmdb.ImageURL("w500", d.PosterPath)
 	base := &Detail{Item: item, lastAir: d.LastAirDate, Tagline: d.Tagline, Status: d.Status, SeasonCount: d.NumSeasons, Episodes: d.NumEpisodes, RuntimeM: d.Runtime, OfficialRating: d.usRating()}
 	if d.Images != nil {
 		// Text-free art under the logo, like the library's banners.
-		if b := pickArt(d.Images.Backdrops, ""); b != "" {
-			base.Backdrop = s.tmdb.ImageURL("w1280", b)
+		if b := pickBanner(d.Images.Backdrops); b != "" {
+			base.Backdrop = s.tmdb.ImageURL("original", b)
 		}
 		if l := pickArt(d.Images.Logos, "en"); l != "" {
 			base.Logo = s.tmdb.ImageURL("w500", l)

@@ -36,7 +36,7 @@ const DWELL_MS = 10000
  * the page behind the card. The logo and the words hang from the card's bottom edge on a
  * 12-column grid; the synopsis shows from 1024 px. The page pills (the current one twice
  * as wide, filling with the brand colour as its ten seconds run) sit under the poster, or
- * in the card's corner; arrows in the gutters from 800 px. The timer keeps running under
+ * in the card under the Play button; arrows in the gutters from 800 px. The timer keeps running under
  * the pointer.
  */
 export function Hero({ heroes }: { heroes: HeroPick[] }) {

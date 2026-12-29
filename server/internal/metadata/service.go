@@ -487,7 +487,7 @@ func (s *Service) process(ctx context.Context, j job) error {
 	if !j.force {
 		// .nfo files or artwork added or changed next to the media since the last lookup
 		// count as a reason to look again, so "Scan for new files" picks them up.
-		if it.MetadataRefreshedAt != nil && time.Since(*it.MetadataRefreshedAt) < refreshInterval && !s.localChangedSince(ctx, it, *it.MetadataRefreshedAt) && !s.bannerBackdrop(ctx, it) && !needsRatingCount(it) && !s.listedTwice(ctx, it) {
+		if it.MetadataRefreshedAt != nil && time.Since(*it.MetadataRefreshedAt) < refreshInterval && !s.localChangedSince(ctx, it, *it.MetadataRefreshedAt) && !s.bannerBackdrop(ctx, it) && !needsRatingCount(it) && !s.listedTwice(ctx, it) && !s.narrowBackdrop(ctx, it) {
 			if it.Type != model.TypeSeries {
 				return nil
 			}
@@ -892,6 +892,20 @@ var ratingCountSince = time.Date(2026, 11, 15, 18, 54, 0, 0, time.UTC)
 // title looked up since then with still no count has none to give and is left alone.
 func needsRatingCount(it *model.Item) bool {
 	return it.CommunityRating != nil && it.RatingCount == nil && it.MetadataRefreshedAt != nil && it.MetadataRefreshedAt.Before(ratingCountSince)
+}
+
+// widerBackdropsSince is when a wide backdrop began to be taken before a narrow one with a
+// few more votes (BannerPick).
+var widerBackdropsSince = time.Date(2026, 12, 29, 23, 45, 0, 0, time.UTC)
+
+// narrowBackdrop reports a title looked up before then whose banner is narrower than the
+// pages draw it: a reason to look again once, so it does not wait for the weekly refresh.
+func (s *Service) narrowBackdrop(ctx context.Context, it *model.Item) bool {
+	if it.ProviderIDs["tmdb"] == "" || it.MetadataRefreshedAt == nil || !it.MetadataRefreshedAt.Before(widerBackdropsSince) {
+		return false
+	}
+	img, err := s.store.GetItemImage(ctx, it.ID, "backdrop")
+	return err == nil && img != nil && !img.Locked && img.Width > 0 && img.Width < BannerWidth && strings.HasPrefix(img.SourceURL, "https://")
 }
 
 // episodesOnceSince is when a split season's episodes began to be named again as the season's
@@ -2166,6 +2180,7 @@ func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []st
 		ext = ".png"
 	}
 	path := filepath.Join(dir, typ+ext)
+	narrow := 0 // how wide the backdrop is that only a wider one replaces
 	if existing, err := s.store.GetItemImage(ctx, itemID, typ); err == nil && existing != nil {
 		if existing.Locked && !force {
 			return
@@ -2180,6 +2195,11 @@ func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []st
 		// A poster under the floor with another after it to try is looked at again (one
 		// saved before the floor was: an anime's AniList cover, TMDB's behind it).
 		small := typ == "poster" && existing.Width > 0 && existing.Width < PosterFloor && at >= 0 && at < len(list)-1
+		// A narrow backdrop with another in front of it now (BannerPick): that one, if it is
+		// the wider.
+		if typ == "backdrop" && at > 0 && !force && existing.Width > 0 && existing.Width < BannerWidth {
+			small, narrow = true, existing.Width
+		}
 		if at >= 0 && !small && filepath.Ext(existing.Path) == ext && !s.replaceImages.Load() {
 			if _, err := os.Stat(existing.Path); err == nil {
 				// The admin picked the image already in use: nothing to download, but
@@ -2211,7 +2231,7 @@ func (s *Service) fetchImages(ctx context.Context, itemID, typ string, srcs []st
 			break
 		}
 	}
-	if got == nil {
+	if got == nil || got.cfg.Width <= narrow {
 		return
 	}
 	if err := safefs.MkdirAll(dir, 0o755); err != nil {

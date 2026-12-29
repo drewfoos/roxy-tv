@@ -18,8 +18,8 @@ const sized = /^(https:\/\/image\.tmdb\.org\/t\/p\/)([a-z0-9]+)(\/)/
  * `url` at the TMDB size for `widthPx` (from tmdbWidth or any width); an address that is
  * not TMDB's is left as it is; a TMDB one is null while no width is known yet (nothing is
  * shown until then, see useDrawnWidth). Past w1280 it stays at w1280 unless the server
- * sent the original: an original can be 3840 px and megabytes (the server sends a
- * Discover title's banner as w1280).
+ * sent the original, as it does for a Discover title's banner, drawn across the window (an
+ * original can be 3840 px and megabytes).
  */
 export function tmdbSized(url: string | null | undefined, widthPx: number | null): string | null {
   if (!url) return null

@@ -44,6 +44,8 @@ func (s *Service) keepTitle(ctx context.Context, key string) (keptTitle, error) 
 func (s *Service) unpack(key string, k keptTitle, at time.Time) *Detail {
 	d := *k.Detail
 	d.lastAir, d.groupEpisodes = k.LastAir, k.Episodes
+	// (Kept before the banner was the original: at once, not when it is next read.)
+	d.Backdrop = strings.Replace(d.Backdrop, "/t/p/w1280/", "/t/p/original/", 1)
 	if _, known := s.heroPicks.get(key); !known {
 		s.heroPicks.put(key, k.Hero) // (a server started again knows no choice)
 	}
