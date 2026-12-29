@@ -111,7 +111,7 @@ fun PhoneDetails(itemId: String, fallbackTitle: String, onBack: () -> Unit, onOp
                 // The width the picture is drawn at: a 16:9 picture filling this box needs the box's
                 // width, or its height's 16:9 if that is wider (asked for at 2 x 420 dp, it was 2,560 px).
                 val px = widthPx(maxOf(maxWidth, maxHeight * 16f / 9f))
-                RoxyImage(d.backdrop ?: app.api.imageUrl(item, "backdrop", px) ?: app.api.imageUrl(item, "poster", px), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
+                RoxyImage(tv.roxy.tv.api.tmdbSized(d.backdrop, px) ?: app.api.imageUrl(item, "backdrop", px) ?: app.api.imageUrl(item, "poster", px), item.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 14)
                 Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to RoxyColors.background)))
             }
             DetailsSections(d, onOpenPerson = onOpenPerson)

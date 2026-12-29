@@ -3,6 +3,7 @@ package tv.roxy.tv.ui.phone
 import tv.roxy.tv.api.DiscoverDetail
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
+import tv.roxy.tv.api.tmdbSized
 import tv.roxy.tv.ui.components.ImageMemo
 import kotlin.math.ceil
 
@@ -55,5 +56,5 @@ internal object PhoneBanner {
      * no words on it) at the width it is drawn, else TMDB's backdrop, else its poster.
      */
     fun ofDiscover(api: RoxyApi, d: DiscoverDetail, boxW: Int, boxH: Int): String? =
-        api.absoluteImage(d.hero?.takeIf { it.isNotBlank() }, drawnWidth(boxW, boxH, aspect("hero"))) ?: d.backdrop ?: d.poster
+        api.absoluteImage(d.hero?.takeIf { it.isNotBlank() }, drawnWidth(boxW, boxH, aspect("hero"))) ?: tmdbSized(d.backdrop, drawnWidth(boxW, boxH, aspect("backdrop"))) ?: d.poster
 }

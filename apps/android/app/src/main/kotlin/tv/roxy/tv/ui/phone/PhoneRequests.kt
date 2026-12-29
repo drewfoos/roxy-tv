@@ -21,6 +21,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,6 +90,7 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
     var filter by rememberSaveable { mutableStateOf("all") }
     var busy by remember { mutableStateOf<String?>(null) }
     var declining by remember { mutableStateOf<AdminRequest?>(null) }
+    var removing by remember { mutableStateOf<AdminRequest?>(null) }
     var reason by remember { mutableStateOf("") }
     suspend fun reload() {
         runCatching { app.api.adminRequests() }.onSuccess { list = it; error = null }.onFailure { error = tv.roxy.tv.data.adminError(it) }
@@ -141,10 +146,12 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
                 }
                 else -> items(shown, key = { it.id }) { r -> RequestCard(r, busy == r.id, onOpen = { onOpen(r.type, r.tmdbId) },
                     onApprove = { act(r.id) { app.api.approveRequest(r.id) } },
-                    onDecline = { reason = ""; declining = r }) }
+                    onDecline = { reason = ""; declining = r },
+                    onRemove = { removing = r }) }
             }
         }
     }
+    removing?.let { r -> RemoveRequestDialog(r.title, r.type == "movie", r.status, onRemove = { removing = null; act(r.id) { app.api.deleteRequest(r.id) } }, onDismiss = { removing = null }) }
     declining?.let { r ->
         AlertDialog(
             onDismissRequest = { declining = null },
@@ -159,8 +166,18 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
     }
 }
 
+/** Asks before a request is removed, and says what stays: Roxy forgets it, Sonarr / Radarr do not. */
 @Composable
-private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onApprove: () -> Unit, onDecline: () -> Unit) {
+internal fun RemoveRequestDialog(title: String, movie: Boolean, status: String, onRemove: () -> Unit, onDismiss: () -> Unit) = ConfirmDialog(
+    title = "Remove the request for $title?",
+    text = removeRequestWords(movie, status), confirm = "Remove", onConfirm = onRemove, onDismiss = onDismiss,
+)
+
+internal fun removeRequestWords(movie: Boolean, status: String): String =
+    if (status == "sent") "${if (movie) "Radarr" else "Sonarr"} keeps the title and anything it is downloading. Remove it there to stop it." else "It can be requested again at any time."
+
+@Composable
+private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onApprove: () -> Unit, onDecline: () -> Unit, onRemove: () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable(onClick = onOpen).padding(10.dp)) {
         Row {
             Box(modifier = Modifier.width(58.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(ShowsColors.cardHigh)) {
@@ -184,6 +201,10 @@ private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onAp
                 }
                 Text(line, fontSize = 12.sp, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(44.dp).clip(CircleShape).clickable(enabled = !busy, onClickLabel = "Remove the request for ${r.title}", onClick = onRemove),
+            ) { Icon(Icons.Outlined.Delete, contentDescription = "Remove request", tint = RoxyColors.muted, modifier = Modifier.size(21.dp)) }
         }
         if (r.status == "approval") {
             Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {

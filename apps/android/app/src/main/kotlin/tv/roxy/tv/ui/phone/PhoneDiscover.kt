@@ -74,6 +74,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -494,7 +495,7 @@ internal fun badgeOf(requestStatus: String?, download: String?): Triple<androidx
 /**
  * The Discover title page: its banner, name and facts from TMDB, then Watch when the
  * library has it, Request otherwise. A request shows its state (pending until Sonarr /
- * Radarr are connected, then sent, or failed with the reason) and can be withdrawn.
+ * Radarr are connected, then sent, or failed with the reason) and can be removed.
  */
 @Composable
 fun PhoneDiscoverDetail(
@@ -514,10 +515,11 @@ fun PhoneDiscoverDetail(
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var setupPrompt by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
     // An action the server refused ("already on it", "searched a moment ago"): shown for a few seconds.
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(6_000); notice = null } }
-    // A request / withdraw / approve the server refused (409 "already requested", network):
+    // A request / removal / approve the server refused (409 "already requested", network):
     // shown over the action button. Not touched by reload(); cleared by the next action.
     var requestError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(requestError) { if (requestError != null) { delay(12_000); requestError = null } }
@@ -578,6 +580,14 @@ fun PhoneDiscoverDetail(
         else DetailSkeleton(onBack)
         return
     }
+
+    val asked = d.request
+    if (removing && asked != null) RemoveRequestDialog(d.title, d.isMovie, asked.status, onDismiss = { removing = false }, onRemove = {
+        removing = false
+        busy = true
+        requestError = null
+        scope.launch { runCatching { app.api.deleteRequest(asked.id) }.onFailure(::failed); reload(); busy = false }
+    })
 
     val clockId = "$type:$tmdbId"
     remember(d.logo) { tv.roxy.tv.ui.PageClock.names(clockId, "logo", d.logo) }
@@ -752,6 +762,9 @@ fun PhoneDiscoverDetail(
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
         ) {
             val missing = d.missingSeasons
+            // Who asked, or an admin, takes a request away, whatever became of it (the server
+            // names who asked to those two only).
+            val mayRemove = d.request != null && (d.request.userId.isNotBlank() || app.prefs.session.value.isAdmin)
             // Refusals show right over the button that caused them (notice too when the card is not there).
             val message = requestError ?: notice?.takeIf { !cardShown }
             Column {
@@ -761,34 +774,20 @@ fun PhoneDiscoverDetail(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 )
                 val openLibrary = { val id = d.libraryItemId; if (id != null) { if (d.isMovie) onOpenMovie(id, d.title) else onOpenSeries(id, d.title) } }
-                when {
-                    d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
-                    d.inLibrary -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
-                        GreyButton(if (busy) "…" else "Request ${missing.size} season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}", modifier = Modifier.height(44.dp), loading = filmsPending && !busy, onClick = { if (!filmsPending) requestSeasons(missing.map { it.number }, mainFilms) })
-                    }
-                    d.request != null && d.request.status != "failed" && d.request.status != "declined" && missing.isEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayButton(if (d.request.status == "approval") "Waiting for approval" else "Requested", modifier = Modifier.weight(1f), icon = Icons.Filled.Check, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White, onClick = {})
-                        GreyButton("Withdraw", modifier = Modifier.height(44.dp), onClick = {
-                            if (busy) return@GreyButton
-                            busy = true
-                            requestError = null
-                            scope.launch { runCatching { app.api.deleteRequest(d.request.id) }.onFailure(::failed); reload(); busy = false }
-                        })
-                    }
-                    !d.requestsEnabled -> PlayButton(
+                val ask: @Composable (Modifier) -> Unit = { place ->
+                    if (!d.requestsEnabled) PlayButton(
                         if (app.prefs.session.value.isAdmin) "Set up requests" else "Requests aren't set up",
-                        modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.Settings, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White,
+                        modifier = place, icon = Icons.Outlined.Settings, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White,
                         onClick = { setupPrompt = true },
                     )
-                    else -> PlayButton(
+                    else PlayButton(
                         when {
                             busy -> "Requesting…"
                             d.request?.status == "failed" || d.request?.status == "declined" -> "Request again"
                             missing.isNotEmpty() && missing.size < d.seasons.count { !it.special } -> "Request ${missing.size} more season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}"
                             else -> "Request${filmsSuffix(mainFilms.size)}"
                         },
-                        modifier = Modifier.fillMaxWidth(), icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
+                        modifier = place, icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
                         // What this button sends is not known until the films are: no words yet, and no press.
                         loading = filmsPending && !busy,
                         onClick = {
@@ -801,6 +800,27 @@ fun PhoneDiscoverDetail(
                             }
                         },
                     )
+                }
+                when {
+                    d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
+                    d.inLibrary -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
+                        GreyButton(if (busy) "…" else "Request ${missing.size} season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}", modifier = Modifier.height(44.dp), loading = filmsPending && !busy, onClick = { if (!filmsPending) requestSeasons(missing.map { it.number }, mainFilms) })
+                    }
+                    d.request != null && d.request.status != "failed" && d.request.status != "declined" && missing.isEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PlayButton(if (d.request.status == "approval") "Waiting for approval" else "Requested", modifier = Modifier.weight(1f), icon = Icons.Filled.Check, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White, onClick = {})
+                        if (mayRemove) GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
+                    }
+                    // One that failed, was declined or lacks seasons: asked for again, or taken away.
+                    mayRemove -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ask(Modifier.weight(1f))
+                        GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
+                    }
+                    else -> ask(Modifier.fillMaxWidth())
+                }
+                // (Beside Watch and the seasons there is no room for a third.)
+                if (d.inLibrary && mayRemove) TextButton(onClick = { if (!busy) removing = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Remove request", fontSize = 13.sp, color = RoxyColors.muted)
                 }
             }
         }

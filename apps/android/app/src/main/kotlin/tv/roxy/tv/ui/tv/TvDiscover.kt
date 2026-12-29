@@ -70,6 +70,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.runtime.rememberCoroutineScope
@@ -275,6 +276,8 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
     val detail = title.detail
     var error by remember(type, tmdbId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    /** "Remove request" was pressed once. */
+    var sure by remember(type, tmdbId) { mutableStateOf(false) }
     /** A film's request that was refused: its TMDB id and why, said on its pill. */
     var filmRefused by remember(type, tmdbId) { mutableStateOf<Pair<Int, String>?>(null) }
     LaunchedEffect(filmRefused) { if (filmRefused != null) { delay(15_000); filmRefused = null } }
@@ -350,6 +353,7 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
     val missingLabel = "S" + missing.joinToString(", S") { it.number.toString() }
     val hint = when {
         error != null -> error
+        sure && req != null -> tv.roxy.tv.ui.phone.removeRequestWords(d.isMovie, req.status)
         req?.status == "failed" -> "Request failed" + (req.error?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "") + if (d.requestsEnabled) ". Select to try again." else ""
         req?.status == "declined" -> "Request declined" + (req.error?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "") + if (d.requestsEnabled) ". Select to ask again." else ""
         canRequestMissing -> "Missing $missingLabel."
@@ -424,6 +428,28 @@ fun TvDiscoverTitle(type: String, tmdbId: Int, onOpenSeries: (Item) -> Unit, onO
                         }
                     },
                     modifier = Modifier.width(360.dp),
+                )
+            }
+            // Whatever became of it: a failed one stood for good. By who asked or an admin (the
+            // server names who asked to those two only); OK twice, as a remote slips.
+            if (req != null && (req.userId.isNotBlank() || app.prefs.session.value.isAdmin)) {
+                Spacer(Modifier.height(8.dp))
+                TvListRow(
+                    label = if (sure) "Press again to remove" else "Remove request", icon = Icons.Outlined.Delete, height = TvDims.ListRowHeight,
+                    onClick = {
+                        if (busy) return@TvListRow
+                        if (!sure) { sure = true; return@TvListRow }
+                        sure = false
+                        scope.launch {
+                            busy = true
+                            error = null
+                            runCatching { app.api.deleteRequest(req.id) }.onFailure { error = tv.roxy.tv.data.friendlyError(it) }
+                            load()
+                            busy = false
+                            if (title.detail?.request == null) action.tryFocus() // (this row is gone)
+                        }
+                    },
+                    modifier = Modifier.width(360.dp).onFocusChanged { if (!it.hasFocus) sure = false },
                 )
             }
             if (hint != null) {

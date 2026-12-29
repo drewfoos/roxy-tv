@@ -1909,6 +1909,8 @@ data class DiscoverItemsResponse(val items: List<DiscoverItem> = emptyList())
 @Serializable
 data class RequestRow(
     val id: String,
+    /** Who asked: named to them and to admins only, the two who may remove it. */
+    val userId: String = "",
     val type: String = "",
     val tmdbId: Int = 0,
     val title: String = "",
