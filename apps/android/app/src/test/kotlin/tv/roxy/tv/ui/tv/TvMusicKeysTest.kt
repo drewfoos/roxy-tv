@@ -169,6 +169,17 @@ class TvMusicKeysTest {
         assertEquals("Song 13", on())
     }
 
+    /** Held down, the remote came out in another column than it went in (GridKeys). */
+    @Test fun aHeldKeyKeepsItsColumnInTheAlbums() {
+        library("albums", albums = (1..64).map { albumTile(MusicAlbum(id = "al$it", title = "Album $it", artist = "Kite")) })
+        press(right, right, right)
+        assertEquals("Album 3", on())
+        fun held(key: Long, n: Int) = List(n) { compose.onRoot().performKeyInput { pressKey(Key(key), 0) }; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); compose.mainClock.advanceTimeBy(16); compose.waitForIdle(); on() }
+        assertEquals((1..15).map { "Album ${3 + 4 * it}" }, held(down, 15))
+        settle()
+        assertEquals((14 downTo 0).map { "Album ${3 + 4 * it}" }, held(up, 15))
+    }
+
     @Test fun homeGoesByRowsAndEachIsAsItWasLeft() {
         library("home")
         goes(right, "Song 1")

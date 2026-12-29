@@ -288,12 +288,13 @@ private fun PosterGrid(
     // Hold OK on a poster: its menu (TvTitleMenu).
     var titleMenuFor by remember { mutableStateOf<Item?>(null) }
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { if (t.isMovie) onOpenMovie(t) else onOpenSeries(t) }) }
+    val keys = rememberGridKeys(state)
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
         contentPadding = PaddingValues(start = startPadding, end = 40.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(keys.grid),
     ) {
         if (readAs.isNotEmpty()) item(key = "read-as", span = { GridItemSpan(maxLineSpan) }, contentType = NO_CARD) {
             tv.roxy.tv.ui.components.ReadAs(readAs, soft = TvSubtle, strong = RoxyColors.onBackground, modifier = Modifier.padding(start = TvDims.FocusBorder, bottom = 8.dp), fontSize = 16.sp)
@@ -306,7 +307,7 @@ private fun PosterGrid(
                 item, app.api, width = cardWidth, captionHeight = captionHeight, note = note(item),
                 onClick = { if (item.isMovie) onOpenMovie(item) else onOpenSeries(item) },
                 onLongClick = { titleMenuFor = item },
-                modifier = Modifier.focusKey(memory, "$key/${item.id}").then(if (i == 0) Modifier.focusRequester(memory.requester("$key/first")) else Modifier)
+                modifier = Modifier.focusKey(memory, "$key/${item.id}").then(keys.cell(item.id)).then(if (i == 0) Modifier.focusRequester(memory.requester("$key/first")) else Modifier)
                     .asCard("$key/${item.id}")
                     .then(if (leftTarget != null && i % columns == 0) Modifier.focusProperties { left = leftTarget() } else Modifier)
                     .then(if (upTarget != null && i < columns) Modifier.focusProperties { up = upTarget() } else Modifier),
@@ -321,7 +322,7 @@ private fun PosterGrid(
                     item, app.api, width = cardWidth * EPISODE_SPAN, captionHeight = TvDims.GridCaption, titleLines = 1,
                     secondLine = listOf(item.episodeCode, item.title).filter { it.isNotEmpty() }.joinToString("  "),
                     onClick = { onOpenEpisode(item) },
-                    modifier = Modifier.focusKey(memory, "$key/${item.id}").asCard("$key/${item.id}")
+                    modifier = Modifier.focusKey(memory, "$key/${item.id}").then(keys.cell(item.id)).asCard("$key/${item.id}")
                         .then(if (upTarget != null && items.isEmpty() && i < columns / EPISODE_SPAN) Modifier.focusProperties { up = upTarget() } else Modifier),
                 )
             }

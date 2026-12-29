@@ -127,4 +127,19 @@ class TvBrowseReturnTest {
         press(listOf(Key.DirectionRight))
         assertEquals("the first of its films", "Film 10", on())
     }
+
+    /** Down held in the posters, quicker than the list scrolls: it came out in another column (GridKeys). */
+    @Test fun aHeldKeyKeepsItsColumn() {
+        shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK, true)
+        browse()
+        press(listOf(Key.DirectionDown))
+        assertEquals("A-Z", on())
+        press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight))
+        assertEquals("the third of the first row", "Film 12", on())
+        compose.mainClock.autoAdvance = false
+        fun held(key: Key, n: Int) = List(n) { compose.onRoot().performKeyInput { pressKey(key, 0) }; compose.mainClock.advanceTimeBy(16); compose.waitForIdle(); on() }
+        assertEquals((1..11).map { "Film ${12 + 5 * it}" }, held(Key.DirectionDown, 11))
+        assertEquals((10 downTo 0).map { "Film ${12 + 5 * it}" }, held(Key.DirectionUp, 11))
+        compose.mainClock.autoAdvance = true
+    }
 }

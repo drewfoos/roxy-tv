@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -176,19 +177,23 @@ fun TvDiscover(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onOpen
                 val results = state.results
                 if (results == null) Unit // typing; results on their way
                 else if (results.isEmpty()) PageMessage("Nothing on TMDB matches \"${state.query.trim()}\".")
-                else LazyVerticalGrid(
-                    columns = GridCells.Fixed(ResultColumns),
-                    contentPadding = PaddingValues(start = 15.dp - TvDims.FocusBorder, end = 40.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(results, key = { _, c -> "${c.type}:${c.tmdbId}" }) { i, c ->
-                        DiscoverCard(
-                            c, onClick = { open(c) },
-                            modifier = Modifier.focusKey(memory, "discover/result/${c.type}:${c.tmdbId}")
-                                .then(if (i == 0) Modifier.focusRequester(memory.requester("discover/result/first")) else Modifier)
-                                .then(if (i < ResultColumns) Modifier.focusProperties { up = memory.requester("discover/search") } else Modifier),
-                        )
+                else {
+                    val resultGrid = rememberLazyGridState()
+                    val resultKeys = rememberGridKeys(resultGrid)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(ResultColumns), state = resultGrid,
+                        contentPadding = PaddingValues(start = 15.dp - TvDims.FocusBorder, end = 40.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize().then(resultKeys.grid),
+                    ) {
+                        itemsIndexed(results, key = { _, c -> "${c.type}:${c.tmdbId}" }) { i, c ->
+                            DiscoverCard(
+                                c, onClick = { open(c) },
+                                modifier = Modifier.focusKey(memory, "discover/result/${c.type}:${c.tmdbId}").then(resultKeys.cell("${c.type}:${c.tmdbId}"))
+                                    .then(if (i == 0) Modifier.focusRequester(memory.requester("discover/result/first")) else Modifier)
+                                    .then(if (i < ResultColumns) Modifier.focusProperties { up = memory.requester("discover/search") } else Modifier),
+                            )
+                        }
                     }
                 }
             }

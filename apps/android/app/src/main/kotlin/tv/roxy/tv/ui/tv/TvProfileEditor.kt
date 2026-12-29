@@ -106,6 +106,7 @@ fun TvProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) -> Unit,
     val tileFocus = remember { HashMap<Int, FocusRequester>() }
     fun tile(id: Int) = tileFocus.getOrPut(id) { FocusRequester() }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val gridKeys = rememberGridKeys(gridState)
     fun firstVisibleTile(): FocusRequester? = (gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Int)?.let { tile(it) }
     LaunchedEffect(Unit) { retryEachFrame("profile editor: name") { nameFocus.tryFocus() } }
 
@@ -184,13 +185,13 @@ fun TvProfileEditor(api: RoxyApi, profile: Profile?, onSaved: (Profile) -> Unit,
                     contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp, end = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(gridKeys.grid),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
                         AvatarTile(
                             c, chosen = picked?.id == c.id, onClick = { picked = c },
                             modifier = Modifier
-                                .focusRequester(tile(c.id))
+                                .focusRequester(tile(c.id)).then(gridKeys.cell(c.id))
                                 .focusProperties {
                                     if (i < AvatarColumns) up = searchFocus
                                     if (i % AvatarColumns == 0) left = saveFocus

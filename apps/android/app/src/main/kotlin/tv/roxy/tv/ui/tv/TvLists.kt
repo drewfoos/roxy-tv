@@ -208,20 +208,21 @@ private fun CardGrid(items: List<Item>, memory: FocusMemory, key: String, upKey:
         items.indexOfFirst { "$key/${it.id}" == k }.takeIf { it >= 0 }?.let { gridState.scrollToItem(it) } ?: return@LaunchedEffect
         if (retryEachFrame("list: last focused card") { memory.restore() }) restored = true
     }
+    val keys = rememberGridKeys(gridState)
     LazyVerticalGrid(
         columns = GridCells.Fixed(GridColumns),
         state = gridState,
         contentPadding = PaddingValues(start = TvDims.FocusBorder, end = TvDims.FocusBorder, top = TvDims.FocusBorder, bottom = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(TvDims.GridGap),
         verticalArrangement = Arrangement.spacedBy(TvDims.GridGap),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(keys.grid),
     ) {
         itemsIndexed(items, key = { _, it -> it.id }) { i, item ->
             ThumbCard(
                 item, app.api, width = TvDims.GridCardWidth, captionHeight = TvDims.GridCaption, titleLines = 1, secondLine = secondLine(item),
                 onClick = { onClick(item) },
                 onLongClick = onLongClick?.let { f -> { f(item) } },
-                modifier = Modifier.focusKey(memory, "$key/${item.id}").then(if (i < GridColumns) Modifier.focusProperties { up = memory.requester(upKey) } else Modifier),
+                modifier = Modifier.focusKey(memory, "$key/${item.id}").then(keys.cell(item.id)).then(if (i < GridColumns) Modifier.focusProperties { up = memory.requester(upKey) } else Modifier),
                 badge = if (item.isEpisode || item.isMovie) minutesLabel(item) else null,
                 progress = if (item.isEpisode || item.isMovie) item.progressFraction else null,
             )

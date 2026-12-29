@@ -888,12 +888,13 @@ private fun TvTileGrid(
     CoversAhead(drawn, cells.size, reach = columns * linesOnScreen(parts.firstOrNull()?.form ?: TileForm.Cover), shows = { state.onScreen }) { i ->
         cells.getOrNull(i)?.let { c -> c.tile?.let { tileCovers(it, c.part.form, tileWidth(c.part.form)) } }.orEmpty()
     }
+    val keys = rememberGridKeys(state)
     // Tiles of one form with no heads: a plain grid, which finds any place in a long list at once (spans have to be counted to it).
     val even = cells.none { it.tile == null || it.part !== cells[0].part }
     LazyVerticalGrid(
         columns = if (even) EvenCells(columns) else EvenCells(SLOTS), state = state,
         contentPadding = PaddingValues(end = TvMusicDims.PaneEnd, bottom = 36.dp), horizontalArrangement = Arrangement.spacedBy(TvMusicDims.Gap),
-        modifier = Modifier.fillMaxSize().testTag("music-tiles"),
+        modifier = Modifier.fillMaxSize().then(keys.grid).testTag("music-tiles"),
     ) {
         itemsIndexed(if (filled >= cells.size) cells else cells.subList(0, filled), key = { _, c -> c.key }, span = if (even) null else { _, c -> GridItemSpan(c.span) }, contentType = { _, c -> if (c.tile == null) null else c.part.form }) { _, cell ->
             val tile = cell.tile
@@ -906,7 +907,7 @@ private fun TvTileGrid(
                 TvMusicTile(
                     tile, playing = tile.track != null && tile.track.id == plays, form = cell.part.form, width = tileWidth(cell.part.form), liked = liked,
                     onClick = { pressTile(drawn, tile, nowThen, hands) }, onLongClick = if (holds(tile, hands)) ({ holdTile(tile, hands) }) else null,
-                    modifier = Modifier.focusKey(memory, "$key/${tile.key}")
+                    modifier = Modifier.focusKey(memory, "$key/${tile.key}").then(keys.cell(cell.key))
                         .onFocusChanged {
                             if (it.isFocused) { lastTile[0] = "$key/${tile.key}"; focused[0] = tile.key; pages?.ahead?.rest(pages.at(tile.open)) } else if (focused[0] == tile.key) focused[0] = null
                         }

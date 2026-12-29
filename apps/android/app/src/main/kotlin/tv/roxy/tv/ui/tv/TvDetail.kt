@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -560,17 +561,20 @@ private fun MoreLikeThisTab(item: Item, api: RoxyApi, /** As it came with the pa
     var titleMenuFor by remember { mutableStateOf<Item?>(null) } // hold OK on a poster: its menu
     titleMenuFor?.let { t -> TvTitleMenu(t, onDismiss = { titleMenuFor = null }, onOpen = { if (t.isMovie) onOpenMovie(t) else onOpenSeries(t) }) }
     if (similar != null && cards.isEmpty()) { PageMessage("Nothing like this in the library yet."); return }
+    val grid = rememberLazyGridState()
+    val keys = rememberGridKeys(grid)
+    fun keyOf(c: Any) = if (c is Item) c.id else "tmdb:${(c as DiscoverItem).tmdbId}"
     LazyVerticalGrid(
-        columns = GridCells.Fixed(6),
+        columns = GridCells.Fixed(6), state = grid,
         contentPadding = PaddingValues(start = PageStart - TvDims.FocusBorder, top = 23.dp, end = PageStart, bottom = 24.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().then(keys.grid),
     ) {
-        itemsIndexed(cards, key = { _, c -> if (c is Item) c.id else "tmdb:${(c as DiscoverItem).tmdbId}" }) { i, c ->
-            val firstMod = if (i == 0) Modifier.focusRequester(first) else Modifier
+        itemsIndexed(cards, key = { _, c -> keyOf(c) }) { i, c ->
+            val mod = keys.cell(keyOf(c)).then(if (i == 0) Modifier.focusRequester(first) else Modifier)
             when (c) {
-                is Item -> PosterCard(c, api, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = { if (c.isMovie) onOpenMovie(c) else onOpenSeries(c) }, modifier = firstMod, onLongClick = { titleMenuFor = c })
+                is Item -> PosterCard(c, api, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, onClick = { if (c.isMovie) onOpenMovie(c) else onOpenSeries(c) }, modifier = mod, onLongClick = { titleMenuFor = c })
                 is DiscoverItem -> UrlPosterCard(
-                    title = c.title, url = c.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = firstMod,
+                    title = c.title, url = c.poster, width = TvDims.PosterCardWidth, captionHeight = TvDims.PosterCaption, modifier = mod,
                     note = if (c.inLibrary) null else "Not in library", onFocused = { pages?.ahead?.rest(pages.of(c)) },
                     onClick = {
                         val id = c.libraryItemId
