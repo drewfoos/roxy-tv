@@ -352,7 +352,8 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         val own = if (backdrop.kind == IMAGE && backdrop.picture == null) rememberOwnPicture() else null
         val scene = remember { SceneLight() }
         val shade = rememberShade(backdrop.kind, track.art, look, backdrop.light ?: own?.light, scene)
-        PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture, own = own?.bitmap, scene = scene)
+        val sheet = LocalSheet.current
+        PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture, own = own?.bitmap, scene = scene, held = { sheet.ask != null })
         // Over a background the panel lets it through, shaded as much as this picture needs for the words on it to read (Backdrop.kt).
         if (running != null && visualiser.has("particles")) VisualiserWallpaper(running, visualColours)
         Box(

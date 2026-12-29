@@ -85,6 +85,19 @@ class MusicHomeReadTest {
         assertEquals("the artists with the most songs", listOf("sort=tracks&limit=12"), asked("/v1/music/artists"))
     }
 
+    /** Read before (its page was open earlier, or the hat's list was): it is there when the page opens, and read again behind that. */
+    @Test fun homeOpensWithWhatWasReadOfItLast() {
+        vm.load()
+        waitFor("the page is read") { ready() != null }
+        val was = ready()!!.data
+        var kept: MusicHomeData? = null
+        val next = MusicHomeViewModel(RoxyApi(prefs).music, seed = 4242, last = was, keep = { kept = it })
+        assertEquals("at once", MusicHomeState.Ready(was), next.state.value)
+        next.load()
+        waitFor("read again") { kept != null }
+        assertEquals("with nothing on the page meanwhile but what was there", MusicHomeState.Ready(was), next.state.value)
+    }
+
     @Test fun comingBackShowsTheSameAlbumsToExplore() {
         vm.load()
         waitFor("the page is read") { ready() != null }

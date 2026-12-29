@@ -1,11 +1,14 @@
 package tv.roxy.tv.ui.tv
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
@@ -52,7 +55,10 @@ import tv.roxy.tv.ui.phone.music.NameAsk
 import tv.roxy.tv.ui.phone.music.NameHost
 import tv.roxy.tv.ui.phone.music.SheetAsk
 import tv.roxy.tv.ui.phone.music.SheetEntry
+import tv.roxy.tv.ui.phone.music.SHEET_GLIDE_MS
 import tv.roxy.tv.ui.phone.music.SheetHost
+import tv.roxy.tv.ui.phone.music.SheetPlace
+import tv.roxy.tv.ui.phone.music.keepsItsTop
 import tv.roxy.tv.ui.phone.music.TOAST_SHOWN_MS
 import tv.roxy.tv.ui.phone.music.ToastHost
 import tv.roxy.tv.ui.phone.music.entryIcon
@@ -70,7 +76,14 @@ import tv.roxy.tv.ui.phone.music.sheetParts
 @Composable
 fun TvMusicMenu(host: SheetHost) {
     val ask = host.ask ?: return
-    Dialog(onDismissRequest = host::close) { TvMusicMenuBody(ask, onPick = { e -> host.close(); e.onSelect() }) }
+    val place = remember { SheetPlace() }
+    // The window is as high as the screen the whole time and the menu moves in it: a window
+    // that takes each menu's own size is laid out anew by the system, and jumped.
+    Dialog(onDismissRequest = host::close) {
+        Box(modifier = Modifier.fillMaxHeight().padding(vertical = 24.dp)) {
+            TvMusicMenuBody(ask, onPick = host::choose, modifier = Modifier.keepsItsTop(place), glides = true)
+        }
+    }
 }
 
 /** The room between the window's edge and what the remote can be on, at every side: a lit entry stands as far from each. */
@@ -83,7 +96,7 @@ private val MENU_WORDS = 24.dp
 private val MENU_LIST = 312.dp
 
 @Composable
-fun TvMusicMenuBody(ask: SheetAsk, onPick: (SheetEntry) -> Unit, now: () -> Long = System::currentTimeMillis) {
+fun TvMusicMenuBody(ask: SheetAsk, onPick: (SheetEntry) -> Unit, now: () -> Long = System::currentTimeMillis, modifier: Modifier = Modifier, glides: Boolean = false) {
     val look = LocalMusicLook.current
     val first = remember(ask) { FocusRequester() }
     val shownAt = remember(ask) { now() }
@@ -93,7 +106,7 @@ fun TvMusicMenuBody(ask: SheetAsk, onPick: (SheetEntry) -> Unit, now: () -> Long
     val begins = remember(ask) { pair.firstOrNull() ?: body.firstOrNull { it.icon == Icons.Filled.RadioButtonChecked } ?: body.firstOrNull() }
     // The second press of something asked twice is not taken in the moment the question came up.
     val pick = { e: SheetEntry -> if (pressCounts(e.second, now() - shownAt)) onPick(e) }
-    Column(modifier = Modifier.width(520.dp).clip(MusicShape.window).background(look.sheet).testTag("music-menu")) {
+    Column(modifier = modifier.width(520.dp).clip(MusicShape.window).background(look.sheet).testTag("music-menu").then(if (glides) Modifier.animateContentSize(tween(SHEET_GLIDE_MS)) else Modifier)) {
         // Its head: the cover of what it is about, its name and a line under it.
         Row(modifier = Modifier.fillMaxWidth().padding(start = MENU_WORDS, end = MENU_WORDS, top = 20.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ask.art != null) Cover(ask.art, ask.title, 64.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 14.dp), suggested = ask.suggested)

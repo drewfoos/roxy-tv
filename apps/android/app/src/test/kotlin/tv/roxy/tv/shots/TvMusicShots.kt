@@ -264,8 +264,9 @@ class TvMusicShots {
     private fun player(name: String, kind: String, keys: List<Key> = emptyList(), side: PlayerSide = PlayerSide.None, note: String? = null, playing: NowPlaying = now) = drawn(name, keys, rail = false) {
         val bitmap = cover(this.playing.art.orEmpty()).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size).asImageBitmap() }
         val choice = BackdropChoice(kind, moves = false, picture = { _ -> androidx.compose.foundation.Image(bitmap, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }, light = CoverLight.of(small, 32))
+        val beside = androidx.compose.runtime.remember { mutableStateOf(side) }
         CompositionLocalProvider(LocalBackdrop provides choice) {
-            TvNowPlaying(playing, queue, note, hands, lyrics = { words }, side = androidx.compose.runtime.remember { mutableStateOf(side) }, wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } })
+            TvNowPlaying(playing, queue, note, hands, lyrics = { words }, side = beside.value, onSide = { beside.value = it }, wave = { List(400) { i -> (60 + 150 * kotlin.math.abs(kotlin.math.sin(i / 23.0)) * (0.55 + 0.45 * kotlin.math.sin(i / 3.1))).toInt().coerceIn(8, 255) } })
         }
     }
 
@@ -276,6 +277,8 @@ class TvMusicShots {
     @Test fun whatPlaysPlain() = player("tv-music-now-plain", "off", playing = now.copy(playing = false, loading = false))
     @Test fun whatPlaysWithItsQueue() = player("tv-music-now-queue", "bokeh", List(4) { Key.DirectionRight } + Key.DirectionCenter + Key.DirectionDown)
     @Test fun whatPlaysWithItsWords() = player("tv-music-now-words", "bokeh", side = PlayerSide.Lyrics)
+    @Test fun whatPlaysWithItsWordsOverItsCover() = player("tv-music-now-words-cover", "cover", side = PlayerSide.Lyrics)
+    @Test fun whatPlaysAndHasNoWords() = player("tv-music-now-no-words", "bokeh", side = PlayerSide.Lyrics, playing = now.copy(track = playing.copy(lyrics = null)))
 
     private fun over(name: String, content: @Composable () -> Unit) = drawn(name, rail = false) {
         TvMusicColors { Box(Modifier.fillMaxSize().background(RoxyColors.background), contentAlignment = Alignment.Center) { content() } }

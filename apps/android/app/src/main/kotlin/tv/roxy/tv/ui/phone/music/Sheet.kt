@@ -1,6 +1,8 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,9 +66,11 @@ import tv.roxy.tv.ui.components.showsItScrolls
  * [detail]: a word beside its name (how many songs a playlist holds; under it when the two
  * do not fit: keep it short). [second]: it is the
  * second press of something asked twice ("Delete it for good" after "Delete"), and is not
- * taken in the first moment its sheet is up ([pressCounts]).
+ * taken in the first moment its sheet is up ([pressCounts]). [opens]: a list that is asked of
+ * the server first: the sheet stays up until the list takes its place, and is not away and
+ * back in between.
  */
-class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val onSelect: () -> Unit)
+class SheetEntry(val label: String, val icon: ImageVector? = null, val danger: Boolean = false, val detail: String? = null, val second: Boolean = false, val opens: Boolean = false, val onSelect: () -> Unit)
 
 /** What a sheet is asked to show: what it is about, and what can be done with that. */
 class SheetAsk(
@@ -135,7 +140,33 @@ class SheetHost {
     fun close() {
         ask = null
     }
+
+    /** An entry was pressed: the sheet goes and what the entry says is done, except that one that [SheetEntry.opens] a list leaves the sheet up until the list is there. */
+    fun choose(e: SheetEntry) {
+        if (!e.opens) close()
+        e.onSelect()
+    }
 }
+
+/** Where a menu's window stands for as long as a menu is up, whatever menus are opened from it. */
+class SheetPlace {
+    internal var top = -1
+}
+
+/**
+ * A menu's window in the middle of the room it has; and what is opened from it (the
+ * backgrounds, the playlists) with its top where the first one's was, so that a shorter
+ * list does not jump to the middle: only its foot moves. A longer one goes up as far as it needs.
+ */
+fun Modifier.keepsItsTop(place: SheetPlace): Modifier = layout { window, room ->
+    val p = window.measure(room.copy(minHeight = 0))
+    if (place.top < 0) place.top = (room.maxHeight - p.height) / 2
+    val top = place.top.coerceAtMost(room.maxHeight - p.height).coerceAtLeast(0)
+    layout(p.width, room.maxHeight) { p.place(0, top) }
+}
+
+/** How long a menu's foot takes to its new place when another list takes the menu's. */
+const val SHEET_GLIDE_MS = 160
 
 /** How tall a sheet's list is at most: eight rows and most of a ninth, which fades: the list goes on. */
 private val SHEET_LIST = 424.dp
@@ -164,11 +195,12 @@ val LocalSheet = staticCompositionLocalOf { SheetHost() }
 fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long = System::currentTimeMillis) {
     val ask = host.ask ?: return
     val look = LocalMusicLook.current
+    val place = remember { SheetPlace() }
     // When this sheet came up: the second press of what is asked twice is not made by the tail of the first.
     val shownAt = remember(ask) { now() }
     BackHandler { host.close() }
     val (body, foot) = remember(ask) { sheetParts(ask.entries) }
-    val pick = { e: SheetEntry -> if (pressCounts(e.second, now() - shownAt)) { host.close(); e.onSelect() } }
+    val pick = { e: SheetEntry -> if (pressCounts(e.second, now() - shownAt)) host.choose(e) }
     Box(modifier = modifier.fillMaxSize().testTag("music-sheet"), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier.fillMaxSize().background(look.scrim)
@@ -176,7 +208,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                 .semantics { contentDescription = "Close the menu" }.testTag("music-sheet-veil"),
         )
         Column(
-            modifier = Modifier.padding(horizontal = 34.dp, vertical = 24.dp).widthIn(max = 428.dp).fillMaxWidth().clip(MusicShape.window).background(look.sheet)
+            modifier = Modifier.padding(horizontal = 34.dp, vertical = 24.dp).widthIn(max = 428.dp).fillMaxWidth().keepsItsTop(place).clip(MusicShape.window).background(look.sheet).animateContentSize(tween(SHEET_GLIDE_MS))
                 // A press on the window itself is not a press on the veil behind it.
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         ) {

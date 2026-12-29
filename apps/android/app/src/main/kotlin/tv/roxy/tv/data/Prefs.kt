@@ -20,6 +20,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
+/** What stands beside the TV's player until something is chosen there: the song's words, or the queue where a song has none. */
+const val TV_BESIDE_AT_FIRST = "lyrics"
+
 /** Where the app is logged in. Persisted; `token == null` means the login screen. */
 data class Session(
     val serverUrl: String = "",
@@ -256,6 +259,16 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val musicBackdrop: StateFlow<String> get() = _musicBackdrop
     private val _musicBackdrop: MutableStateFlow<String>
 
+    /** What stands beside the TV's player (ui/tv/TvMusicPlaying.kt, PlayerSide), [TV_BESIDE_AT_FIRST] until it is chosen. */
+    val musicTvBeside: StateFlow<String> get() = _musicTvBeside
+    private val _musicTvBeside: MutableStateFlow<String>
+
+    suspend fun setMusicTvBeside(what: String) {
+        if (_musicTvBeside.value == what) return
+        _musicTvBeside.value = what
+        write { it[KEY_MUSIC_TV_BESIDE] = what }
+    }
+
     /** Whether that background moves with the music: it does until it is told not to. */
     val musicBackdropMoves: StateFlow<Boolean> get() = _musicBackdropMoves
     private val _musicBackdropMoves: MutableStateFlow<Boolean>
@@ -405,6 +418,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
         _musicMobileQuality = MutableStateFlow(tv.roxy.tv.music.songQuality(seed[KEY_MUSIC_MOBILE_QUALITY]))
         _musicBackdrop = MutableStateFlow(seed[KEY_MUSIC_BACKDROP] ?: BACKDROP_AT_FIRST)
+        _musicTvBeside = MutableStateFlow(seed[KEY_MUSIC_TV_BESIDE] ?: TV_BESIDE_AT_FIRST)
         _musicBackdropMoves = MutableStateFlow(seed[KEY_MUSIC_BACKDROP_MOVES] ?: true)
         _musicHomeHidden = MutableStateFlow(seed[KEY_MUSIC_HOME_HIDDEN] ?: emptySet())
         _musicVisualisers = MutableStateFlow(seed[KEY_MUSIC_VISUALISERS] ?: VISUALISERS_AT_FIRST)
@@ -741,6 +755,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_MUSIC_AUTOPLAY = booleanPreferencesKey("music_autoplay")
         val KEY_MUSIC_MOBILE_QUALITY = stringPreferencesKey("music_mobile_quality")
         val KEY_MUSIC_BACKDROP = stringPreferencesKey("music_backdrop")
+        val KEY_MUSIC_TV_BESIDE = stringPreferencesKey("music_tv_beside")
         val KEY_MUSIC_BACKDROP_MOVES = booleanPreferencesKey("music_backdrop_moves")
         val KEY_MUSIC_HOME_HIDDEN = androidx.datastore.preferences.core.stringSetPreferencesKey("music_home_hidden")
         val KEY_MUSIC_VISUALISERS = androidx.datastore.preferences.core.stringSetPreferencesKey("music_visualisers")

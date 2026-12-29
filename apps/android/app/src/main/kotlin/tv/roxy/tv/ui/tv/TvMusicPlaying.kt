@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -39,7 +38,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,8 +52,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.NativeKeyEvent
@@ -68,12 +68,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import tv.roxy.tv.api.Lyrics
@@ -85,7 +87,9 @@ import tv.roxy.tv.ui.Following
 import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.ui.components.retryEachFrame
 import tv.roxy.tv.ui.phone.music.Cover
+import tv.roxy.tv.ui.phone.music.CoverAsk
 import tv.roxy.tv.ui.phone.music.CoverLights
+import tv.roxy.tv.ui.phone.music.CoversAhead
 import tv.roxy.tv.ui.phone.music.LYRICS_GLIDE_MS
 import tv.roxy.tv.ui.phone.music.LaunchedWhileStarted
 import tv.roxy.tv.ui.phone.music.LocalBackdrop
@@ -105,6 +109,8 @@ import tv.roxy.tv.ui.phone.music.lineStrength
 import tv.roxy.tv.ui.phone.music.litLine
 import tv.roxy.tv.ui.phone.music.lyricsMoveMs
 import tv.roxy.tv.ui.phone.music.offMiddle
+import tv.roxy.tv.ui.phone.music.onScreen
+import tv.roxy.tv.ui.phone.music.oneLine
 import tv.roxy.tv.ui.phone.music.panelColours
 import tv.roxy.tv.ui.phone.music.played
 import tv.roxy.tv.ui.phone.music.queueEntries
@@ -115,11 +121,11 @@ import tv.roxy.tv.ui.phone.music.waveBars
 import tv.roxy.tv.ui.phone.music.wordsOf
 
 /*
- * What plays, on the TV: the phone's open player (ui/phone/music/MusicBar.kt) laid out for
- * a screen that is wide and across the room. The background the player wears over the whole
- * screen, a panel of the song's colour with the cover across its upper edge, the song drawn
- * as its line, and one row of buttons. The queue or the song's words stand at the right
- * when they are asked for; the player gives them the room.
+ * What plays, on the TV: what the phone's open player has, laid out as the web's is for a
+ * wide screen (alone in the middle, on the phone's panel, it left half of the screen empty).
+ * The background over the whole screen, one even shade on it; the song at the left, large,
+ * with its line and one row of buttons; and at the right, lying straight on the background,
+ * the song's words or the queue. Put away, the song has the screen to itself, and stays so.
  */
 
 /** How far a press of Left or Right on the song's line moves. */
@@ -140,14 +146,22 @@ fun steppedTo(position: Long, duration: Long, forward: Boolean, step: Long = TV_
     return if (duration > 0) to.coerceIn(0, duration) else to.coerceAtLeast(0)
 }
 
-/** What stands beside the player: nothing, the queue, the song's words. */
-enum class PlayerSide { None, Queue, Lyrics }
+/** What stands beside the player: nothing, the queue, the song's words. [key]: as it is kept on the device (Prefs.musicTvBeside). */
+enum class PlayerSide(val key: String) {
+    None("none"), Queue("queue"), Lyrics(tv.roxy.tv.data.TV_BESIDE_AT_FIRST);
+
+    companion object {
+        fun of(key: String): PlayerSide = entries.firstOrNull { it.key == key } ?: Lyrics
+    }
+}
 
 /** The player's column and what stands beside it. The line, its times and the buttons are as wide as each other: three quarters of the screen, so one look takes all of it in on a large TV. */
-private val CoverSize = 230.dp
+private val CoverSize = 260.dp
 private val LineWidth = 720.dp
-private val LineWidthBeside = 470.dp
-private val SideCardWidth = 412.dp
+private val LineWidthBeside = 440.dp
+private val SideWidth = 412.dp
+/** From the screen's edges: the song at the left, what stands beside it at the right. */
+private val BesideEdge = 40.dp
 
 /** The Play button's disc, a little larger than the buttons beside it; and the room between the line and the row of them, the line lit or not. */
 private val PlayDisc = 54.dp
@@ -162,8 +176,8 @@ fun TvNowPlaying(
     now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusicHands, lyrics: suspend (id: String) -> Lyrics,
     /** What the player adds to its song's menu: how it plays, the queue's own. */
     playback: List<SheetEntry> = emptyList(),
-    /** What stands beside the player, held by whoever shows this page: come back to, it is as it was left. */
-    side: MutableState<PlayerSide> = rememberSaveable { mutableStateOf(PlayerSide.None) },
+    /** What was chosen to stand beside the player, and what a press on its buttons chooses: kept by whoever shows this page. A song without words has the queue there where the words were chosen. */
+    side: PlayerSide = PlayerSide.None, onSide: (PlayerSide) -> Unit = {},
     /** The song's shape, from the server; without it its line stays flat. */
     wave: (suspend (id: String) -> List<Int>)? = null,
 ) {
@@ -172,13 +186,13 @@ fun TvNowPlaying(
         TvMusicPage { TvMusicSays("Nothing is playing.", modifier = Modifier.padding(start = 48.dp, top = 40.dp)) }
         return
     }
-    TvMusicColors { PlayingBody(track, now, queue, note, hands, lyrics, playback, side, wave) }
+    TvMusicColors { PlayingBody(track, now, queue, note, hands, lyrics, playback, side, onSide, wave) }
 }
 
 @Composable
 private fun PlayingBody(
     track: MusicTrack, now: NowPlaying, queue: PlayQueue, note: String?, hands: TvMusicHands, lyrics: suspend (id: String) -> Lyrics,
-    playback: List<SheetEntry>, side: MutableState<PlayerSide>, wave: (suspend (id: String) -> List<Int>)?,
+    playback: List<SheetEntry>, side: PlayerSide, onSide: (PlayerSide) -> Unit, wave: (suspend (id: String) -> List<Int>)?,
 ) {
     val look = LocalMusicLook.current
     val memory = rememberFocusMemory()
@@ -198,38 +212,38 @@ private fun PlayingBody(
     // on Play again when what it was on went (a row taken out of the queue, the words of a song that is over).
     var has by remember { mutableStateOf(false) }
     LaunchedEffect(has) { if (!has) retryEachFrame("music: what plays") { memory.restore("toggle") } }
-    val open = side.value
+    val focused = remember { mutableStateOf("toggle") }
+    val within = focused.value == IN_QUEUE || focused.value == IN_WORDS
+    // With the remote in the queue it stays, though the song that began meanwhile has words: it would go from under the hand.
+    val suits = if (side == PlayerSide.Lyrics && track.lyrics == null) PlayerSide.Queue else side
+    val stood = remember { arrayOf(suits) }
+    if (!(within && stood[0] == PlayerSide.Queue && side == PlayerSide.Lyrics)) stood[0] = suits
+    val open = stood[0]
     // The press that opens the queue puts the remote in it; a page come back to with its queue open does not.
     val enters = remember { booleanArrayOf(false) }
     fun show(which: PlayerSide) {
-        side.value = if (open == which) PlayerSide.None else which
-        enters[0] = side.value == PlayerSide.Queue
+        val next = if (open == which) PlayerSide.None else which
+        enters[0] = next == PlayerSide.Queue
+        onSide(next)
     }
-    BackHandler(enabled = open != PlayerSide.None) {
-        memory.tryFocus(if (open == PlayerSide.Queue) "queue" else "lyrics")
-        side.value = PlayerSide.None
-    }
+    // Out of the queue or the words to their button; from the buttons Back leaves the player, whatever stands beside it.
+    BackHandler(enabled = within) { memory.tryFocus(if (open == PlayerSide.Queue) "queue" else "lyrics") }
     val sideTarget = remember { SideTarget() }
-    val focused = remember { mutableStateOf("toggle") }
     val lastButton = remember { arrayOf("toggle") }
 
     Box(modifier = Modifier.fillMaxSize().background(look.page).onFocusChanged { has = it.hasFocus }.testTag("music-now")) {
-        PlayerGround(track)
-        Column(modifier = Modifier.fillMaxHeight().fillMaxWidth(if (open == PlayerSide.None) 1f else 0.55f), horizontalAlignment = Alignment.CenterHorizontally) {
-            // Which song of how many, over the album it is of.
-            Column(modifier = Modifier.padding(top = 18.dp, start = 40.dp, end = 40.dp).height(38.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${now.index + 1}/${now.count}", color = look.soft, fontSize = 12.sp, lineHeight = 15.sp)
-                Text(track.album.orEmpty(), color = look.mid, fontSize = TvMusicType.row, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Cover(track.art, track.title, CoverSize, shape = RoundedCornerShape(18.dp), modifier = Modifier.padding(top = 6.dp).shadow(16.dp, RoundedCornerShape(18.dp), clip = false))
-            val wide = if (open == PlayerSide.None) LineWidth else LineWidthBeside
-            Column(modifier = Modifier.width(wide), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(track.title, color = look.text, fontSize = if (open == PlayerSide.None) TvMusicType.playing else 21.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
-                Text(track.artist, color = look.soft, fontSize = TvMusicType.row, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        PlayerGround(track, held = { hands.sheet.ask != null })
+        val alone = open == PlayerSide.None
+        Column(modifier = Modifier.fillMaxHeight().then(if (alone) Modifier.fillMaxWidth() else Modifier.padding(start = BesideEdge).width(LineWidthBeside)), horizontalAlignment = Alignment.CenterHorizontally) {
+            Cover(track.art, track.title, CoverSize, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 28.dp).shadow(20.dp, RoundedCornerShape(12.dp), clip = false))
+            Column(modifier = Modifier.width(if (alone) LineWidth else LineWidthBeside), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(track.title, color = look.text, fontSize = TvMusicType.playing, lineHeight = 31.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp).oneLine(31.sp))
+                val by = listOfNotNull(track.artist, track.album).filter { it.isNotEmpty() }.joinToString("  \u2022  ")
+                Text(by, color = look.soft, fontSize = TvMusicType.by, lineHeight = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(22.sp))
                 // What the player has to say of itself (the server is away, a song was passed over). Its place is kept while there is nothing to say.
                 Text(note.orEmpty(), color = look.accent, fontSize = TvMusicType.second, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(20.dp))
                 SongSeek(
-                    track, position, duration, hands.player, wave, bars = if (open == PlayerSide.None) TV_WAVE_BARS else TV_WAVE_BARS_BESIDE,
+                    track, position, duration, hands.player, wave, bars = if (alone) TV_WAVE_BARS else TV_WAVE_BARS_BESIDE,
                     modifier = Modifier.focusKey(memory, "line").onFocusChanged { if (it.isFocused) focused.value = "line" }.focusProperties {
                         up = FocusRequester.Cancel; left = FocusRequester.Cancel; right = FocusRequester.Cancel
                         down = memory.requester(lastButton[0])
@@ -249,25 +263,22 @@ private fun PlayingBody(
         }
         when (open) {
             PlayerSide.None -> Unit
-            PlayerSide.Queue -> SideCard(Modifier.onFocusChanged { if (it.hasFocus) focused.value = IN_QUEUE }) { QueueSide(queue, now, hands, memory, sideTarget, enter = { enters[0].also { enters[0] = false } }) }
-            PlayerSide.Lyrics -> SideCard(Modifier.onFocusChanged { if (it.hasFocus) focused.value = IN_WORDS }) { LyricsSide(track, position, lyrics, hands.player, memory, sideTarget) }
+            PlayerSide.Queue -> Beside(Modifier.onFocusChanged { if (it.hasFocus) focused.value = IN_QUEUE }) { QueueSide(queue, now, hands, memory, sideTarget, enter = { enters[0].also { enters[0] = false } }) }
+            PlayerSide.Lyrics -> Beside(Modifier.onFocusChanged { if (it.hasFocus) focused.value = IN_WORDS }) { LyricsSide(track, position, lyrics, hands.player, memory, sideTarget) }
         }
     }
 }
 
-/** Under everything: the background the player wears, and the panel of the song's colour over its lower part, as the phone's player has them (Backdrop.kt). */
+/** Under everything: the background the player wears, and over all of it one shade, as strong as its words need anywhere on the screen, with a breath of the song's colour (Backdrop.kt). */
 @Composable
-private fun BoxScope.PlayerGround(track: MusicTrack) {
+private fun PlayerGround(track: MusicTrack, held: () -> Boolean) {
     val look = LocalMusicLook.current
     val backdrop = LocalBackdrop.current
     val worn = backdropWorn(backdrop.kind)
     val scene = remember { SceneLight() }
     val shade = rememberShade(backdrop.kind, track.art, look, backdrop.light ?: track.art?.let { CoverLights.of(it) }?.across(), scene)
-    PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture, scene = scene, topShade = 110.dp)
-    Box(
-        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.565f).clip(RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp))
-            .drawBehind { drawRect(Brush.verticalGradient(panelColours(look, worn, shade().panel))) },
-    )
+    PlayerBackdrop(backdrop.kind, track.art, look, shade, backdrop.moves, picture = backdrop.picture, scene = scene, topShade = 0.dp, held = held)
+    Box(modifier = Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(panelColours(look, worn, shade().panel))) })
 }
 
 @Composable
@@ -292,7 +303,7 @@ internal fun captionOf(name: String, now: NowPlaying, track: MusicTrack, side: P
     "next" -> "Next"
     "repeat" -> repeatSays(now.repeat)
     "lyrics" -> if (track.lyrics == null) "No lyrics for this song" else if (side == PlayerSide.Lyrics) "Hide the lyrics" else "Lyrics"
-    "queue" -> if (side == PlayerSide.Queue) "Hide the queue" else "Queue"
+    "queue" -> if (side == PlayerSide.Queue) "Hide the queue" else "Queue: ${now.index + 1} of ${now.count}"
     IN_QUEUE -> "OK plays it, hold OK for its menu"
     IN_WORDS -> "OK goes to that line"
     else -> ""
@@ -357,7 +368,7 @@ private fun SongSeek(track: MusicTrack, position: MutableLongState, duration: Lo
     val length by rememberUpdatedState(duration)
     val focused = remember { mutableStateOf(false) }
     // The times' room: as much as this song's need, the same for as long as it plays.
-    val times = if (duration >= 3_600_000) 62.dp else if (duration >= 600_000) 48.dp else 40.dp
+    val times = if (duration >= 3_600_000) 66.dp else if (duration >= 600_000) 52.dp else 43.dp
     Row(modifier = Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         Following({ clock(sought.value ?: position.longValue) }) { time -> Text(time, color = look.soft, fontSize = TvMusicType.second, maxLines = 1, modifier = Modifier.width(times).testTag("now-position")) }
         Box(
@@ -407,20 +418,20 @@ private class SideTarget {
     var into: () -> String? = { null }
 }
 
-/** The card at the right the queue and the words lie on. */
+/** The place at the right where the queue and the words stand, straight on the background. */
 @Composable
-private fun BoxScope.SideCard(modifier: Modifier, content: @Composable () -> Unit) {
-    val look = LocalMusicLook.current
-    Box(modifier = modifier.align(Alignment.CenterEnd).padding(top = 20.dp, bottom = 20.dp, end = 24.dp).width(SideCardWidth).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(look.page.copy(alpha = 0.88f)).padding(horizontal = 12.dp)) { content() }
+private fun BoxScope.Beside(modifier: Modifier, content: @Composable () -> Unit) {
+    Box(modifier = modifier.align(Alignment.CenterEnd).padding(top = 20.dp, bottom = 20.dp, end = BesideEdge).width(SideWidth).fillMaxHeight().testTag("now-beside")) { content() }
 }
 
-/** A list that goes on fades into the card at that end. */
-private fun Modifier.fadesWhereItGoesOn(list: ScrollableState, ground: Color, over: Dp): Modifier = drawWithContent {
+/** A list that goes on fades away at that end: itself, whatever moves behind it. */
+private fun Modifier.fadesWhereItGoesOn(list: ScrollableState, over: Dp): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
     val h = over.toPx()
-    val clear = ground.copy(alpha = 0f)
-    if (list.canScrollBackward) drawRect(Brush.verticalGradient(listOf(ground, clear), startY = 0f, endY = h), size = Size(size.width, h))
-    if (list.canScrollForward) drawRect(Brush.verticalGradient(listOf(clear, ground), startY = size.height - h, endY = size.height), topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
+    if (list.canScrollBackward) drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = h), size = Size(size.width, h), blendMode = BlendMode.DstIn)
+    if (list.canScrollForward) drawRect(
+        Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - h, endY = size.height), topLeft = Offset(0f, size.height - h), size = Size(size.width, h), blendMode = BlendMode.DstIn,
+    )
 }
 
 /** The queue: the song that plays marked in it. OK on another plays it, on the one that plays goes back to the player's buttons; held, a row's menu. */
@@ -455,7 +466,8 @@ private fun QueueSide(queue: PlayQueue, now: NowPlaying, hands: TvMusicHands, me
     val hearts = hands.hearts?.version?.collectAsStateWithLifecycle()
     Column {
         TvMusicHead("Queue", null, count = queueSays(queue), modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 4.dp))
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize().fadesWhereItGoesOn(list, look.page, 26.dp).testTag("now-queue"), contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp)) {
+        CoversAhead(rows, rows.size, reach = linesOnScreen(TileForm.Row), shows = { list.onScreen }) { i -> listOfNotNull(rows.getOrNull(i)?.track?.art?.let { CoverAsk(it, songCover(TvSongRowHeight)) }) }
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().fadesWhereItGoesOn(list, 26.dp).testTag("now-queue"), contentPadding = PaddingValues(top = 2.dp, bottom = 16.dp)) {
             itemsIndexed(rows, key = { _, e -> keyOf(e.key) }) { i, e ->
                 val liked = hands.hearts != null && remember(hearts?.value, e.track) { hands.hearts.isOn("track", e.track.id, e.track.favorite) }
                 TvSongRow(
@@ -509,7 +521,7 @@ private fun Lines(words: Lyrics, position: State<Long>, player: PlayerHands, mem
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val middle = if (words.synced) maxHeight / 2 else 20.dp
-        val guess = with(LocalDensity.current) { 46.dp.toPx() }.toInt()
+        val guess = with(LocalDensity.current) { 60.dp.toPx() }.toInt()
         // As the phone's words move (LyricsInPlace): the line sung in the middle of the card, one glide to the next.
         LaunchedEffect(lit, within) {
             if (lit < 0 || within) return@LaunchedEffect
@@ -521,13 +533,12 @@ private fun Lines(words: Lyrics, position: State<Long>, player: PlayerHands, mem
             val ms = lyricsMoveMs(by, info.viewportEndOffset - info.viewportStartOffset)
             if (by != 0) list.animateScrollBy(by.toFloat(), tween(ms, easing = if (ms <= LYRICS_GLIDE_MS) LinearOutSlowInEasing else FastOutSlowInEasing))
         }
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize().onFocusChanged { within = it.hasFocus }.fadesWhereItGoesOn(list, look.page, 56.dp).testTag("now-lyrics"), contentPadding = PaddingValues(top = middle, bottom = middle)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize().onFocusChanged { within = it.hasFocus }.fadesWhereItGoesOn(list, 56.dp).testTag("now-lyrics"), contentPadding = PaddingValues(top = middle, bottom = middle)) {
             items(words.lines.size, key = { it }, contentType = { "line" }) { i ->
                 val line = words.lines[i]
                 val on = i == lit
                 TvFocusable(
                     onClick = { if (words.synced) player.seekTo(line.ms) }, focusedBackground = look.accent, shape = RoundedCornerShape(12.dp),
-                    background = if (on) look.fill.copy(alpha = 0.6f).compositeOver(look.page) else Color.Transparent,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp).focusKey(memory, "words/$i").semantics { selected = on }.focusProperties {
                         left = memory.requester("lyrics")
                         right = FocusRequester.Cancel
@@ -536,10 +547,12 @@ private fun Lines(words: Lyrics, position: State<Long>, player: PlayerHands, mem
                     },
                 ) { focused ->
                     Text(
-                        line.text.ifEmpty { if (words.synced) "♪" else " " }, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
-                        fontSize = if (words.synced) 20.sp else 17.sp, lineHeight = if (words.synced) 27.sp else 24.sp,
+                        line.text.ifEmpty { if (words.synced) "♪" else " " }, textAlign = TextAlign.Center, fontWeight = if (words.synced) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = if (words.synced) 22.sp else 19.sp, lineHeight = if (words.synced) 29.sp else 27.sp,
+                        // (A line too long for one is broken in its middle, not before its last word.)
+                        style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
                         color = when { focused -> look.onAccent; words.synced -> Color.White.copy(alpha = lineStrength(i, lit)); else -> look.text },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = if (words.synced) 8.dp else 2.dp, horizontal = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = if (words.synced) 8.dp else 2.dp, horizontal = 8.dp),
                     )
                 }
             }

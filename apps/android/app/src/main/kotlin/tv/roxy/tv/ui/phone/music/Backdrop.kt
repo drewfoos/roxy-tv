@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -24,6 +25,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
@@ -47,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.foundation.Image
 import kotlinx.coroutines.delay
@@ -85,10 +90,12 @@ fun PlayerBackdrop(
     scene: SceneLight? = null,
     /** How far down the shading under the album's name reaches: less on a screen that is wide and low. */
     topShade: Dp = TOP_SHADE_HEIGHT,
+    /** Something lies over the player (a menu): the picture stands where it is until that is gone. Drawn on, it took a TV's graphics half of every picture, and the menu scrolled in jerks. */
+    held: () -> Boolean = { false },
 ) {
     if (!backdropWorn(kind)) return
     val still = rememberAnimationsOff()
-    val level = rememberLevel(moves && !still)
+    val level = if (kind == COVER || kind == IMAGE) rememberLevel(moves && !still, held) else rememberLevelDrawn(moves && !still)
     val page = look.page
     Box(modifier = modifier.fillMaxSize().testTag("player-backdrop-$kind")) {
         when (kind) {
@@ -97,8 +104,8 @@ fun PlayerBackdrop(
                 BlurredBackdrop(url, level, picture ?: { RoxyImage(it, "", modifier = Modifier.fillMaxSize(), placeholderTextSize = 0) })
             }
             IMAGE -> if (own == null && picture != null) BlurredBackdrop(IMAGE, level, picture) else BlurredBackdrop(own, level) { Image(it, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            MESH -> MeshBackdrop(meshPalette(look, art), level, still)
-            Ambient.LIGHTS, Ambient.BOKEH -> AmbientBackdrop(kind, meshPalette(look, art), level, still, scene)
+            MESH -> MeshBackdrop(meshPalette(look, art), level, still, held)
+            Ambient.LIGHTS, Ambient.BOKEH -> AmbientBackdrop(kind, meshPalette(look, art), level, still, scene, held)
         }
         if (dimOf(kind) > 0f) Box(modifier = Modifier.fillMaxSize().background(page.copy(alpha = dimOf(kind))))
         // Darker at the edges (a picture or the mesh; the lights and the discs lie on a dark ground of their own, as the reference has them).
@@ -251,14 +258,15 @@ class SceneLight {
 /**
  * The lightest a scene of lights or discs is behind the words at [seconds] (the music at
  * its loudest), as drawn on a [w] by [h] screen: at the top (the album's name: the top 14%)
- * and on the lower panel (from 60% of the height down; from 43% on a screen wider than
- * high, whose panel begins there: TvMusicPlaying.kt); each channel taken up to the next
- * sixteenth, so a scene that hardly changes says nothing new.
+ * and on the lower panel (from 60% of the height down); on a screen wider than high
+ * anywhere, for its words lie all over it (TvMusicPlaying.kt). Each channel is taken up to
+ * the next sixteenth, so a scene that hardly changes says nothing new.
  */
 fun sceneLight(kind: String, palette: IntArray, w: Float, h: Float, seconds: Float, age: Float): CoverLight {
     val m = Ambient.moment(kind, w, h, seconds, age, glow = 1f, palette = palette)
     val columns = columnsOf(kind, wide = w > h)
-    return CoverLight(top = upToSixteenths(Ambient.lightestIn(m, columns, 0f, 0.14f)), low = upToSixteenths(Ambient.lightestIn(m, columns, if (w > h) 0.43f else 0.6f, 1f)))
+    if (w > h) return upToSixteenths(Ambient.lightestIn(m, columns, 0f, 1f)).let { CoverLight(it, it) }
+    return CoverLight(top = upToSixteenths(Ambient.lightestIn(m, columns, 0f, 0.14f)), low = upToSixteenths(Ambient.lightestIn(m, columns, 0.6f, 1f)))
 }
 
 internal fun upToSixteenths(colour: Int): Int {
@@ -336,9 +344,13 @@ fun rememberOwnPicture(): OwnPicture? {
     }.value
 }
 
-/** The music's level as the picture shows it: followed frame by frame while [on], 0 otherwise. */
+/**
+ * The music's level as the picture shows it: followed frame by frame while [on], 0
+ * otherwise; it stands while the picture is [held].
+ */
 @Composable
-private fun rememberLevel(on: Boolean): () -> Float {
+private fun rememberLevel(on: Boolean, held: () -> Boolean): () -> Float {
+    val waits by rememberUpdatedState(held)
     var shown by remember { mutableFloatStateOf(0f) }
     if (on) {
         DisposableEffect(Unit) {
@@ -349,7 +361,7 @@ private fun rememberLevel(on: Boolean): () -> Float {
             var last = 0L
             while (true) {
                 // Silence shown and silence heard (paused, between songs): look again in a tenth of a second, asking for no frame meanwhile.
-                if (shown == 0f && SoundLevel.now() == 0f) {
+                if (waits() || (shown == 0f && SoundLevel.now() == 0f)) {
                     delay(100)
                     last = 0L
                     continue
@@ -363,6 +375,36 @@ private fun rememberLevel(on: Boolean): () -> Float {
         }
     }
     return { shown }
+}
+
+/**
+ * The level for a scene that moves by its own clock ([rememberSeconds]): worked out each time
+ * the scene is drawn, and nothing is drawn for it. Followed frame by frame as a picture's is,
+ * it had the lights and the discs drawn 60 times a second for the 30 they move.
+ */
+@Composable
+private fun rememberLevelDrawn(on: Boolean): () -> Float {
+    val drawn = remember { LevelDrawn() }
+    if (!on) return { 0f }
+    DisposableEffect(Unit) {
+        val stop = SoundLevel.watch()
+        onDispose { stop(); drawn.shown = 0f }
+    }
+    return drawn::now
+}
+
+private class LevelDrawn {
+    var shown = 0f
+    private var last = 0L
+
+    fun now(): Float {
+        val at = System.nanoTime()
+        // (A scene that stood still a while goes on from the level it had, not with a leap to the music's.)
+        val dt = if (last == 0L) 16f else ((at - last) / 1_000_000f).coerceAtMost(100f)
+        last = at
+        shown = Mesh.follow(shown, SoundLevel.now(at), dt)
+        return shown
+    }
 }
 
 /** How far a picture is blurred: past recognition, short of one colour (Namida's, at its default, comes to about this). */
@@ -393,20 +435,27 @@ private fun <T : Any> BlurredBackdrop(key: T?, level: () -> Float, picture: @Com
     }
 }
 
-/** Seconds since the scene began, moved on at most 30 times a second; 0 for ever where nothing may move. */
+/** Seconds the scene has moved for, moved on at most 30 times a second; 0 for ever where nothing may move, and standing while it is [held]: it goes on from there. */
 @Composable
-private fun rememberSeconds(still: Boolean): () -> Float {
+private fun rememberSeconds(still: Boolean, held: () -> Boolean): () -> Float {
     var seconds by remember { mutableFloatStateOf(0f) }
+    val waits by rememberUpdatedState(held)
     if (!still) {
         LaunchedEffect(Unit) {
-            var start = 0L
             var last = 0L
             while (true) {
+                if (waits()) {
+                    delay(100)
+                    last = 0L
+                    continue
+                }
                 var moved = false
                 withFrameNanos { now ->
-                    if (start == 0L) start = now
-                    if (frameDue(last, now)) {
-                        seconds = (now - start) / 1_000_000_000f
+                    if (last == 0L) {
+                        last = now
+                    } else if (frameDue(last, now)) {
+                        // (Never a leap: with the app away for an hour no frame came, and the scene goes on from where it was.)
+                        seconds += ((now - last) / 1_000_000_000f).coerceAtMost(LEAP_SECONDS)
                         last = now
                         moved = true
                     }
@@ -419,6 +468,31 @@ private fun rememberSeconds(still: Boolean): () -> Float {
     }
     return { seconds }
 }
+
+/** The most a scene moves on at once. */
+private const val LEAP_SECONDS = 0.25f
+
+/**
+ * Drawn [by] times smaller and stretched to its place. For a scene of soft glows only: the
+ * drawing costs a sixteenth of the pixels at 4, and while the scene stands still it is one
+ * picture that is laid down again, whatever else of the page is drawn anew.
+ */
+internal fun Modifier.drawnSmall(by: Int): Modifier = layout { scene, room ->
+    val w = room.maxWidth
+    val h = room.maxHeight
+    val small = scene.measure(Constraints.fixed((w + by - 1) / by, (h + by - 1) / by))
+    layout(w, h) {
+        small.placeWithLayer(0, 0) {
+            scaleX = by.toFloat()
+            scaleY = by.toFloat()
+            transformOrigin = TransformOrigin(0f, 0f)
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    }
+}
+
+/** How many times smaller the lights, the discs and the mesh are drawn. */
+private const val SCENE_SMALLER = 4
 
 /** Four colours that come to new ones over 1.2 s (another song's). */
 @Composable
@@ -444,7 +518,7 @@ private fun GridBackdrop(
 ) {
     val held = remember(columns) { MeshHeld(columns) }
     val brush = remember { android.graphics.Paint() }
-    Canvas(modifier = Modifier.fillMaxSize().testTag(tag)) {
+    Canvas(modifier = Modifier.fillMaxSize().drawnSmall(SCENE_SMALLER).testTag(tag)) {
         val (w, h) = size.width to size.height
         if (w <= 0f || h <= 0f) return@Canvas
         if (held.w != w || held.h != h) held.make(w, h)
@@ -464,9 +538,9 @@ private fun GridBackdrop(
  * movement stays its slow drift).
  */
 @Composable
-private fun MeshBackdrop(palette: IntArray, level: () -> Float, still: Boolean) {
+private fun MeshBackdrop(palette: IntArray, level: () -> Float, still: Boolean, held: () -> Boolean) {
     val colours = rememberPalette(palette)
-    val seconds = rememberSeconds(still)
+    val seconds = rememberSeconds(still, held)
     GridBackdrop(
         Mesh.COLUMNS, "player-mesh", seconds, level,
         paint = { w, h, s, _, _, out -> Mesh.colours(w, h, s, colours(), out) },
@@ -480,9 +554,10 @@ private fun MeshBackdrop(palette: IntArray, level: () -> Float, still: Boolean) 
  * and soft), the discs' fine enough that a small disc is round.
  */
 @Composable
-private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float, still: Boolean, scene: SceneLight?) {
+private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float, still: Boolean, scene: SceneLight?, held: () -> Boolean) {
     val colours = rememberPalette(palette)
-    val seconds = rememberSeconds(still)
+    val seconds = rememberSeconds(still, held)
+    val waits by rememberUpdatedState(held)
     // What lies behind the words, said ten times a second (worked out on the screen's shape in dp: the scene is the same at any scale).
     val shape = LocalConfiguration.current.let { it.screenWidthDp.toFloat() to it.screenHeightDp.toFloat() }
     if (scene != null) {
@@ -491,6 +566,10 @@ private fun AmbientBackdrop(kind: String, palette: IntArray, level: () -> Float,
         LaunchedWhileStarted(kind, shape, still, if (still) palette.toList() else null) {
             var said = 0
             while (!still || said++ < STILL_SAYS) {
+                if (!still && waits()) {
+                    delay(SAY_EVERY_MS)
+                    continue
+                }
                 val s = seconds()
                 val pal = colours()
                 val now = withContext(Dispatchers.Default) { sceneLight(kind, pal, shape.first, shape.second, s, age = if (still) Ambient.SWING_SECONDS else s) }

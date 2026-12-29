@@ -67,6 +67,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     /** Pictures fetched before the page that draws them asks (ui/PicturesAhead.kt). */
     internal val picturesAhead by lazy { tv.roxy.tv.ui.PicturesAhead(this) }
 
+    /** What the phone's music pages read last (ui/phone/music/MusicLastRead.kt). */
+    val musicLastRead = tv.roxy.tv.ui.phone.music.MusicLastRead()
+
     /** The pages of films, series, Discover's titles and albums, read before they are opened (ui/Pages.kt, ui/PagesAhead.kt). */
     val pages by lazy {
         tv.roxy.tv.ui.Pages(
@@ -410,7 +413,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { api.http }))
                 // An image is the same image at each of the server's addresses: one copy on disk.
-                add(coil3.intercept.Interceptor { chain -> picturesAhead.waitFor(chain.request); chain.proceed() })
+                add(coil3.intercept.Interceptor { chain -> picturesAhead.load(chain.request) { chain.proceed() } })
                 add(coil3.intercept.Interceptor { chain -> chain.withRequest(withServerImageKey(chain.request, api::imageCacheKey)).proceed() })
             }
             // The fade-in is one animation per card as thumbnails land: a phone shrugs, a TV's processor stutters.

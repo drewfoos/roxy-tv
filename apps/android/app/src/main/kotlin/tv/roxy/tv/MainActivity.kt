@@ -593,7 +593,12 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
     // Music is one section of the rail, on a server that has any.
     val hasMusic by app.prefs.hasMusic.collectAsStateWithLifecycle()
     val session by app.prefs.session.collectAsStateWithLifecycle()
-    LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) tv.roxy.tv.ui.tv.askForMusic(app) }
+    LaunchedEffect(session.profileId, session.serverUrl) {
+        if (session.profileId == null) return@LaunchedEffect
+        tv.roxy.tv.ui.tv.askForMusic(app)
+        kotlinx.coroutines.delay(tv.roxy.tv.ui.tv.HOME_AHEAD_AFTER_MS)
+        tv.roxy.tv.ui.tv.readTvMusicHomeAhead(app)
+    }
     tv.roxy.tv.ui.components.OnServerBack { scope.launch { tv.roxy.tv.ui.tv.askForMusic(app) } }
     // The phone's own player, queue, hearts and menus (music/), drawn for a remote (ui/tv/TvMusic.kt).
     val music = app.musicPlayer
@@ -637,8 +642,8 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
     LaunchedEffect(coverSeed, nowPlaying.active) { musicSeed = tv.roxy.tv.ui.phone.music.seedShown(musicSeed, coverSeed, nowPlaying.active) }
     // The shapes of the song that plays and of the one after it are read now, so the player's line is there when its page opens and when the song changes.
     LaunchedEffect(music) { tv.roxy.tv.ui.phone.music.readShapesAhead(music.now, music.queue) { app.api.music.waveform(it) } }
-    // What stands beside the player (its queue, its song's words): as it was left, for as long as the app runs.
-    val playerSide = remember { mutableStateOf(tv.roxy.tv.ui.tv.PlayerSide.None) }
+    // What stands beside the player (its queue, its song's words): as it was chosen last on this TV.
+    val playerSide by app.prefs.musicTvBeside.collectAsStateWithLifecycle()
     fun go(p: RailPage) {
         // Read the page at call time: the rail's click handlers can outlive a composition.
         val now = nav.currentBackStackEntry?.destination?.route?.let { r -> RailPage.entries.firstOrNull { it.routeName == r } }
@@ -710,7 +715,7 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
                     // The music ends with its queue: back to the page the player was opened from.
                     tv.roxy.tv.ui.phone.music.SheetEntry("Clear the queue", danger = true) { nav.popBackStack(Route.MusicPlaying, inclusive = true); music.stop() }
                 androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalBackdrop provides tv.roxy.tv.ui.phone.music.BackdropChoice(backdrop, backdropMoves)) {
-                    tv.roxy.tv.ui.tv.TvNowPlaying(nowPlaying, musicQueue, musicNote, musicHands, lyrics = { app.api.music.lyrics(it) }, playback = playback, side = playerSide, wave = { app.api.music.waveform(it) })
+                    tv.roxy.tv.ui.tv.TvNowPlaying(nowPlaying, musicQueue, musicNote, musicHands, lyrics = { app.api.music.lyrics(it) }, playback = playback, side = tv.roxy.tv.ui.tv.PlayerSide.of(playerSide), onSide = { scope.launch { app.prefs.setMusicTvBeside(it.key) } }, wave = { app.api.music.waveform(it) })
                 }
             }
             composable<Route.MusicAlbum> { e -> tv.roxy.tv.ui.tv.TvMusicSongs(e.toRoute<Route.MusicAlbum>(), nowPlaying, musicHands) }

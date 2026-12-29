@@ -89,6 +89,27 @@ class PicturesAheadTest {
         assertEquals(1, server.asked("a"))
     }
 
+    /** The other way round: a page draws its first cards and has the ones it opens with made ready in the same breath. */
+    @Test fun oneThatIsBeingDrawnIsNotFetchedAheadASecondTime() {
+        server.slow = 300
+        val drawing = CoroutineScope(Dispatchers.IO).async { SingletonImageLoader.get(app).execute(ImageRequest.Builder(app).data(ask("a").url).size(320, 180).build()) }
+        server.waitFor("a")
+        ahead.toMemory(ask("a"))
+        ahead.toDisk(ask("a"))
+        untilDone("the picture never came") { drawing.isCompleted.takeIf { it } }
+        // (Both have come by when this one has.)
+        ahead.toMemory(ask("b"))
+        untilDone("b never came") { inMemory(ask("b")).takeIf { it } }
+        assertEquals("asked for once", 1, server.asked("a"))
+
+        // A picture whose drawing was given up (its card scrolled away) does not keep the fetch ahead waiting.
+        val gone = CoroutineScope(Dispatchers.IO).async { SingletonImageLoader.get(app).execute(ImageRequest.Builder(app).data(ask("c").url).size(320, 180).build()) }
+        server.waitFor("c")
+        ahead.toMemory(ask("c"))
+        gone.cancel()
+        untilDone("c never came to memory") { inMemory(ask("c")).takeIf { it } }
+    }
+
     @Test fun oneThatFailedIsFetchedByThePageItself() {
         server.slow = 200
         server.fail = true

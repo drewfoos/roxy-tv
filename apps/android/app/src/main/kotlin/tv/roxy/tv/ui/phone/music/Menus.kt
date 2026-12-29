@@ -581,23 +581,27 @@ class MusicMenus(
      * words that blamed the server).
      */
     private fun pickPlaylist(tracks: suspend () -> List<MusicTrack>) {
+        // The menu it was asked for in stays up meanwhile ([SheetEntry.opens]). Closed, or another opened: the list is not wanted any more.
+        val over = sheet.ask
+        fun show(list: SheetAsk) { if (sheet.ask === over) sheet.show(list) }
+        fun refuse(words: String) { if (over != null && sheet.ask === over) sheet.close(); toast.show(words) }
         scope.launch {
             val lists = try {
-                server.playlists()
+                saying("Loading your playlists…") { server.playlists() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val l = later?.takeIf { tv.roxy.tv.music.noAnswer(e) }
                 if (l == null) {
-                    toast.show("That could not be read from the server")
+                    refuse("That could not be read from the server")
                     return@launch
                 }
                 val known = l.playlists()
-                if (known.isEmpty()) toast.show("No playlist is on this phone to add it to")
-                else sheet.show(SheetAsk("Add to playlist", null, known.map { list -> SheetEntry(list.name, detail = songs(list.trackCount)) { addTo(list, tracks) } }, note = l.pickWords()))
+                if (known.isEmpty()) refuse("No playlist is on this phone to add it to")
+                else show(SheetAsk("Add to playlist", null, known.map { list -> SheetEntry(list.name, detail = songs(list.trackCount)) { addTo(list, tracks) } }, note = l.pickWords()))
                 return@launch
             }
-            sheet.show(
+            show(
                 SheetAsk(
                     "Add to playlist", null,
                     listOf(SheetEntry("New playlist") { newPlaylist(tracks) }) + lists.map { list -> SheetEntry(list.name, detail = songs(list.trackCount)) { addTo(list, tracks) } },
@@ -745,7 +749,7 @@ class MusicMenus(
         entries = buildList {
             add(SheetEntry("Play next") { hands.playNext(listOf(track)); toast.show("Playing next") })
             add(SheetEntry("Add to queue") { hands.playLast(listOf(track)); toast.show("Added to the queue") })
-            add(SheetEntry("Add to playlist…") { pickPlaylist { listOf(track) } })
+            add(SheetEntry("Add to playlist…", opens = true) { pickPlaylist { listOf(track) } })
             liking(track)?.let(::add)
             keeping(track)?.let(::add)
             add(SheetEntry("Start radio") { radio(RadioOf("track", track.id)) })
@@ -770,7 +774,7 @@ class MusicMenus(
             }
             add(SheetEntry("Play next") { with(tracks, { n -> if (n == 1) "Playing next" else songs(n) + " playing next" }) { hands.playNext(it) } })
             add(SheetEntry("Add to queue") { with(tracks, { n -> if (n == 1) "Added to the queue" else songs(n) + " added to the queue" }) { hands.playLast(it) } })
-            add(SheetEntry("Add to playlist…") { pickPlaylist(tracks) })
+            add(SheetEntry("Add to playlist…", opens = true) { pickPlaylist(tracks) })
             keeping(from, title, tracks)?.let(::add)
             if (from != null && (from.kind == "album" || from.kind == "artist")) add(SheetEntry("Start radio") { radio(RadioOf(from.kind, from.id)) })
             addAll(extra)

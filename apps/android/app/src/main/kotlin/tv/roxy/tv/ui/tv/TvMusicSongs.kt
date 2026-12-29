@@ -58,6 +58,8 @@ import tv.roxy.tv.ui.components.retryEachFrame
 import tv.roxy.tv.ui.nav.Route
 import tv.roxy.tv.ui.phone.music.Collage
 import tv.roxy.tv.ui.phone.music.Cover
+import tv.roxy.tv.ui.phone.music.CoverAsk
+import tv.roxy.tv.ui.phone.music.CoversAhead
 import tv.roxy.tv.ui.phone.music.LocalMusicLook
 import tv.roxy.tv.ui.phone.music.LocalMusicSeed
 import tv.roxy.tv.ui.phone.music.MusicIcons
@@ -65,6 +67,7 @@ import tv.roxy.tv.ui.phone.music.MusicShape
 import tv.roxy.tv.ui.phone.music.SheetAsk
 import tv.roxy.tv.ui.phone.music.clock
 import tv.roxy.tv.ui.phone.music.markedRow
+import tv.roxy.tv.ui.phone.music.onScreen
 import tv.roxy.tv.ui.phone.music.pausesHere
 import tv.roxy.tv.ui.phone.music.plural
 import tv.roxy.tv.ui.phone.music.press
@@ -256,7 +259,8 @@ fun TvMusicSongsBody(songs: TvSongs, now: NowPlaying, hands: TvMusicHands) {
         if (songs.tracks.isEmpty()) TvMusicSays("No songs here yet.", modifier = Modifier.padding(start = 24.dp, top = SongsTop))
         else {
             val firstSong = lines.firstOrNull { it.track != null }?.key
-            LazyColumn(state = list, modifier = Modifier.fillMaxSize().testTag("songs-list"), contentPadding = PaddingValues(
+            CoversAhead(lines, lines.size, reach = linesOnScreen(TileForm.Row), shows = { list.onScreen }) { i -> listOfNotNull(lines.getOrNull(i)?.track?.art?.let { CoverAsk(it, songCover(TvSongRowHeight)) }) }
+            LazyColumn(state = list, modifier = Modifier.fillMaxSize().endsBelow().testTag("songs-list"), contentPadding = PaddingValues(
                 // What stands first begins where the cover does: a song's card, or a head's words.
                 start = 24.dp, top = if (lines.first().track != null) SongsTop - TvMusicDims.Frame else SongsTop - 10.dp, bottom = 32.dp,
             )) {

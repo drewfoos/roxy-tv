@@ -80,12 +80,12 @@ data class PlaylistsData(val liked: Int, val playlists: List<MusicPlaylist>, /**
 fun MusicPlaylistsPage(bottomInset: Dp, onOpenPlaylist: (MusicPlaylist) -> Unit, onOpenLiked: () -> Unit) {
     val app = RoxyApp.get(LocalContext.current)
     val vm: ReadViewModel<PlaylistsData> = viewModel(key = "music-playlists") {
-        ReadViewModel("your playlists") {
+        ReadViewModel("your playlists", remembered = lastRead(app).playlists) {
             // How many are liked is the total of a list asked for with no rows to speak of.
             PlaylistsData(
                 liked = app.api.music.tracks(TracksQuery(favorite = true, limit = 1)).total, playlists = app.api.music.playlists(),
                 played = runCatching { app.api.music.tracks(TracksQuery(played = true, limit = 1)).total }.getOrDefault(0),
-            )
+            ).also { lastRead(app).playlists = it }
         }
     }
     val state by vm.state.collectAsStateWithLifecycle()

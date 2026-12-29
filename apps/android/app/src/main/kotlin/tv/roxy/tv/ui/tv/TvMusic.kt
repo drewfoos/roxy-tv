@@ -94,6 +94,7 @@ import tv.roxy.tv.ui.nav.Route
 import tv.roxy.tv.ui.phone.music.ALBUM_SORTS
 import tv.roxy.tv.ui.phone.music.ARTIST_SORTS
 import tv.roxy.tv.ui.phone.music.Cover
+import tv.roxy.tv.ui.phone.music.CoversAhead
 import tv.roxy.tv.ui.phone.music.DiscoverActs
 import tv.roxy.tv.ui.phone.music.LaunchedWhileStarted
 import tv.roxy.tv.ui.phone.music.LocalMusicLook
@@ -108,9 +109,11 @@ import tv.roxy.tv.ui.phone.music.SheetAsk
 import tv.roxy.tv.ui.phone.music.SheetEntry
 import tv.roxy.tv.ui.phone.music.SheetHost
 import tv.roxy.tv.ui.phone.music.SortChoice
+import tv.roxy.tv.ui.phone.music.coversReady
 import tv.roxy.tv.ui.phone.music.discoverSongMenu
 import tv.roxy.tv.ui.phone.music.getShort
 import tv.roxy.tv.ui.phone.music.markedRow
+import tv.roxy.tv.ui.phone.music.onScreen
 import tv.roxy.tv.ui.phone.music.played
 import tv.roxy.tv.ui.phone.music.plural
 import tv.roxy.tv.ui.phone.music.press
@@ -385,6 +388,8 @@ internal object ShelfCache {
     }
     fun orderOf(shelf: String): Order = orders[shelf] ?: firstOrder(shelf)
     fun keyOf(shelf: String, order: Order = orderOf(shelf)): String = if (order.sort.isEmpty()) shelf else shelf + "|" + order.sort + "|" + order.dir.orEmpty()
+    /** What was read of a list last, however long ago (null: nothing). */
+    fun last(key: String): Shown.Ready<List<MusicTile>>? = tiles[key]?.let { Shown.Ready(it.second) }
     fun fresh(key: String, now: Long): List<MusicTile>? = tiles[key]?.takeIf { now - it.first < FRESH_MS }?.second
 }
 
@@ -426,7 +431,7 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
     val app = RoxyApp.get(LocalContext.current)
     val scope = rememberCoroutineScope()
     val session by app.prefs.session.collectAsStateWithLifecycle()
-    val owner = session.serverUrl + "\n" + session.profileId
+    val owner = shelfOwner(session.serverUrl, session.profileId)
     remember(owner) { ShelfCache.of(owner) }
     var chosen by rememberSaveable { mutableStateOf(HOME_SHELF) }
     val selected = shelfShown(chosen, hands.discover != null)
@@ -438,8 +443,8 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
         val key = ShelfCache.keyOf(shelf, sorted)
         val kept = ShelfCache.fresh(key, System.currentTimeMillis())
         if (kept != null && !again) { shown = shown + (key to Shown.Ready(kept)); return }
-        // What was read before stays on screen while it is read again; a first read shows that it is one.
-        if (shown[key] !is Shown.Ready) shown = shown + (key to Shown.Reading)
+        // What was read before (or ahead of the page: TvMusicAhead.kt) stays on screen while it is read again; a first read shows that it is one.
+        if (shown[key] !is Shown.Ready) shown = shown + (key to (ShelfCache.last(key) ?: Shown.Reading))
         scope.launch {
             val next = readingOf { readShelf(shelf, app.api.music, sorted, genres = { app.api.music.genres() }) }
             if (next is Shown.Ready && ShelfCache.owner == owner) ShelfCache.tiles[key] = System.currentTimeMillis() to next.data
@@ -465,6 +470,13 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
                 read(selected, order)
             }
         }
+    }
+    // The other lists, while Home is looked at. (Not while one of them is: that one's own reading and covers go first.)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(owner, selected == HOME_SHELF && home is Shown.Ready) {
+        val there = (home as? Shown.Ready)?.data?.takeIf { selected == HOME_SHELF } ?: return@LaunchedEffect
+        delay(SHELVES_AHEAD_AFTER_MS)
+        readShelvesAhead(owner, there.home.counts.tracks, app.api.music, genres = { app.api.music.genres() }, covers = { coversReady(app, it, density) })
     }
     fun again() = when (selected) {
         SEARCH_SHELF -> Unit
@@ -514,7 +526,7 @@ fun TvMusicLibrary(now: NowPlaying, hands: TvMusicHands) {
     }
     TvMusicPage {
         TvMusicLibraryBody(
-            shelves(discover != null), selected, suggested ?: shown[listKey] ?: Shown.Reading, now, hands, onShelf = { chosen = it }, onRetry = ::again,
+            shelves(discover != null), selected, suggested ?: shown[listKey] ?: remember(listKey) { ShelfCache.last(listKey) } ?: Shown.Reading, now, hands, onShelf = { chosen = it }, onRetry = ::again,
             words = words, onWords = { words = it }, found = found, readAs = readAs, home = homeRows,
             order = order, onOrder = { ShelfCache.orders[selected] = it; order = it },
         )
@@ -585,7 +597,7 @@ internal fun TvMusicLibraryBody(
             // The song in the player, at the foot of the list as the phone has it at the foot of the screen: the way to its page.
             if (now.active) SidePlayer(now, hands, modifier = Modifier.requiredWidth(TvMusicDims.SideWidth + TvMusicDims.Frame * 2).focusKey(memory, "shelf/playing").focusProperties { right = toPane(); up = memory.requester("shelf/" + all.last().key); down = FocusRequester.Cancel })
         }
-        Column(modifier = Modifier.padding(start = TvMusicDims.PaneStart - TvMusicDims.SideStart - TvMusicDims.SideWidth).fillMaxSize()) {
+        Column(modifier = Modifier.padding(start = TvMusicDims.PaneStart - TvMusicDims.SideStart - TvMusicDims.SideWidth).fillMaxSize().endsBelow()) {
             when (selected) {
                 SEARCH_SHELF -> SearchPane(words, onWords, found, readAs, now, hands, memory, foundGrid, lastFound, toShelf)
                 HOME_SHELF -> when (home) {
@@ -873,6 +885,9 @@ private fun TvTileGrid(
     // (What plays as it is when OK is pressed: read here, a pause composed every tile again.)
     val nowThen by rememberUpdatedState(now)
     val hearts = hands.hearts?.version?.collectAsStateWithLifecycle()
+    CoversAhead(drawn, cells.size, reach = columns * linesOnScreen(parts.firstOrNull()?.form ?: TileForm.Cover), shows = { state.onScreen }) { i ->
+        cells.getOrNull(i)?.let { c -> c.tile?.let { tileCovers(it, c.part.form, tileWidth(c.part.form)) } }.orEmpty()
+    }
     // Tiles of one form with no heads: a plain grid, which finds any place in a long list at once (spans have to be counted to it).
     val even = cells.none { it.tile == null || it.part !== cells[0].part }
     LazyVerticalGrid(

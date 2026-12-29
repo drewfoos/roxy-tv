@@ -191,7 +191,7 @@ fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = 
     if (round) {
         // An artist: no card, the picture in a thin ring, the name under its middle.
         Column(modifier = modifier.width(width).tile(onClick, onHold), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { cover(width - 6.dp) }
+            Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(ROUND_RING / 2)) { cover(width - ROUND_RING) }
             Text(title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp).oneLine(15.sp))
             Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.oneLine(15.sp))
         }
@@ -220,6 +220,12 @@ val QuickTileHeight = 56.dp
 
 /** A song's row is this tall (its cover's 70 and 4 over and under it), and rows lie this far apart: the page shows between them. */
 val SongRowHeight = 78.dp
+
+/** The cover in a song's row. */
+internal val SongRowCover = 70.dp
+
+/** What the thin ring about an artist's picture takes of its width, both sides. */
+internal val ROUND_RING = 6.dp
 val SongRowGap = 4.dp
 
 /**
@@ -284,7 +290,7 @@ fun TrackCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.graphicsLayer { scaleX = coverScale; scaleY = coverScale }) {
-            Cover(track.art, track.title, 70.dp, shape = MusicShape.smallCover)
+            Cover(track.art, track.title, SongRowCover, shape = MusicShape.smallCover)
             if (lead != null) Text(
                 lead, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(topStart = 8.dp, bottomEnd = 6.dp)).background(look.card.copy(alpha = 0.86f)).padding(horizontal = 5.dp, vertical = 1.dp),

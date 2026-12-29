@@ -107,6 +107,53 @@ class MusicLibraryReadTest {
         assertEquals("one read of the songs", 1, asked("/v1/music/tracks").size)
     }
 
+    /** The lists read while Home was looked at: the page opens with them, and asks the server only whether anything moved. */
+    @Test fun thePageOpensWithWhatWasReadBeforeIt() {
+        val last = MusicLastRead()
+        runBlocking { last.readAhead(music, songs = 2) }
+        assertEquals("each list once", listOf(1, 1, 1, 1), listOf("tracks", "albums", "artists", "genres").map { asked("/v1/music/$it").size })
+        val vm = MusicLibraryViewModel(music, last = { last })
+        for (section in LibrarySection.entries) { vm.section = section; vm.show() }
+        assertEquals("at once", listOf("Blue Hour", "Glasshouse"), vm.songs.list.value.rows?.map { it.title })
+        assertEquals(listOf(1, 1, 3), listOf(vm.albums.list.value.rows?.size, vm.artists.list.value.rows?.size, vm.genres.list.value.rows?.size))
+        vm.lookAgain()
+        waitFor("the counters are asked for") { asked("/v1/music/version").size == 2 }
+        Thread.sleep(250)
+        assertEquals("and nothing moved: nothing is read again", listOf(1, 1, 1, 1), listOf("tracks", "albums", "artists", "genres").map { asked("/v1/music/$it").size })
+        // Another order is another list: that one is read.
+        vm.songs.show(Order("added"))
+        waitFor("the list in another order") { asked("/v1/music/tracks").size == 2 }
+        // …and the first order again is there at once.
+        waitFor("it is in") { vm.songs.list.value.rows != null }
+        vm.songs.show(Order("title"))
+        assertEquals(2, vm.songs.list.value.rows?.size)
+        assertEquals(2, asked("/v1/music/tracks").size)
+    }
+
+    /** The library moved since: what was read before is shown, and read again behind it. */
+    @Test fun whatWasReadBeforeAndMovedSinceIsReadAgainBehindThePage() {
+        val last = MusicLastRead()
+        runBlocking { last.readAhead(music, songs = 2) }
+        counters = """{"version":11,"shape":5,"marks":2,"scanning":false}"""
+        val vm = MusicLibraryViewModel(music, last = { last })
+        vm.show()
+        assertEquals(2, vm.songs.list.value.rows?.size)
+        vm.lookAgain()
+        waitFor("the songs are read again") { asked("/v1/music/tracks").size == 2 }
+        assertEquals("the page kept them meanwhile", 2, vm.songs.list.value.rows?.size)
+        assertEquals("the other lists are not taken for the library's now", null, last.list<Any>(LibrarySection.Albums))
+        // Another listener's lists are nobody else's.
+        waitFor("kept again") { last.list<Any>(LibrarySection.Songs) != null }
+        assertEquals(null, last.of("somebody else").list<Any>(LibrarySection.Songs))
+    }
+
+    /** With more songs than a phone reads without being asked, they wait; the other lists come. */
+    @Test fun aVeryLargeLibrarysSongsWait() {
+        val last = MusicLastRead()
+        runBlocking { last.readAhead(music, songs = 40_000) }
+        assertEquals(listOf(0, 1), listOf("tracks", "albums").map { asked("/v1/music/$it").size })
+    }
+
     @Test fun aLibraryWhoseRowsMovedIsReadAgain() {
         look()
         waitFor("the songs are read") { vm.songs.list.value.rows != null }

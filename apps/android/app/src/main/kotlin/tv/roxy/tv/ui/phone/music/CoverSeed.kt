@@ -52,11 +52,11 @@ internal object CoverLights {
 /** A cover's lightest patch at the screen's top and in its lower part (the player's panel), as colours, and its own vivid colours (CoverColour.vivid). */
 data class CoverLight(
     val top: Int, val low: Int, val vivid: List<Int> = emptyList(),
-    /** The same two on a screen wider than high (the TV's), where another part of the picture shows; null: not told apart. */
-    val wideTop: Int? = null, val wideLow: Int? = null,
+    /** The lightest of all that shows on a screen wider than high (the TV's), whose words lie all over it; null: not told apart. */
+    val wide: Int? = null,
 ) {
     /** The cover's light as a screen wider than high shows it. */
-    fun across(): CoverLight = CoverLight(wideTop ?: top, wideLow ?: low, vivid)
+    fun across(): CoverLight = CoverLight(wide ?: top, wide ?: low, vivid)
 
     companion object {
         /**
@@ -72,10 +72,8 @@ data class CoverLight(
                 top = CoverColour.lightest(pixels, side, 0 until patches / 3, middle),
                 low = CoverColour.lightest(pixels, side, patches / 2 until patches, middle),
                 vivid = CoverColour.vivid(pixels),
-                // Cut to 16:9 all of its width shows, and of its height the middle 56%: the album's name stands over the
-                // first fifth of that, the panel over what is left from its middle down.
-                wideTop = CoverColour.lightest(pixels, side, patches / 5 until (patches * 2 + 4) / 5, 0 until patches),
-                wideLow = CoverColour.lightest(pixels, side, patches * 2 / 5 until (patches * 4 + 4) / 5, 0 until patches),
+                // Cut to 16:9 all of its width shows, and of its height the middle 56%.
+                wide = CoverColour.lightest(pixels, side, patches / 5 until (patches * 4 + 4) / 5, 0 until patches),
             )
         }
     }

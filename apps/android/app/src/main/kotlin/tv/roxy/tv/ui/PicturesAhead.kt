@@ -7,8 +7,10 @@ import coil3.decode.BlackholeDecoder
 import coil3.getExtra
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.ImageResult
 import coil3.request.crossfade
 import coil3.size.Scale
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,8 +19,9 @@ data class PictureAsk(val url: String, val width: Int, val height: Int, val fill
 
 /**
  * Pictures fetched before the page that draws them asks for them, each once: whoever asks
- * for one that is on its way waits for it ([waitFor]) and does not fetch it a second time,
- * which over a slow line made both late.
+ * for one that is on its way waits for it ([load]) and does not fetch it a second time,
+ * which over a slow line made both late. That holds both ways: one being drawn already is
+ * waited for by the fetch ahead of it.
  */
 class PicturesAhead(private val context: Context) {
     /** One fetch; [after] is the one of the same picture before it, which it waits for. */
@@ -40,7 +43,23 @@ class PicturesAhead(private val context: Context) {
         job.invokeOnCompletion { under.remove(ask.url, fetch) }
     }
 
-    /** Waits for the fetch of [request]'s picture that is under way, if there is one (the image loader's interceptor). */
+    /** The pictures being drawn that are on their way. */
+    private val drawn = ConcurrentHashMap<String, CompletableJob>()
+
+    /** Every picture the image loader is asked for goes through here (its interceptor); [go] fetches it. */
+    suspend fun load(request: ImageRequest, go: suspend () -> ImageResult): ImageResult {
+        waitFor(request)
+        val url = request.data.toString()
+        if (isAhead(request)) {
+            drawn[url]?.join()
+            return go()
+        }
+        val mine = Job()
+        val first = drawn.putIfAbsent(url, mine) == null
+        try { return go() } finally { if (first) drawn.remove(url, mine); mine.complete() }
+    }
+
+    /** Waits for the fetch ahead of [request]'s picture that is under way, if there is one. */
     suspend fun waitFor(request: ImageRequest) {
         if (under.isEmpty()) return
         val own = request.getExtra(AHEAD)

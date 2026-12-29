@@ -1,5 +1,6 @@
 package tv.roxy.tv.ui.tv
 
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +21,14 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import tv.roxy.tv.api.LyricLine
 import tv.roxy.tv.api.Lyrics
@@ -43,6 +47,8 @@ import tv.roxy.tv.ui.phone.music.SheetHost
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-television-xhdpi")
 class TvMusicKeysTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    /** A TV, to Compose too: there a list keeps what the remote is on well up the screen, and so runs on to its very end. */
+    @Before fun aTv() { shadowOf(compose.activity.packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true) }
     @After fun after() { FocusMemory.muteUntil = 0L }
 
     private val did = ArrayList<String>()
@@ -81,7 +87,7 @@ class TvMusicKeysTest {
     }
     private fun goes(key: Long, to: String) { val from = on(); press(key); assertEquals("from “$from”", to, on()) }
 
-    private fun library(first: String, now: NowPlaying = NowPlaying(), found: Shown<List<MusicTile>>? = null, rows: List<MusicRow>? = null) {
+    private fun library(first: String, now: NowPlaying = NowPlaying(), found: Shown<List<MusicTile>>? = null, rows: List<MusicRow>? = null, albums: List<MusicTile> = this.albums) {
         val shelf = mutableStateOf(first)
         compose.mainClock.autoAdvance = false
         show(rail = true) {
@@ -139,6 +145,28 @@ class TvMusicKeysTest {
         goes(right, "Song 2")
         press(down, down, ok)
         assertEquals(listOf("play Song 6 of 30"), did)
+    }
+
+    /** Down past the last row went over to the song in the player, at the foot of the list on the left, and OK then opened its page. */
+    @Test fun downAtTheEndOfAListStaysThere() {
+        val now = NowPlaying(track = song(1), playing = false, index = 0, count = 3)
+        fun toTheEnd(last: String) { repeat(20) { press(down) }; assertEquals(last, on()) }
+        library("albums", now, albums = (1..65).map { albumTile(MusicAlbum(id = "al$it", title = "Album $it", artist = "Kite")) })
+        goes(right, "Album 1")
+        toTheEnd("Album 65")
+        goes(up, "Album 61")
+        goes(right, "Album 62")
+        // The other lists, and Home, whose last row ends the page.
+        press(left)
+        goes(left, "Albums")
+        goes(up, "Songs")
+        goes(right, "Song 1")
+        toTheEnd("Song 29")
+        goes(left, "Songs")
+        press(up)
+        assertEquals("Home", on())
+        press(right, down, down, down, down)
+        assertEquals("Song 13", on())
     }
 
     @Test fun homeGoesByRowsAndEachIsAsItWasLeft() {
@@ -206,12 +234,32 @@ class TvMusicKeysTest {
         goes(down, "3")
     }
 
+    // A song or two end above the buttons beside them: Down went back to those.
+    @Test fun aShortPageOfSongsEndsAtItsLast() {
+        show(rail = false) { TvMusicSongsBody(TvSongs("Tidelands", "Kite", songs.take(2)), NowPlaying(), hands) }
+        press(right)
+        goes(right, "1")
+        goes(down, "2")
+        goes(down, "2")
+        goes(up, "1")
+        goes(left, "Shuffle")
+    }
+
+    // The same with the search's field and what it found.
+    @Test fun downAtTheEndOfWhatASearchFoundStaysThere() {
+        library("search", NowPlaying(track = song(1), playing = false, index = 0, count = 3), found = Shown.Ready(albums))
+        press(right, down)
+        repeat(8) { press(down) }
+        assertTrue(on(), on() in setOf("Album 9", "Album 10", "Album 11", "Album 12"))
+    }
+
     // ---- what plays
 
     private val now = mutableStateOf(NowPlaying(track = song(1), playing = true, index = 0, count = 5))
     private val queue = mutableStateOf(PlayQueue(entries = songs.take(5).mapIndexed { i, t -> QueueEntry(i + 1L, t) }, index = 0))
+    private val side = mutableStateOf(PlayerSide.None)
     private fun player() = show(rail = false) {
-        TvNowPlaying(now.value, queue.value, null, hands, lyrics = { Lyrics(source = "file", synced = true, lines = (0 until 20).map { LyricLine(it * 10_000L, "Line $it") }) })
+        TvNowPlaying(now.value, queue.value, null, hands, side = side.value, onSide = { side.value = it }, lyrics = { Lyrics(source = "file", synced = true, lines = (0 until 20).map { LyricLine(it * 10_000L, "Line $it") }) })
     }
     private fun caption() = compose.onNodeWithTag("now-caption").fetchSemanticsNode().config[SemanticsProperties.Text].first().text
 
@@ -271,9 +319,54 @@ class TvMusicKeysTest {
         settle()
         assertEquals("Song 4", name())
         goBack()
-        settle()
-        assertEquals("Back puts the queue away, and the remote on its button", "Queue", on())
+        assertEquals("Back leads out of the queue, to its button", "Queue", on())
+        compose.onNodeWithTag("now-queue").assertExists()
+        press(ok)
+        assertEquals("and that puts it away", PlayerSide.None, side.value)
+        assertEquals("Queue", on())
         compose.onAllNodes(hasTestTag("now-queue")).assertCountEquals(0)
+    }
+
+    @Test fun backFromTheButtonsLeavesThePlayerWithWhatStandsBesideIt() {
+        side.value = PlayerSide.Lyrics
+        player()
+        assertEquals("opened, the remote is on Pause", "Pause", on())
+        assertFalse("nothing of the page's takes Back", compose.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        press(right, right, right, right, right)
+        assertEquals("Line 6", on())
+        assertTrue(compose.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        goBack()
+        assertEquals("Lyrics", on())
+        assertFalse(compose.activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        assertEquals("what was chosen stands", PlayerSide.Lyrics, side.value)
+    }
+
+    // The words are what stands there at first; a song that has none left that half of the screen saying so.
+    @Test fun aSongWithoutWordsHasTheQueueThere() {
+        side.value = PlayerSide.Lyrics
+        val sung = now.value
+        now.value = sung.copy(track = song(1).copy(lyrics = null))
+        player()
+        compose.onNodeWithTag("now-queue").assertExists()
+        assertEquals("the choice is as it was: the next song with words shows them", PlayerSide.Lyrics, side.value)
+        now.value = sung
+        settle()
+        compose.onNodeWithTag("now-lyrics").assertExists()
+        compose.onAllNodes(hasTestTag("now-queue")).assertCountEquals(0)
+    }
+
+    @Test fun theQueueDoesNotGoFromUnderTheRemoteWhenASongWithWordsBegins() {
+        side.value = PlayerSide.Lyrics
+        val sung = now.value
+        now.value = sung.copy(track = song(1).copy(lyrics = null))
+        player()
+        press(right, right, right, right, right, down)
+        assertEquals("Song 2", name())
+        now.value = sung.copy(track = song(2), index = 1)
+        settle()
+        assertEquals("the remote is where it was", "Song 2", name())
+        press(left)
+        compose.onNodeWithTag("now-lyrics").assertExists()
     }
 
     @Test fun theWordsBesideThePlayer() {
@@ -286,7 +379,7 @@ class TvMusicKeysTest {
         press(down, ok)
         assertEquals(listOf("seek 70"), did)
         goes(left, "Lyrics")
-        goBack()
+        press(ok)
         assertEquals("Lyrics", on())
         compose.onAllNodes(hasTestTag("now-lyrics")).assertCountEquals(0)
     }

@@ -463,9 +463,10 @@ class TvMusicTest {
         val sung = song("a", lyrics = "synced")
         val queue = PlayQueue(entries = listOf(QueueEntry(1, sung), QueueEntry(2, b), QueueEntry(3, c)), index = 0)
         val now = mutableStateOf(NowPlaying(track = sung, playing = true, index = 0, count = 3))
+        val side = mutableStateOf(PlayerSide.None)
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            TvNowPlaying(now.value, queue, note = "Can't reach Roxy. Waiting.", hands = hands(), lyrics = { Lyrics(source = "file", synced = true, lines = listOf(LyricLine(0, "first line"), LyricLine(60_000, "the line being sung"), LyricLine(120_000, "a later line"))) })
+            TvNowPlaying(now.value, queue, note = "Can't reach Roxy. Waiting.", hands = hands(), side = side.value, onSide = { side.value = it }, lyrics = { Lyrics(source = "file", synced = true, lines = listOf(LyricLine(0, "first line"), LyricLine(60_000, "the line being sung"), LyricLine(120_000, "a later line"))) })
         }
         compose.mainClock.advanceTimeBy(700)
         compose.onNodeWithText("Can't reach Roxy. Waiting.").assertExists()

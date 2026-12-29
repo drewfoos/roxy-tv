@@ -197,6 +197,23 @@ class TvMusicSpacingTest {
         assertTrue("and all of it is on the screen, with room under it", box("now-caption").bottom <= 1080 - 40)
     }
 
+    @Test fun theSongAndWhatStandsBesideItShareTheScreen() {
+        val queue = tv.roxy.tv.music.PlayQueue(entries = (1..9).map { tv.roxy.tv.music.QueueEntry(it.toLong(), song(it)) }, index = 0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { TvNowPlaying(NowPlaying(track = song(1), playing = true, index = 0, count = 9), queue, null, hands, lyrics = { error("none asked for") }, side = PlayerSide.Lyrics) }
+        compose.mainClock.advanceTimeBy(500)
+        val card = box("now-beside")
+        val time = box("now-position")
+        val line = box("now-seek")
+        fun button(says: String) = compose.onNode(androidx.compose.ui.test.hasContentDescription(says)).fetchSemanticsNode().boundsInRoot
+        assertEquals("as far from the edge at the right as at the left", time.left, 1920f - card.right, 0.6f)
+        assertTrue("the buttons end where the line does, clear of the card", button("Queue").right <= card.left - 48 && button("Queue").right > line.right)
+        // What it is for: less than an eighth of the screen's width has nothing on it.
+        val empty = 1920f - (button("Queue").right - time.left) - card.width
+        assertTrue("$empty", empty < 1920f / 8)
+        assertTrue("all of it on the screen, with room under it", box("now-caption").bottom <= 1080 - 40)
+    }
+
     // ---- the highlight
 
     private fun pixels(): android.graphics.Bitmap = compose.onRoot().captureToImage().asAndroidBitmap()

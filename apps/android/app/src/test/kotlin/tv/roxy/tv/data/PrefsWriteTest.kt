@@ -144,7 +144,7 @@ class PrefsWriteTest {
         prefs.setDownloadsWifiOnly(pick(true, false)); prefs.setDismissedUpdate(pick(0, 5)); prefs.setToldUpdate(pick(0, 6))
         prefs.setSide(pick("video", "music")); prefs.setHasMusic(pick(false, true)); prefs.setMusicLevelling(pick(tv.roxy.tv.music.LEVEL_NORMAL, "quiet")); prefs.setMusicAutoplay(pick(true, false))
         prefs.setMusicMobileQuality(pick(tv.roxy.tv.music.MOBILE_QUALITY_AT_FIRST, "96"))
-        prefs.setMusicBackdrop(pick("bokeh", "off")); prefs.setMusicBackdropMoves(pick(true, false))
+        prefs.setMusicBackdrop(pick("bokeh", "off")); prefs.setMusicBackdropMoves(pick(true, false)); prefs.setMusicTvBeside(pick("lyrics", "none"))
         prefs.setMusicHomeHidden(pick(emptySet(), setOf("mixes"))); prefs.setMusicVisualisers(pick(setOf("rings", "burst", "particles"), setOf("bars")))
         prefs.setMusicThemeBehind(pick("auto", "rain")); prefs.setMusicThemeOver(pick("none", "rain")); prefs.setMusicThemesAnnounced(pick(emptySet(), setOf("christmas-2026")))
     }

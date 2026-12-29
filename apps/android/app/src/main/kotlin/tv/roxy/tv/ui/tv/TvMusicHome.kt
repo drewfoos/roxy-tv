@@ -57,9 +57,11 @@ import tv.roxy.tv.ui.phone.music.DISCOVER_HOME_ROW
 import tv.roxy.tv.ui.phone.music.LocalMusicLook
 import tv.roxy.tv.ui.phone.music.MusicHomeData
 import tv.roxy.tv.ui.phone.music.MusicIcons
+import tv.roxy.tv.ui.phone.music.CoversAhead
 import tv.roxy.tv.ui.phone.music.ago
 import tv.roxy.tv.ui.phone.music.discoverRowIcon
 import tv.roxy.tv.ui.phone.music.mixOf
+import tv.roxy.tv.ui.phone.music.onScreen
 import tv.roxy.tv.ui.phone.music.shownRows
 import java.time.Instant
 import java.time.LocalDate
@@ -115,7 +117,7 @@ internal fun cardWidth(form: TileForm): Dp = when (form) {
 private fun rowHeight(row: MusicRow): Dp = cardWidth(row.form) + (if (row.form == TileForm.Mix) 47.dp else 43.dp) + (if (row.tiles.any { it.note != null }) 19.dp else 0.dp)
 
 /** About how many cards of a row the screen has room for. */
-private const val CARDS_ACROSS = 6
+internal const val CARDS_ACROSS = 6
 
 /** Where the remote is, and was, on Home: kept beside the page, so another shelf looked at in between changes nothing. */
 internal class HomePlace(val list: LazyListState, private val memory: FocusMemory) {
@@ -185,6 +187,8 @@ internal fun TvMusicHomeRows(rows: List<MusicRow>, now: NowPlaying, hands: TvMus
     }
     val nowThen by rememberUpdatedState(now)
     val plays = now.track?.id
+    // The covers of the rows below: Down shows a whole row at once.
+    CoversAhead(shown, shown.size, reach = 2, shows = { place.list.onScreen }) { r -> shown.getOrNull(r)?.let { row -> row.tiles.take(CARDS_ACROSS).flatMap { tileCovers(it, row.form, cardWidth(row.form)) } }.orEmpty() }
     val pages = tv.roxy.tv.ui.pages()
     val look = LocalMusicLook.current
     val top = topOf(look)
@@ -205,6 +209,7 @@ internal fun TvMusicHomeRows(rows: List<MusicRow>, now: NowPlaying, hands: TvMus
                     val tiles = if (may >= CARDS_ACROSS || may >= row.tiles.size) row.tiles else row.tiles.take(may.coerceAtLeast(0))
                     val state = rememberLazyListState()
                     tv.roxy.tv.ui.phone.KeepsItsStart(state, row.tiles.map { it.key })
+                    CoversAhead(row.tiles, tiles.size, reach = CARDS_ACROSS, shows = { state.onScreen }) { i -> row.tiles.getOrNull(i)?.let { tileCovers(it, row.form, cardWidth(row.form)) }.orEmpty() }
                     CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
                         LazyRow(state = state, modifier = Modifier.fillMaxWidth().heightIn(min = rowHeight(row)), contentPadding = PaddingValues(end = TvMusicDims.PaneEnd), horizontalArrangement = Arrangement.spacedBy(TvMusicDims.Gap)) {
                             itemsIndexed(tiles, key = { _, t -> t.key }) { i, tile ->

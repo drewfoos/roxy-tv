@@ -154,7 +154,12 @@ internal fun rememberBarTab(nav: NavHostController, side: Side, onTab: Tab?, kee
 }
 
 /** What the hat needs: the side the app is on, the sides it can go to, and the going. */
-internal class SideSwitch(val current: Side, val offered: List<Side>, val pick: (Side) -> Unit)
+internal class SideSwitch(
+    val current: Side, val offered: List<Side>,
+    /** The list of sides is open: one of them is about to be gone to. */
+    val opened: () -> Unit = {},
+    val pick: (Side) -> Unit,
+)
 
 /** Set by the phone's shell. Null where there is nothing to switch (a page drawn on its own in a test): the hat is then the mark alone. */
 internal val LocalSideSwitch = compositionLocalOf<SideSwitch?> { null }
@@ -184,7 +189,7 @@ internal fun SideHat(modifier: Modifier = Modifier, size: Dp = 32.dp) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
-                .clickable { open = true }
+                .clickable { open = true; switch.opened() }
                 .semantics { contentDescription = "${switch.current.label}. Switch to another part of Roxy"; role = Role.Button }
                 .testTag("side-hat"),
         ) {

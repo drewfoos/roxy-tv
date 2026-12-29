@@ -110,8 +110,12 @@ sealed interface MusicHomeState {
  * its row out. [seed] draws the albums to explore: one number for the life of this Home,
  * so coming back to the page shows the same ones.
  */
-class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = Random.nextLong(1, 1L shl 52)) : ViewModel() {
-    private val _state = MutableStateFlow<MusicHomeState>(MusicHomeState.Loading)
+class MusicHomeViewModel(
+    private val music: MusicApi, private val seed: Long = Random.nextLong(1, 1L shl 52),
+    /** Home as it was read last while the app runs, shown until it is read again; and what keeps it. */
+    last: MusicHomeData? = null, private val keep: (MusicHomeData) -> Unit = {},
+) : ViewModel() {
+    private val _state = MutableStateFlow(if (last == null) MusicHomeState.Loading else MusicHomeState.Ready(last))
     val state: StateFlow<MusicHomeState> = _state
     private var loading = false
 
@@ -127,7 +131,7 @@ class MusicHomeViewModel(private val music: MusicApi, private val seed: Long = R
         _state.value = shown?.copy(refreshing = pulled) ?: MusicHomeState.Loading
         viewModelScope.launch {
             runCatching { readMusicHome(music, seed) }
-                .onSuccess { _state.value = MusicHomeState.Ready(it) }
+                .onSuccess { keep(it); _state.value = MusicHomeState.Ready(it) }
                 .onFailure { t ->
                     Timber.w(t, "music home")
                     _state.value = shown?.copy(refreshing = false) ?: MusicHomeState.Failed(tv.roxy.tv.data.friendlyError(t, "your music"))
@@ -156,12 +160,23 @@ suspend fun readMusicHome(music: MusicApi, seed: Long): MusicHomeData = coroutin
 @Composable
 fun MusicHomePage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenPlaylist: (MusicPlaylist) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: MusicHomeViewModel = viewModel { MusicHomeViewModel(app.api.music) }
+    val vm: MusicHomeViewModel = viewModel { lastRead(app).let { last -> MusicHomeViewModel(app.api.music, last.seed, last.home, keep = { lastRead(app).home = it }) } }
     val state by vm.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
     OnServerBack { vm.load() }
     // What Home leaves out is the device's own choice. Choosing asks again after each press, so several sections can be turned in one go.
     val hidden by app.prefs.musicHomeHidden.collectAsStateWithLifecycle()
+    // While Home is looked at: the covers of its rows further down, and then the Library's lists with those they open with.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val width = LocalConfiguration.current.screenWidthDp.dp
+    val data = (state as? MusicHomeState.Ready)?.data
+    val covers = androidx.compose.runtime.remember(data, hidden) { data?.let { homeCovers(it, hidden) }.orEmpty() }
+    androidx.compose.runtime.LaunchedEffect(covers) { coversReady(app, covers, density) }
+    androidx.compose.runtime.LaunchedEffect(data != null) {
+        val songs = data?.home?.counts?.tracks ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(MusicLastRead.AHEAD_AFTER_MS)
+        lastRead(app).readAhead(app.api.music, songs, if (paidLine(app)) MusicLastRead.SONGS_AHEAD_PAID else MusicLastRead.SONGS_AHEAD_MOST) { section, rows -> coversReady(app, libraryCovers(section, rows, width), density) }
+    }
     val sheet = LocalSheet.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // Discover's rows (songs the library does not have), on a server with a music source: read with the page, kept by the app while it runs.
@@ -255,7 +270,7 @@ private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - Pho
 /** The reference's sizes for Home's cards: a song 98 wide, an album or a playlist 106, an artist 86; 8 between cards and 12 at the row's ends. */
 internal val SongCardWidth = 98.dp
 internal val AlbumCardWidth = 106.dp
-private val ArtistCardWidth = 86.dp
+internal val ArtistCardWidth = 86.dp
 
 @Composable
 private fun MusicHomeRows(

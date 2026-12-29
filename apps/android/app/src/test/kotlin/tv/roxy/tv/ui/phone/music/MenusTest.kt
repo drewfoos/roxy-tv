@@ -337,6 +337,56 @@ class MenusTest {
         assertEquals("That could not be read from the server", said())
     }
 
+    // The menu went, the page showed for a moment, and the list came up: three pictures for one press.
+    @Test fun theMenuStaysUntilTheListOfPlaylistsIsThere() {
+        val ask = menus.song(a)
+        val opens = ask.entries.filter { it.opens }.map { it.label }
+        assertEquals("only what is read from the server first", listOf("Add to playlist…"), opens)
+        assertEquals(listOf("Add to playlist…"), menus.songsOf("Late drives", null, PlayedFrom.playlist("pl2"), play = true) { listOf(a) }.entries.filter { it.opens }.map { it.label })
+        val slow = SheetHost()
+        slow.show(SheetAsk("Song", null, listOf(SheetEntry("Later", opens = true) {}, SheetEntry("Now") {})))
+        val menu = slow.ask
+        slow.choose(menu!!.entries[0])
+        assertEquals("up until another takes its place", menu, slow.ask)
+        slow.choose(menu.entries[1])
+        assertNull(slow.ask)
+        // The list could not be read: the menu goes and what happened is said.
+        fails = setOf("playlists")
+        sheet.show(ask)
+        sheet.choose(ask.entries.first { it.opens })
+        assertNull(sheet.ask)
+        assertEquals("That could not be read from the server", said())
+    }
+
+    @Test fun aMenuClosedWhileThePlaylistsAreReadStaysClosed() {
+        val line = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val slow = object : MusicActions by server {
+            override suspend fun playlists(): List<MusicPlaylist> { line.await(); return server.playlists() }
+        }
+        val waiting = MusicMenus(hands, sheet, names, toast, go, slow, scope)
+        fun press() { sheet.show(waiting.song(a)); sheet.choose(sheet.ask!!.entries.first { it.opens }) }
+        press()
+        assertEquals("up while they are read", "Song a", sheet.ask?.title)
+        sheet.close()
+        // Another menu, opened meanwhile, is not taken away either.
+        press()
+        val other = SheetAsk("Another song", null, listOf(SheetEntry("Play next") {}))
+        sheet.show(other)
+        line.complete(Unit)
+        assertEquals("the menu that is up stays", other, sheet.ask)
+        sheet.close()
+
+        val again = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val later = object : MusicActions by server {
+            override suspend fun playlists(): List<MusicPlaylist> { again.await(); return server.playlists() }
+        }
+        sheet.show(MusicMenus(hands, sheet, names, toast, go, later, scope).song(a))
+        sheet.choose(sheet.ask!!.entries.first { it.opens })
+        sheet.close()
+        again.complete(Unit)
+        assertNull("closed: nothing comes up over the page", sheet.ask)
+    }
+
     @Test fun aNewPlaylistIsNamedAndMadeWithTheSongInIt() {
         menus.song(a).choose("Add to playlist…")
         sheet.ask!!.choose("New playlist")

@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,7 +56,9 @@ import androidx.tv.material3.Text
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.ui.components.tapClick
 import tv.roxy.tv.ui.phone.music.Collage
+import tv.roxy.tv.ui.phone.music.collageCovers
 import tv.roxy.tv.ui.phone.music.Cover
+import tv.roxy.tv.ui.phone.music.CoverAsk
 import tv.roxy.tv.ui.phone.music.LOOK_CHANGES_MS
 import tv.roxy.tv.ui.phone.music.LocalMusicLook
 import tv.roxy.tv.ui.phone.music.LocalMusicSeed
@@ -79,13 +84,15 @@ object TvMusicType {
     val page = 28.sp
     /** The song that plays, on its page. */
     val playing = 25.sp
+    /** Who it is by, under that. */
+    val by = 17.sp
     val head = 18.sp
     /** A row's first line, a button. */
     val row = 16.sp
-    val second = 13.5.sp
+    val second = 14.5.sp
     /** The words of a small card. */
     val card = 14.sp
-    val small = 12.5.sp
+    val small = 13.sp
 }
 
 /** Where the music's side column begins and how wide it is; what it shows begins after it. */
@@ -104,6 +111,13 @@ internal object TvMusicDims {
     /** Between a head and the cards under it, their frame's room apart: the frame, when it comes, stands clear of the head and still nearer to it than to what is above. */
     val UnderHead = 8.dp
 }
+
+/**
+ * A list, or a pane that ends in one, that Down never leaves: at its last row the remote stays there. (A TV scrolls a list to
+ * its very end, so its last row stands above the foot of what is beside it, and Down went over to that: from the albums to
+ * the song in the player at the left, where the next OK opened its page.)
+ */
+internal fun Modifier.endsBelow(): Modifier = focusProperties { onExit = { if (requestedFocusDirection == FocusDirection.Down) cancelFocusChange() } }.focusGroup()
 
 /**
  * The music's colours for [content], made from [seed]: the phone's MusicColors without its
@@ -279,6 +293,9 @@ internal fun BoxScope.PlaysMark(tag: String, size: Dp) {
 /** A song as a row of a list, as high as this. */
 internal val TvSongRowHeight = 62.dp
 
+/** The cover in a row [height] high. */
+internal fun songCover(height: Dp): Dp = height - TvMusicDims.Frame * 2 - 8.dp
+
 /**
  * A song as a row of a list: its cover (with its place in the corner, where it has one
  * worth saying), its name over its artist, a heart when it has one, its length. The song
@@ -294,7 +311,7 @@ fun TvSongRow(
         onClick = onClick, onLongClick = onLongClick, onFocused = onFocused, ground = if (playing) look.fill else look.row, fade = if (playing) look.fillEnd else null,
         modifier = modifier.testTag(tag),
     ) {
-        val cover = height - TvMusicDims.Frame * 2 - 8.dp
+        val cover = songCover(height)
         Row(modifier = Modifier.height(height - TvMusicDims.Frame * 2).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 Cover(track.art, track.title, cover, shape = MusicShape.smallCover)
@@ -334,6 +351,24 @@ private fun TilePicture(tile: MusicTile, size: Dp, shape: androidx.compose.ui.gr
     }
 }
 
+/** How wide the picture of a tile is, in a tile of [form] that is [width] wide with its frame's room (a genre's has none). */
+internal fun pictureSide(form: TileForm, width: Dp): Dp = when (form) {
+    TileForm.Row -> songCover(TvSongRowHeight)
+    TileForm.Name -> 0.dp
+    TileForm.Round -> width - TvMusicDims.Frame * 2 - 8.dp
+    else -> width - TvMusicDims.Frame * 2 - 10.dp
+}
+
+/** The covers a tile draws, for what fetches them before the tile is there (CoversAhead). A suggestion's picture is the source's and is not fetched ahead. */
+internal fun tileCovers(tile: MusicTile, form: TileForm, width: Dp): List<CoverAsk> {
+    val side = pictureSide(form, width)
+    return when {
+        form == TileForm.Name || tile.card != null -> emptyList()
+        tile.arts.isNotEmpty() -> collageCovers(tile.arts, side)
+        else -> listOfNotNull(tile.art?.let { CoverAsk(it, side) })
+    }
+}
+
 /**
  * A tile, [width] wide with its frame's room: its cover, its name and a line under it, on a
  * card of the look. [form]: see [TileForm].
@@ -357,7 +392,7 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
         }
         TileForm.Round -> TvMusicCard(onClick, tagged, round = true, onFocused = onFocused, onLongClick = onLongClick) {
             Column(modifier = Modifier.size(inside, inside + 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(inside).clip(CircleShape).background(look.card).padding(4.dp)) { TilePicture(tile, inside - 8.dp, CircleShape) }
+                Box(modifier = Modifier.size(inside).clip(CircleShape).background(look.card).padding(4.dp)) { TilePicture(tile, pictureSide(form, width), CircleShape) }
                 Text(tile.title, color = look.text, fontSize = TvMusicType.card, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 7.dp).oneLine(18.sp))
                 Text(tile.line, color = look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.oneLine(16.sp))
             }
@@ -365,7 +400,7 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
         TileForm.Mix -> TvMusicCard(onClick, tagged, onFocused = onFocused, onLongClick = onLongClick) {
             // The cover on two more behind it: many songs, not one album.
             Column(modifier = Modifier.padding(horizontal = 5.dp)) {
-                val side = inside - 10.dp
+                val side = pictureSide(form, width)
                 Box(modifier = Modifier.padding(top = 5.dp).size(side, side + 9.dp)) {
                     Box(modifier = Modifier.align(Alignment.TopCenter).size(side - 34.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
                     Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(side - 18.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(lit(look.cardHigh)))
@@ -381,7 +416,7 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
         }
         TileForm.Song, TileForm.Cover -> TvMusicCard(onClick, tagged, ground = look.card, onFocused = onFocused, onLongClick = onLongClick) {
             Column(modifier = Modifier.padding(5.dp)) {
-                val side = inside - 10.dp
+                val side = pictureSide(form, width)
                 Box {
                     TilePicture(tile, side, MusicShape.smallCover)
                     if (playing) PlaysMark("tile-plays", 44.dp)

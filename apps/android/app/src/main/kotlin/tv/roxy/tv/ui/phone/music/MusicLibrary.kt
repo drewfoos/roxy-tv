@@ -107,8 +107,11 @@ data class Listing<T>(val rows: List<T>? = null, val failed: String? = null, val
 class ListReader<T>(
     private val scope: CoroutineScope, first: Order, private val what: String,
     private val away: () -> Boolean = { false }, private val kept: ((Order) -> List<T>)? = null,
+    /** The list in its first order as it was read last while the app runs (null: it was not, or the library moved since), and what keeps it (MusicLastRead). */
+    private val last: () -> List<T>? = { null }, private val keep: (List<T>) -> Unit = {},
     private val read: suspend (Order) -> List<T>,
 ) {
+    private val opensIn = first
     private val _order = MutableStateFlow(first)
     val order: StateFlow<Order> = _order
     private val _list = MutableStateFlow(Listing<T>())
@@ -129,6 +132,14 @@ class ListReader<T>(
             job?.cancel()
             return showKept(order)
         }
+        if (!again && order == opensIn && _list.value.let { it.rows == null || order != readIn }) last()?.let { rows ->
+            _order.value = order
+            job?.cancel()
+            readIn = order
+            fresh = true
+            _list.value = Listing(rows = rows)
+            return
+        }
         val have = _list.value.rows != null && order == readIn
         if (!again && have && fresh) return
         if (!again && order == _order.value && job?.isActive == true) return
@@ -141,6 +152,7 @@ class ListReader<T>(
                 val rows = read(order)
                 readIn = order
                 fresh = true
+                if (order == opensIn) keep(rows)
                 _list.value = Listing(rows = rows)
             } catch (e: CancellationException) {
                 throw e
@@ -161,7 +173,8 @@ class ListReader<T>(
     }
 }
 
-enum class LibrarySection(val label: String) { Songs("Songs"), Albums("Albums"), Artists("Artists"), Genres("Genres") }
+/** The Library's lists, each with the order it opens in. */
+enum class LibrarySection(val label: String, internal val opensIn: String) { Songs("Songs", "title"), Albums("Albums", "artist"), Artists("Artists", "name"), Genres("Genres", "songs") }
 
 /**
  * The library's four lists and which of them the page is on. Kept while the page is
@@ -172,13 +185,18 @@ class MusicLibraryViewModel(
     private val music: MusicApi,
     /** Whether the server is away just now, and what is kept on the phone then: the lists are made of that (OM-2). */
     private val away: () -> Boolean = { false }, private val kept: (() -> tv.roxy.tv.music.KeptLibrary)? = null,
+    /** What was read of the lists before this page was opened. */
+    private val last: () -> MusicLastRead = MusicLastRead().let { { it } },
 ) : ViewModel() {
-    val songs = ListReader(viewModelScope, Order("title"), "the songs", away, kept?.let { k -> { o -> k().songs(o.sort, o.dir) } }) { music.allTracks(TracksQuery(sort = it.sort, dir = it.dir)) }
-    val albums = ListReader(viewModelScope, Order("artist"), "the albums", away, kept?.let { k -> { o -> k().albums(o.sort, o.dir) } }) { music.allAlbums(AlbumsQuery(sort = it.sort, dir = it.dir)) }
-    val artists = ListReader(viewModelScope, Order("name"), "the artists", away, kept?.let { k -> { o -> k().artists(o.sort, o.dir) } }) { music.allArtists(ArtistsQuery(sort = it.sort, dir = it.dir)) }
+    val songs = reader(LibrarySection.Songs, "the songs", kept?.let { k -> { o -> k().songs(o.sort, o.dir) } }) { readSongs(it, music) }
+    val albums = reader(LibrarySection.Albums, "the albums", kept?.let { k -> { o -> k().albums(o.sort, o.dir) } }) { readAlbums(it, music) }
+    val artists = reader(LibrarySection.Artists, "the artists", kept?.let { k -> { o -> k().artists(o.sort, o.dir) } }) { readArtists(it, music) }
 
     /** The genres with the most songs first: the list has no orders to choose from. */
-    val genres = ListReader(viewModelScope, Order("songs"), "the genres", away, kept?.let { k -> { _ -> k().genres } }) { music.genres().sortedWith(compareByDescending<MusicGenre> { it.trackCount }.thenBy { it.name.lowercase() }) }
+    val genres = reader(LibrarySection.Genres, "the genres", kept?.let { k -> { _ -> k().genres } }) { readGenres(music) }
+
+    private fun <T> reader(of: LibrarySection, what: String, kept: ((Order) -> List<T>)?, read: suspend (Order) -> List<T>) =
+        ListReader(viewModelScope, Order(of.opensIn), what, away, kept, last = { last().list(of) }, keep = { last().keep(of, it) }, read = read)
 
     var section by mutableStateOf(LibrarySection.Songs)
 
@@ -192,7 +210,7 @@ class MusicLibraryViewModel(
     /** The list of the section the page is on, read unless it is there. */
     fun show(again: Boolean = false, pulled: Boolean = false) = reader(section).show(again = again, pulled = pulled)
 
-    private var seen: Pair<Long?, Long?>? = null
+    private var seen: Pair<Long?, Long?>? = last().counters
 
     /**
      * Has the library moved? The server's two counters say (docs/api/music.md, "Keeping what
@@ -204,6 +222,7 @@ class MusicLibraryViewModel(
             val now = runCatching { music.version() }.getOrNull()?.let { it.shape to it.marks } ?: return@launch
             if (seen != null && seen != now) LibrarySection.entries.forEach { reader(it).stale() }
             seen = now
+            last().moved(now)
             show()
         }
     }
@@ -216,7 +235,7 @@ class MusicLibraryViewModel(
 @Composable
 fun MusicLibraryPage(bottomInset: Dp, onOpenAlbum: (MusicAlbum) -> Unit = {}, onOpenArtist: (MusicArtist) -> Unit = {}, onOpenGenre: (MusicGenre) -> Unit = {}) {
     val app = RoxyApp.get(LocalContext.current)
-    val vm: MusicLibraryViewModel = viewModel { MusicLibraryViewModel(app.api.music, away = { !app.server.online.value }, kept = { keptLibraryNow(app) }) }
+    val vm: MusicLibraryViewModel = viewModel { MusicLibraryViewModel(app.api.music, away = { !app.server.online.value }, kept = { keptLibraryNow(app) }, last = { lastRead(app) }) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.lookAgain() }
     OnServerBack { vm.show(again = true) }
     // The server gone away (or what is kept changed while it is): the lists are what is on the phone.
@@ -324,7 +343,9 @@ private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     ) { songs ->
         // The whole library in the order shown is the queue a press starts; it is not one thing that plays.
         val marked = rememberMarked(songs, null)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        val state = androidx.compose.foundation.lazy.rememberLazyListState()
+        CoversAhead(songs, songs.size, reach = SONGS_ON_SCREEN, shows = { state.onScreen }) { i -> songCovers(songs, i) }
+        LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, _ ->
                 SongRow(songs, i, marked, null, modifier = Modifier.songRow())
             }
@@ -332,11 +353,18 @@ private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     }
 }
 
+/** An album's tile in the Library, two across a screen [width] wide; an artist's, three across. */
+internal fun albumTileWidth(width: Dp): Dp = (width - PhonePad * 2 - 14.dp) / 2
+internal fun artistTileWidth(width: Dp): Dp = (width - PhonePad * 2 - 14.dp * 2) / 3
+
 @Composable
 private fun AlbumsGrid(reader: ListReader<MusicAlbum>, bottomInset: Dp, onOpen: (MusicAlbum) -> Unit) {
-    val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad * 2 - 14.dp) / 2
+    val width = albumTileWidth(LocalConfiguration.current.screenWidthDp.dp)
     ListFrame(reader, ALBUM_SORTS, "album", "No albums yet", "An album is listed once the server has more than one of its songs. Single songs are under Songs.", skeleton = { GridSkeleton(2, width) }) { albums ->
+        val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        CoversAhead(albums, albums.size, reach = ALBUMS_ON_SCREEN, shows = { state.onScreen }) { i -> listOfNotNull(albums.getOrNull(i)?.art?.let { CoverAsk(it, width) }) }
         LazyVerticalGrid(
+            state = state,
             columns = GridCells.Fixed(2), modifier = Modifier.fillMaxSize().testTag("library-albums"),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -350,9 +378,12 @@ private fun AlbumsGrid(reader: ListReader<MusicAlbum>, bottomInset: Dp, onOpen: 
 
 @Composable
 private fun ArtistsGrid(reader: ListReader<MusicArtist>, bottomInset: Dp, onOpen: (MusicArtist) -> Unit) {
-    val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad * 2 - 14.dp * 2) / 3
+    val width = artistTileWidth(LocalConfiguration.current.screenWidthDp.dp)
     ListFrame(reader, ARTIST_SORTS, "artist", "No artists yet", "Artists show up here with their songs.", skeleton = { GridSkeleton(3, width, round = true) }) { artists ->
+        val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        CoversAhead(artists, artists.size, reach = ARTISTS_ON_SCREEN, shows = { state.onScreen }) { i -> listOfNotNull(artists.getOrNull(i)?.art?.let { CoverAsk(it, width - ROUND_RING) }) }
         LazyVerticalGrid(
+            state = state,
             columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().testTag("library-artists"),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),

@@ -174,7 +174,9 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             }
         }
     }
-    val sideSwitch = remember(side, offered) { SideSwitch(side, offered, goToSide) }
+    val sideSwitch = remember(side, offered) {
+        SideSwitch(side, offered, opened = { if (side != Side.Music && Side.Music in offered) scope.launch { tv.roxy.tv.ui.phone.music.readMusicHomeAhead(app) } }, pick = goToSide)
+    }
     // The music went (another server, an emptied folder) while the app was on its side: back to the shows.
     LaunchedEffect(offered) { if (side !in offered) goToSide(Side.Video) }
     // Does this server have music? Asked when a profile is chosen and when the server is
