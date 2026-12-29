@@ -111,19 +111,22 @@ img { display: block; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .avatar--selected { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* ---------- hero (Crunchyroll's, measured 2026-11-15 at 20 widths from 360 to 2560) ----------
-   The card's height comes from the page's WIDTH, never from the words: 1:1.15 under 800 px,
-   20:7 from there, with floors (300 / 360 / 500 / 600 / 700 at 800 / 1024 / 1440 / 1720 /
-   2160) and a ceiling that leaves the first row in sight. The art is its own box (2:3
-   under 800, 16:9 from there) pinned to the card's top, so it runs on below the card,
-   under the pills and the first row, fading into the page. Logo and words hang from the
-   card's bottom edge on a 12-column grid; the pills are in the flow under the card.
-   Side padding is the page's --gutter, so the words line up with the rows below. */
+/* ---------- hero ----------
+   Under 800 px, Crunchyroll's (measured 2026-11-15): as wide as the page and 1:1.15, the
+   art its own 2:3 box pinned to the card's top, running on below it under the pills and the
+   first row and fading into the page.
+   From 800 px, a rounded card between the gutters, in line with the rows: 21:9, with a
+   ceiling that leaves the first row in sight. The art keeps its 16:9 at the card's right,
+   as tall as the card, so it is whole and drawn near its own size (as wide as the page, a
+   1920 px backdrop was stretched 1.8 times at 3440); its left edge fades into a blur of
+   itself, which fills the card and, fainter, tints the page behind it.
+   Logo and words hang from the card's bottom edge on a 12-column grid. */
 .hero { position: relative; z-index: 0; }
 .hero__cards { position: relative; width: 100%; aspect-ratio: 1 / 1.15; }
 .hero__slide { position: absolute; inset: 0; z-index: 0; opacity: 0; transition: opacity 500ms ease; pointer-events: none; }
 .hero__slide--on { z-index: 1; opacity: 1; pointer-events: auto; }
 .hero__bg { position: absolute; left: 0; top: 0; z-index: -1; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; pointer-events: none; }
+.hero__glow, .hero__back { display: none; }
 .hero__art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 .hero__bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.5) 0%, rgba(0, 0, 0, 0) 14%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 40%, rgba(11, 11, 15, 0.75) 65%, var(--bg) 90%); }
 .hero__grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr) auto; column-gap: 10px; padding: 60% var(--gutter) 0; }
@@ -166,40 +169,50 @@ img { display: block; }
   .hero + .row { margin-top: 72px; }
 }
 @media (min-width: 800px) {
-  .hero__cards { aspect-ratio: 20 / 7; min-height: 300px; max-height: calc(100vh - 300px); }
-  .hero__bg { aspect-ratio: 16 / 9; min-height: 100%; }
-  .hero__art { object-position: right top; }
-  .hero__bg::after { background: linear-gradient(to right, rgba(11, 11, 15, 0.85) 0%, rgba(11, 11, 15, 0.5) 30%, rgba(11, 11, 15, 0) 55%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 45%, var(--bg) 88%); }
-  .hero__grid { column-gap: 20px; padding-top: 40px; }
+  .hero { --hero-pad: 32px; padding: 16px var(--gutter) 0; }
+  .hero__cards { aspect-ratio: 21 / 9; min-height: 300px; max-height: calc(100vh - 300px); border-radius: 16px; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
+  .hero__slide { border-radius: inherit; overflow: hidden; background: var(--surface); }
+  /* The page's tint: from the top bar to a little under the card, gone before the first row. */
+  .hero__glow { display: block; position: absolute; inset: 0 0 -80px; z-index: -1; overflow: hidden; opacity: 0; transition: opacity 500ms ease; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); mask-image: linear-gradient(to bottom, #000 0%, transparent 100%); }
+  .hero__glow--on { opacity: 0.4; }
+  .hero__back { display: block; position: absolute; inset: 0; z-index: -2; overflow: hidden; }
+  /* Larger than its box: a blur is see-through towards its edges. */
+  .hero__glow img, .hero__back img { position: absolute; left: -10%; top: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(80px); }
+  .hero__bg { left: auto; right: 0; width: auto; height: 100%; min-width: 60%; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 42%); mask-image: linear-gradient(to right, transparent 0%, #000 42%); }
+  .hero__art { object-position: center 25%; }
+  .hero__bg::after { content: none; }
+  /* The shade under the words and the pills, and a hairline round the card. */
+  .hero__slide::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); background: linear-gradient(to right, rgba(11, 11, 15, 0.8) 0%, rgba(11, 11, 15, 0.55) 30%, rgba(11, 11, 15, 0) 60%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 60%, rgba(11, 11, 15, 0.6) 100%); }
+  .hero__grid { column-gap: 20px; padding: 24px var(--hero-pad) var(--hero-pad); }
   .hero__head { grid-column: 1 / span 4; justify-content: flex-start; }
   .hero__head > a { justify-content: flex-start; }
   .hero__logo { object-position: left bottom; }
   .hero__title { font-size: 34px; text-align: left; }
-  .hero__body { grid-column: 1 / span 5; align-items: flex-start; text-align: left; }
+  .hero__body { grid-column: 1 / span 6; align-items: flex-start; text-align: left; }
   .hero__meta { margin-top: 20px; }
-  .hero__pills { justify-content: flex-start; padding-top: 36px; }
-  .hero__arrow { display: grid; }
+  .hero__actions { margin-top: 24px; }
+  /* In the card's corner, level with the middle of the Play button (44 px to their 24). */
+  .hero__pills { position: absolute; right: calc(var(--gutter) + var(--hero-pad) - 4px); bottom: calc(var(--hero-pad) + 10px); min-height: 0; padding: 0; }
+  .hero__pill { margin: 0; }
+  /* In the gutters, at the card's middle (the card starts 16 px down). */
+  .hero__arrow { display: grid; top: calc(50% + 8px); }
+  .hero + .row { margin-top: 40px; }
 }
 @media (min-width: 1024px) {
   .hero__cards { min-height: 360px; }
   .hero__grid { column-gap: 30px; }
   .hero__head { grid-column: 1 / span 3; }
-  .hero__body { grid-column: 1 / span 4; }
-  .hero__synopsis { display: -webkit-box; }
-  .hero__pills { padding-top: 56px; }
+  .hero__body { grid-column: 1 / span 5; }
+  .hero__synopsis { display: -webkit-box; max-width: 720px; }
 }
 @media (min-width: 1440px) {
-  .hero__cards { min-height: 500px; max-height: calc(100vh - min(350px, 40vh)); }
-  .hero + .row { margin-top: 96px; }
+  .hero { --hero-pad: 48px; }
+  .hero__cards { min-height: 440px; max-height: calc(100vh - min(400px, 42vh)); border-radius: 20px; }
+  .hero__body { grid-column: 1 / span 4; }
   .hero__title { font-size: 40px; }
+  .hero__actions { margin-top: 32px; }
+  .hero + .row { margin-top: 48px; }
 }
-@media (min-width: 1720px) {
-  .hero__cards { min-height: 600px; }
-  .hero__grid { padding-top: 80px; }
-  .hero__meta { margin-top: 32px; }
-  .hero__pills { padding-top: 72px; }
-}
-@media (min-width: 2160px) { .hero__cards { min-height: 700px; } }
 
 /* ---------- buttons (Crunchyroll's: rectangular, uppercase, bold) ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: var(--radius-button); font-weight: 700; font-size: 13px; letter-spacing: 0.4px; text-transform: uppercase; white-space: nowrap; }

@@ -27,14 +27,17 @@ export interface HeroPick {
 const DWELL_MS = 10000
 
 /**
- * Crunchyroll's carousel, placed as theirs is at every width (measured 2026-11-15; the
- * rules are beside `.hero` in app.css). The card's height comes from the page's WIDTH:
- * 20:7 from 800 px up, 1:1.15 below, where the art turns into a tall poster and the words
- * are centred. The art is wider than the card is tall and runs on under the pills and the
- * first row. The logo and the words hang from the card's bottom edge on a 12-column grid;
- * the synopsis shows from 1024 px. Page pills sit under the card (the current one twice as
- * wide, filling with the brand colour as its ten seconds run), arrows at both edges from
- * 800 px. The timer keeps running under the pointer, as theirs does.
+ * Home's carousel (the rules are beside `.hero` in app.css). Under 800 px it is
+ * Crunchyroll's: as wide as the page, 1:1.15, the art a tall poster and the words centred.
+ * From 800 px it is a rounded card between the page's gutters, in line with the rows. The
+ * art is whole and at its own shape at the card's right, as tall as the card, and fades
+ * into a blur of itself under the words: as wide as the page, the many backdrops that are
+ * 1920 px or less were stretched up to 2.7 times on a wide monitor. The same blur tints
+ * the page behind the card. The logo and the words hang from the card's bottom edge on a
+ * 12-column grid; the synopsis shows from 1024 px. The page pills (the current one twice
+ * as wide, filling with the brand colour as its ten seconds run) sit under the poster, or
+ * in the card's corner; arrows in the gutters from 800 px. The timer keeps running under
+ * the pointer.
  */
 export function Hero({ heroes }: { heroes: HeroPick[] }) {
   const [index, setIndex] = useState(0)
@@ -79,6 +82,9 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
 
   return (
     <section className="hero">
+      {heroes.map((h, i) => (
+        <Blur key={h.title.id} className={'hero__glow' + (i === index ? ' hero__glow--on' : '')} hero={h} />
+      ))}
       <div className="hero__cards">
         {heroes.map((h, i) => {
           const t = h.title
@@ -95,6 +101,7 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
           const playTo = isEpisode(h.play) || isMovie(h.play) ? `/watch/${h.play.id}` : itemPath(h.play)
           return (
             <div key={t.id} className={'hero__slide' + (i === index ? ' hero__slide--on' : '')} aria-hidden={i !== index} inert={i !== index}>
+              <Blur className="hero__back" hero={h} />
               {hasArt && (
                 <div
                   className="hero__bg"
@@ -154,6 +161,19 @@ export function Hero({ heroes }: { heroes: HeroPick[] }) {
           ))}
       </div>
     </section>
+  )
+}
+
+/**
+ * A slide's art as a blur (the stylesheet's), so the smallest copy does. Lazy: under 800 px
+ * it is not shown, and a lazy picture that is not shown is never fetched.
+ */
+function Blur({ hero, className }: { hero: HeroPick; className: string }) {
+  const src = heroArt(hero, 160)
+  return (
+    <div className={className} aria-hidden>
+      {src && <img src={src} alt="" loading="lazy" />}
+    </div>
   )
 }
 

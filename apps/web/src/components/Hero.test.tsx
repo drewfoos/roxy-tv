@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
@@ -25,4 +26,39 @@ it('keeps the slides that are not shown out of reach of the keyboard', async () 
   const slides = [...host.querySelectorAll('.hero__slide')]
   expect(slides.map((s) => s.hasAttribute('inert'))).toEqual([false, true, true])
   act(() => root.unmount())
+})
+
+// The blur under the words and behind the card is a stretched, blurred picture: the
+// smallest copy does. Lazy, so a phone (where the stylesheet hides it) never fetches it.
+it('blurs the smallest copy of the art, and only where it is shown', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const withArt = { ...series('a'), images: { backdrop: '/v1/items/a/images/backdrop?tag=1' } } as Item
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <Hero heroes={[{ title: withArt, play: withArt }, { title: series('b'), play: series('b') }]} />
+      </MemoryRouter>,
+    ),
+  )
+  const blurs = [...host.querySelectorAll('.hero__glow img, .hero__back img')]
+  expect(blurs.map((i) => [i.getAttribute('src'), i.getAttribute('loading')])).toEqual([
+    ['/v1/items/a/images/backdrop?tag=1&w=160', 'lazy'],
+    ['/v1/items/a/images/backdrop?tag=1&w=160', 'lazy'],
+  ])
+  act(() => root.unmount())
+})
+
+// As wide as the page, a 1920 px backdrop was stretched 1.8 times on a 3440 monitor and
+// looked poor: from 800 px the art is as tall as the card and keeps its own shape.
+it('draws the wide art at its own shape, not as wide as the page', () => {
+  const css = readFileSync('src/styles/app.css', 'utf8')
+  const start = css.indexOf('@media (min-width: 800px) {\n  .hero {')
+  expect(start).toBeGreaterThan(-1)
+  const wide = css.slice(start, css.indexOf('\n}', start))
+  const art = /\.hero__bg \{([^}]*)\}/.exec(wide)?.[1] ?? ''
+  expect(art).toMatch(/[ ;]width: auto;/)
+  expect(art).toMatch(/[ ;]height: 100%;/)
+  expect(art).toMatch(/aspect-ratio: 16 \/ 9;/)
+  expect(wide).toMatch(/\.hero \{[^}]*padding: 16px var\(--gutter\) 0;/)
 })
