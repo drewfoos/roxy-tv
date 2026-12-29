@@ -413,8 +413,8 @@ internal fun MixCard(name: String, line: String, art: String?, onHold: (() -> Un
                 }
             }
         }
-        Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
-        Text(line, fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp))
+        Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp).oneLine(17.sp))
+        Text(line, fontSize = 11.sp, lineHeight = 14.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 2.dp).oneLine(14.sp))
     }
 }
 
@@ -510,8 +510,8 @@ internal fun SongCard(track: MusicTrack, mark: String? = null, playing: Boolean 
                 modifier = Modifier.clip(RoundedCornerShape(bottomStart = 6.dp, topEnd = 8.dp)).background(look.card.copy(alpha = 0.86f)).padding(horizontal = 5.dp, vertical = 1.dp),
             )
         }
-        Text(track.title, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = if (playing) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 5.dp))
-        Text(track.artist, fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp))
+        Text(track.title, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = if (playing) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 5.dp).oneLine(14.sp))
+        Text(track.artist, fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp).oneLine(13.sp))
     }
 }
 

@@ -62,6 +62,7 @@ import tv.roxy.tv.ui.phone.music.MusicLook
 import tv.roxy.tv.ui.phone.music.MusicShape
 import tv.roxy.tv.ui.phone.music.clock
 import tv.roxy.tv.ui.phone.music.musicFont
+import tv.roxy.tv.ui.phone.music.oneLine
 
 /*
  * How the TV's music looks: the phone's music, for a screen across the room. The colours
@@ -100,6 +101,8 @@ internal object TvMusicDims {
     val FirstLine = Top + 20.dp
     /** The frame about what the remote is on; its room is always kept, so nothing moves when it comes. */
     val Frame = 3.dp
+    /** Between a head and the cards under it, their frame's room apart: the frame, when it comes, stands clear of the head and still nearer to it than to what is above. */
+    val UnderHead = 8.dp
 }
 
 /**
@@ -298,8 +301,8 @@ fun TvSongRow(
                 if (playing) PlaysMark(playsTag, 28.dp) else if (mark != null) CornerMark(mark, 8.dp)
             }
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(track.title, color = if (playing) look.onFill else look.text, fontSize = TvMusicType.row, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(line, color = look.soft, fontSize = TvMusicType.second, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, color = if (playing) look.onFill else look.text, fontSize = TvMusicType.row, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(20.sp))
+                Text(line, color = look.soft, fontSize = TvMusicType.second, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(17.sp))
             }
             if (liked) Icon(MusicIcons.HeartFull, contentDescription = "Liked", tint = if (playing) look.onFill else look.accent, modifier = Modifier.padding(start = 10.dp).size(15.dp))
             Text(clock(track.measuredMs ?: track.durationMs), color = look.soft, fontSize = TvMusicType.second, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
@@ -348,15 +351,15 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
         }
         TileForm.Name -> TvMusicCard(onClick, tagged, ground = look.card, onFocused = onFocused, onLongClick = onLongClick) {
             Column(modifier = Modifier.size(inside, 62.dp).padding(horizontal = 16.dp), verticalArrangement = Arrangement.Center) {
-                Text(tile.title, color = look.text, fontSize = TvMusicType.row, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tile.line, color = look.soft, fontSize = TvMusicType.second, lineHeight = 17.sp, maxLines = 1)
+                Text(tile.title, color = look.text, fontSize = TvMusicType.row, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(21.sp))
+                Text(tile.line, color = look.soft, fontSize = TvMusicType.second, lineHeight = 17.sp, maxLines = 1, modifier = Modifier.oneLine(17.sp))
             }
         }
         TileForm.Round -> TvMusicCard(onClick, tagged, round = true, onFocused = onFocused, onLongClick = onLongClick) {
             Column(modifier = Modifier.size(inside, inside + 44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(modifier = Modifier.size(inside).clip(CircleShape).background(look.card).padding(4.dp)) { TilePicture(tile, inside - 8.dp, CircleShape) }
-                Text(tile.title, color = look.text, fontSize = TvMusicType.card, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 7.dp))
-                Text(tile.line, color = look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                Text(tile.title, color = look.text, fontSize = TvMusicType.card, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 7.dp).oneLine(18.sp))
+                Text(tile.line, color = look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.oneLine(16.sp))
             }
         }
         TileForm.Mix -> TvMusicCard(onClick, tagged, onFocused = onFocused, onLongClick = onLongClick) {
@@ -364,8 +367,8 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
             Column(modifier = Modifier.padding(horizontal = 5.dp)) {
                 val side = inside - 10.dp
                 Box(modifier = Modifier.padding(top = 5.dp).size(side, side + 9.dp)) {
-                    Box(modifier = Modifier.align(Alignment.TopCenter).size(side - 34.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh.copy(alpha = 0.55f)))
-                    Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(side - 18.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
+                    Box(modifier = Modifier.align(Alignment.TopCenter).size(side - 34.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(look.cardHigh))
+                    Box(modifier = Modifier.align(Alignment.TopCenter).padding(top = 4.dp).size(side - 18.dp, 24.dp).clip(RoundedCornerShape(10.dp)).background(lit(look.cardHigh)))
                     Box(modifier = Modifier.align(Alignment.BottomCenter).size(side)) {
                         TilePicture(tile, side, MusicShape.cover)
                         Box(modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(look.page.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
@@ -394,10 +397,10 @@ fun TvMusicTile(tile: MusicTile, playing: Boolean, onClick: () -> Unit, modifier
 @Composable
 private fun TileWords(tile: MusicTile, first: Color, wide: Dp) {
     val look = LocalMusicLook.current
-    Text(tile.title, color = first, fontSize = TvMusicType.card, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, top = 6.dp))
-    Text(tile.line, color = look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, bottom = 3.dp))
+    Text(tile.title, color = first, fontSize = TvMusicType.card, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, top = 6.dp).oneLine(18.sp))
+    Text(tile.line, color = look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, bottom = 3.dp).oneLine(16.sp))
     if (tile.note != null) Text(
         tile.note, color = if (tile.noted) look.accent else look.soft, fontSize = TvMusicType.small, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, bottom = 3.dp).testTag("tile-note"),
+        modifier = Modifier.width(wide).padding(start = 3.dp, end = 3.dp, bottom = 3.dp).oneLine(16.sp).testTag("tile-note"),
     )
 }

@@ -192,17 +192,17 @@ fun SquareTile(title: String, subtitle: String, width: Dp, modifier: Modifier = 
         // An artist: no card, the picture in a thin ring, the name under its middle.
         Column(modifier = modifier.width(width).tile(onClick, onHold), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { cover(width - 6.dp) }
-            Text(title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-            Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp).oneLine(15.sp))
+            Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.oneLine(15.sp))
         }
         return
     }
     // Anything else: a card with the cover across its top and its words inside it.
     Column(modifier = modifier.width(width).tile(onClick, onHold).clip(MusicShape.card).background(look.card)) {
         cover(width)
-        Text(title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp))
+        Text(title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp).oneLine(17.sp))
         // The second line keeps its place when it is empty, so every tile of a row is as tall.
-        Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 7.dp))
+        Text(subtitle, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 7.dp).oneLine(15.sp))
     }
 }
 

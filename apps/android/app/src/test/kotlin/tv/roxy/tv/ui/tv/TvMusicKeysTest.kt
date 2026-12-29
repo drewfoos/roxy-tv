@@ -81,13 +81,13 @@ class TvMusicKeysTest {
     }
     private fun goes(key: Long, to: String) { val from = on(); press(key); assertEquals("from “$from”", to, on()) }
 
-    private fun library(first: String, now: NowPlaying = NowPlaying(), found: Shown<List<MusicTile>>? = null) {
+    private fun library(first: String, now: NowPlaying = NowPlaying(), found: Shown<List<MusicTile>>? = null, rows: List<MusicRow>? = null) {
         val shelf = mutableStateOf(first)
         compose.mainClock.autoAdvance = false
         show(rail = true) {
             TvMusicLibraryBody(
                 shelves(), shelf.value, Shown.Ready(if (shelf.value == "songs") songs.map(::songTile) else albums), now, hands, onShelf = { shelf.value = it }, onRetry = {}, words = "ki", found = found,
-                home = Shown.Ready(listOf(MusicRow("quick", "Jump back in", null, TileForm.Song, songs.take(12).map(::songTile)), MusicRow("explore", "Explore", null, TileForm.Cover, albums), MusicRow("most", "Most played", null, TileForm.Song, songs.drop(12).take(10).map(::songTile)))),
+                home = Shown.Ready(rows ?: listOf(MusicRow("quick", "Jump back in", null, TileForm.Song, songs.take(12).map(::songTile)), MusicRow("explore", "Explore", null, TileForm.Cover, albums), MusicRow("most", "Most played", null, TileForm.Song, songs.drop(12).take(10).map(::songTile)))),
             )
         }
     }
@@ -162,6 +162,17 @@ class TvMusicKeysTest {
         assertEquals("Song 12", on())
         press(ok)
         assertEquals(listOf("play Song 12 of 12"), did)
+    }
+
+    // A row of two cards over a long one: past its end there are cards further right, but not in it, and over the first row there is the list at the side.
+    @Test fun aShortRowEndsWhereItsLastCardDoes() {
+        library("home", rows = listOf(MusicRow("mixes", "Mixes", null, TileForm.Cover, albums.take(2)), MusicRow("quick", "Jump back in", null, TileForm.Song, songs.take(12).map(::songTile))))
+        goes(right, "Album 1")
+        goes(up, "Album 1")
+        goes(right, "Album 2")
+        goes(right, "Album 2")
+        goes(up, "Album 2")
+        goes(down, "Song 1")
     }
 
     @Test fun theSearchAndWhatItFound() {

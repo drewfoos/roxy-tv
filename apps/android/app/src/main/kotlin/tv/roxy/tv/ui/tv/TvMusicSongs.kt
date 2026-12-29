@@ -267,7 +267,7 @@ fun TvMusicSongsBody(songs: TvSongs, now: NowPlaying, hands: TvMusicHands) {
                     }
                     val track = l.track
                     if (track == null) {
-                        TvMusicHead(l.head.orEmpty(), if (l.key == "#songs") Icons.Outlined.MusicNote else null, modifier = Modifier.padding(start = 4.dp, top = if (l.at < 0) 6.dp else 0.dp, bottom = 4.dp))
+                        TvMusicHead(l.head.orEmpty(), if (l.key == "#songs") Icons.Outlined.MusicNote else null, modifier = Modifier.padding(start = 4.dp, top = if (l.at < 0) 6.dp else 0.dp, bottom = TvMusicDims.UnderHead))
                         return@items
                     }
                     val liked = hands.hearts != null && remember(version?.value, track) { hands.hearts.isOn("track", track.id, track.favorite) }
@@ -300,7 +300,7 @@ private fun AlbumsRow(albums: List<MusicAlbum>, hands: TvMusicHands, memory: Foc
     val tiles = remember(albums) { albums.map(::albumTile).distinctBy { it.key } }
     val pages = tv.roxy.tv.ui.pages()
     Column {
-        TvMusicHead("Albums", Icons.Outlined.Album, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp), count = tiles.size.toString())
+        TvMusicHead("Albums", Icons.Outlined.Album, modifier = Modifier.padding(start = 4.dp, bottom = TvMusicDims.UnderHead), count = tiles.size.toString())
         LazyRow(modifier = Modifier.fillMaxWidth().testTag("songs-albums"), horizontalArrangement = Arrangement.spacedBy(TvMusicDims.Gap), contentPadding = PaddingValues(end = SongsEnd)) {
             itemsIndexed(tiles, key = { _, t -> t.key }) { i, tile ->
                 val key = "album/" + tile.key.removePrefix("album:")

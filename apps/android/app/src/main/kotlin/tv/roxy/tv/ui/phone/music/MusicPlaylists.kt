@@ -207,8 +207,8 @@ internal fun BlockCard(
     Row(modifier = modifier.tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.86f), modifier = Modifier.size(24.dp))
         Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (holds != null) Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(17.sp))
+            if (holds != null) Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(15.sp))
         }
         if (count != null) Text("%,d".format(count), fontSize = MusicType.medium, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1, modifier = Modifier.testTag("block-count"))
     }

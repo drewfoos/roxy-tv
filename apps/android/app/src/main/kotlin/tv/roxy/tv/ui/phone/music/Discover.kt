@@ -306,7 +306,7 @@ private fun WhyLine(card: DiscoverCard, get: DiscoverGet?, has: Boolean, short: 
         else -> card.why.orEmpty()
     }
     // (It keeps its place when it is empty, so every card of a row is as tall.)
-    Text(words, fontSize = fontSize, lineHeight = 13.sp, color = if (moving) look.accent else look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.testTag("discover-why"))
+    Text(words, fontSize = fontSize, lineHeight = 13.sp, color = if (moving) look.accent else look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.oneLine(13.sp).testTag("discover-why"))
 }
 
 /**
@@ -334,8 +334,8 @@ internal fun DiscoverSongCard(card: DiscoverCard, get: DiscoverGet?, canGet: Boo
             else Cover(track.art, track.title, SongCardWidth, shape = MusicShape.smallCover)
             GetMark(card.title, get, has = track != null, busy = busy, modifier = Modifier.align(Alignment.BottomEnd), onGet = if (canGet && hands != null) ({ busy = true; hands.get(card) { busy = false } }) else null)
         }
-        Text(track?.title ?: card.title, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = if (track != null && now.track?.id == track.id) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 5.dp))
-        Text(track?.artist ?: card.credit, fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(track?.title ?: card.title, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, color = if (track != null && now.track?.id == track.id) look.accent else look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 5.dp).oneLine(14.sp))
+        Text(track?.artist ?: card.credit, fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp).oneLine(13.sp))
         WhyLine(card, get, has = track != null, short = true, modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp))
     }
 }
@@ -367,8 +367,8 @@ internal fun DiscoverPlaceCard(card: DiscoverCard, modifier: Modifier = Modifier
                 Box(modifier = Modifier.size(width).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { Cover(card.art, card.title, width - 6.dp, shape = CircleShape, suggested = true) }
                 if (card.inLibrary) HasMark(Modifier.align(Alignment.BottomEnd))
             }
-            Text(card.title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-            Text(if (card.inLibrary) "In your library" else card.why?.takeIf { it.isNotEmpty() } ?: "Artist", fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(card.title, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp).oneLine(15.sp))
+            Text(if (card.inLibrary) "In your library" else card.why?.takeIf { it.isNotEmpty() } ?: "Artist", fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.oneLine(15.sp))
         }
         return
     }
@@ -377,9 +377,9 @@ internal fun DiscoverPlaceCard(card: DiscoverCard, modifier: Modifier = Modifier
             Cover(card.art, card.title, width, suggested = true)
             if (card.inLibrary) HasMark(Modifier.align(Alignment.BottomEnd))
         }
-        Text(card.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp))
-        Text(card.credit, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp))
-        Text(card.why?.takeIf { it.isNotEmpty() } ?: releaseFacts(card), fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 7.dp))
+        Text(card.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp).oneLine(17.sp))
+        Text(card.credit, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp).oneLine(15.sp))
+        Text(card.why?.takeIf { it.isNotEmpty() } ?: releaseFacts(card), fontSize = 10.sp, lineHeight = 13.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 7.dp).oneLine(13.sp))
     }
 }
 

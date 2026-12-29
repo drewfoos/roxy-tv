@@ -17,8 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import tv.roxy.tv.music.CoverColour
@@ -183,6 +186,18 @@ object MusicType {
     val playing = 17.sp
     /** The app's own name at the head of Home (the reference writes its own at 32 and draws it at 0.85). */
     val brand = 27.sp
+}
+
+/**
+ * A text of one line takes exactly [height], whatever it is written in. Japanese and other
+ * scripts are drawn in the system's fonts, whose lines are taller, and a text grows by that
+ * whatever its line height says: a card with such a name was taller than the one beside it,
+ * and a sideways row grew as it came into view. The letters keep their middle.
+ */
+fun Modifier.oneLine(height: TextUnit): Modifier = layout { text, constraints ->
+    val drawn = text.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val high = height.roundToPx()
+    layout(drawn.width, high) { drawn.placeRelative(0, (high - drawn.height) / 2) }
 }
 
 /** The music side's colours for [content], made from [seed] (see [MusicLook]); a change of colour is a quick fade, not a jump. */

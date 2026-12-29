@@ -143,9 +143,9 @@ fun steppedTo(position: Long, duration: Long, forward: Boolean, step: Long = TV_
 /** What stands beside the player: nothing, the queue, the song's words. */
 enum class PlayerSide { None, Queue, Lyrics }
 
-/** The player's column and what stands beside it. */
+/** The player's column and what stands beside it. The line, its times and the buttons are as wide as each other: three quarters of the screen, so one look takes all of it in on a large TV. */
 private val CoverSize = 230.dp
-private val LineWidth = 640.dp
+private val LineWidth = 720.dp
 private val LineWidthBeside = 470.dp
 private val SideCardWidth = 412.dp
 
@@ -153,8 +153,9 @@ private val SideCardWidth = 412.dp
 private val PlayDisc = 54.dp
 private val UnderTheLine = 12.dp
 
-/** How many bars the song's line has: the phone's 80 in twice the room. */
-private const val TV_WAVE_BARS = 140
+/** How many bars the song's line has, for its width with nothing beside the player and with something: about as close in both. */
+private const val TV_WAVE_BARS = 150
+private const val TV_WAVE_BARS_BESIDE = 110
 
 @Composable
 fun TvNowPlaying(
@@ -228,7 +229,7 @@ private fun PlayingBody(
                 // What the player has to say of itself (the server is away, a song was passed over). Its place is kept while there is nothing to say.
                 Text(note.orEmpty(), color = look.accent, fontSize = TvMusicType.second, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.height(20.dp))
                 SongSeek(
-                    track, position, duration, hands.player, wave,
+                    track, position, duration, hands.player, wave, bars = if (open == PlayerSide.None) TV_WAVE_BARS else TV_WAVE_BARS_BESIDE,
                     modifier = Modifier.focusKey(memory, "line").onFocusChanged { if (it.isFocused) focused.value = "line" }.focusProperties {
                         up = FocusRequester.Cancel; left = FocusRequester.Cancel; right = FocusRequester.Cancel
                         down = memory.requester(lastButton[0])
@@ -338,11 +339,11 @@ private fun Buttons(track: MusicTrack, now: NowPlaying, open: PlayerSide, hands:
  * OK is the player's own Pause and Play.
  */
 @Composable
-private fun SongSeek(track: MusicTrack, position: MutableLongState, duration: Long, player: PlayerHands, wave: (suspend (id: String) -> List<Int>)?, modifier: Modifier) {
+private fun SongSeek(track: MusicTrack, position: MutableLongState, duration: Long, player: PlayerHands, wave: (suspend (id: String) -> List<Int>)?, bars: Int, modifier: Modifier) {
     val look = LocalMusicLook.current
     var levels by remember(track.id, track.size) { mutableStateOf(ShapesRead.of(track).orEmpty()) }
     LaunchedEffect(track.id, track.size, wave != null) { if (levels.isEmpty() && wave != null) levels = ShapesRead.ahead(track, wave) }
-    val bars = remember(levels) { waveBars(levels, TV_WAVE_BARS) }
+    val shape = remember(levels, bars) { waveBars(levels, bars) }
     // Where the presses have brought it; null while the song is just playing.
     val sought = remember(track.id) { mutableStateOf<Long?>(null) }
     val soughtNow by sought
@@ -382,15 +383,15 @@ private fun SongSeek(track: MusicTrack, position: MutableLongState, duration: Lo
                     if (on) drawRoundRect(look.accent.copy(alpha = 0.16f), cornerRadius = CornerRadius(16.dp.toPx()))
                     val wide = size.width - 2 * room
                     val at = played(sought.value ?: position.longValue, length)
-                    val slot = wide / bars.size
+                    val slot = wide / shape.size
                     val bar = slot * 0.54f
-                    val done = barsPlayed(at, bars.size)
+                    val done = barsPlayed(at, shape.size)
                     val least = 3.dp.toPx()
                     val high = size.height - 12.dp.toPx()
                     val heard = look.accent.copy(alpha = 0.92f)
                     val rest = look.text.copy(alpha = 0.22f)
-                    for (i in bars.indices) {
-                        val tall = maxOf(least, bars[i] * high)
+                    for (i in shape.indices) {
+                        val tall = maxOf(least, shape[i] * high)
                         drawRoundRect(if (i < done) heard else rest, topLeft = Offset(room + i * slot + (slot - bar) / 2, (size.height - tall) / 2), size = Size(bar, tall), cornerRadius = CornerRadius(bar / 2))
                     }
                     // The place itself, while the remote is on the line: what Left and Right move.

@@ -200,7 +200,7 @@ internal fun TvMusicHomeRows(rows: List<MusicRow>, now: NowPlaying, hands: TvMus
         ) {
             itemsIndexed(shown, key = { _, r -> r.key }, contentType = { _, r -> r.form }) { ri, row ->
                 Column(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp).testTag("home-" + row.key)) {
-                    TvMusicHead(row.title, row.icon, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+                    TvMusicHead(row.title, row.icon, modifier = Modifier.padding(start = 4.dp, bottom = TvMusicDims.UnderHead))
                     val may = filled - shown.take(ri).sumOf { it.tiles.size.coerceAtMost(CARDS_ACROSS) }
                     val tiles = if (may >= CARDS_ACROSS || may >= row.tiles.size) row.tiles else row.tiles.take(may.coerceAtLeast(0))
                     val state = rememberLazyListState()
@@ -248,7 +248,7 @@ internal fun HomeWaits() {
             var y = (TvMusicDims.FirstLine - 17.dp).toPx()
             for (form in listOf(TileForm.Mix, TileForm.Song, TileForm.Cover)) {
                 drawRoundRect(look.card, topLeft = Offset(4.dp.toPx(), y + 8.dp.toPx()), size = Size(150.dp.toPx(), 16.dp.toPx()), cornerRadius = CornerRadius(8.dp.toPx()))
-                y += 36.dp.toPx()
+                y += (34.dp + TvMusicDims.UnderHead).toPx()
                 val wide = cardWidth(form).toPx()
                 val high = wide + 40.dp.toPx()
                 var x = 0f

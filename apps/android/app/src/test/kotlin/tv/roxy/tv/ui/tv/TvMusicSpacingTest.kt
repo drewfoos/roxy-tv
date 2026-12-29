@@ -125,6 +125,41 @@ class TvMusicSpacingTest {
         assertEquals("Home's first head", name, middle(compose.onNodeWithText("Mixes", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot), 1.1f)
     }
 
+    // Seen by the owner on the TV: the frame about a mix stood right under the word "Mixes".
+    @Test fun theFrameStandsClearOfTheHeadOverItAndNearerToItThanToTheRowAbove() {
+        val mix = MusicTile("mix:1", "Kite mix", "Songs like theirs", null)
+        val rows = listOf(MusicRow("mixes", "Mixes", null, TileForm.Mix, listOf(mix)), MusicRow("quick", "Jump back in", null, TileForm.Song, songs))
+        compose.setContent { TvMusicPage { TvMusicLibraryBody(shelves(), HOME_SHELF, Shown.Ready(emptyList()), NowPlaying(), hands, onShelf = {}, onRetry = {}, home = Shown.Ready(rows)) } }
+        compose.waitForIdle()
+        fun head(words: String) = compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val tiles = boxes("music-tile").sortedBy { it.top } // as large as their frames
+        val under = listOf(tiles.first().top - head("Mixes").bottom, tiles.last().top - head("Jump back in").bottom)
+        assertEquals("under each head alike", under[0], under[1], 1.1f)
+        assertTrue("clear of the head: ${under[0] / 2} dp", under[0] >= 24)
+        val over = head("Jump back in").top - tiles.first().bottom
+        assertTrue("nearer to its own cards (${under[0]}) than to the row above ($over)", over >= under[0] + 8)
+    }
+
+    // A name in Japanese is drawn in the system's letters, whose lines are taller: its card was taller, and the row grew as it came into view.
+    @Test fun aCardIsAsTallWhateverItsNameIsWrittenIn() {
+        val names = listOf("Kite", "\u30a4\u30f3\u30d5\u30a7\u30eb\u30ce", "Zenzenzense \u524d\u524d\u524d\u4e16", "\u0e40\u0e1e\u0e25\u0e07", "\u0623\u063a\u0646\u064a\u0629")
+        compose.setContent {
+            TvMusicPage {
+                androidx.compose.foundation.layout.Row {
+                    for (form in listOf(TileForm.Song, TileForm.Cover, TileForm.Round, TileForm.Mix)) androidx.compose.foundation.layout.Column {
+                        for (n in names) Box(Modifier.testTag("as-$form")) { TvMusicTile(MusicTile("k$n", n, n, null, note = if (form == TileForm.Cover) n else null), playing = false, onClick = {}, width = 40.dp, form = form) }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        for (form in listOf(TileForm.Song, TileForm.Cover, TileForm.Round, TileForm.Mix)) {
+            val tall = boxes("as-$form").map { it.height }
+            assertEquals(names.size, tall.size)
+            assertEquals("$form: $tall", 1, tall.distinct().size)
+        }
+    }
+
     @Test fun anAlbumsSongsBeginWhereItsCoverDoes() {
         compose.setContent { TvMusicPage { TvMusicSongsBody(TvSongs("Tidelands", "Kite", (1..9).map(::song)), NowPlaying(), hands) } }
         compose.waitForIdle()
@@ -153,6 +188,12 @@ class TvMusicSpacingTest {
         val line = box("now-seek") // as large as its highlight
         val play = compose.onNode(androidx.compose.ui.test.hasContentDescription("Pause")).fetchSemanticsNode().boundsInRoot
         assertEquals("between the line and Play", 24f, play.top - line.bottom, 0.6f)
+        // With its times it is three quarters of the screen (all of it was too wide on a large TV, two thirds looked cut short), in the middle, and the buttons end where it does.
+        val time = box("now-position")
+        assertEquals("the line and its times", 1440f, 2 * (960f - time.left), 0.6f)
+        assertEquals("in the middle", 960f, line.center.x, 2f)
+        fun button(says: String) = compose.onNode(androidx.compose.ui.test.hasContentDescription(says)).fetchSemanticsNode().boundsInRoot
+        assertEquals("the last button ends with it", 1920f - time.left, button("Queue").right, 0.6f)
         assertTrue("and all of it is on the screen, with room under it", box("now-caption").bottom <= 1080 - 40)
     }
 
@@ -195,6 +236,14 @@ class TvMusicSpacingTest {
         field.performTextInput("New")
         compose.waitForIdle()
         assertEquals("New", said.value)
+    }
+
+    @Test fun wordsThePageChangesAsTheyAreTypedAreTypedOnFromTheirEnd() {
+        val said = androidx.compose.runtime.mutableStateOf("")
+        compose.setContent { TvTextField(said.value, { said.value = it.uppercase() }, placeholder = "Name", editRequest = 1) }
+        for (c in listOf("a", "b", "c")) { compose.waitForIdle(); compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput(c) }
+        compose.waitForIdle()
+        assertEquals("ABC", said.value)
     }
 
     @Test fun aFieldIsAsLargeWithTheRemoteOnItAndItsRingStandsAboutIt() {

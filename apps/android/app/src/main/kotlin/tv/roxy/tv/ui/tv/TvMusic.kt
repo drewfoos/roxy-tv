@@ -883,7 +883,7 @@ private fun TvTileGrid(
         itemsIndexed(if (filled >= cells.size) cells else cells.subList(0, filled), key = { _, c -> c.key }, span = if (even) null else { _, c -> GridItemSpan(c.span) }, contentType = { _, c -> if (c.tile == null) null else c.part.form }) { _, cell ->
             val tile = cell.tile
             if (tile == null) {
-                TvMusicHead(cell.part.head.orEmpty(), cell.part.icon, count = cell.part.tiles.size.toString(), modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp).height(34.dp))
+                TvMusicHead(cell.part.head.orEmpty(), cell.part.icon, count = cell.part.tiles.size.toString(), modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = TvMusicDims.UnderHead).height(34.dp))
                 return@itemsIndexed
             }
             val liked = tile.track != null && hands.hearts != null && remember(hearts?.value, tile.track) { hands.hearts.isOn("track", tile.track.id, tile.track.favorite) }
