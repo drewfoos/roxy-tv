@@ -95,6 +95,9 @@ internal enum class Tab(val label: String, val route: Route) {
     MusicLibrary("Library", Route.MusicLibrary),
     MusicPlaylists("Playlists", Route.MusicPlaylists),
     MusicSearch("Search", Route.MusicSearch),
+
+    // The manga side's: its Home holds the whole library.
+    MangaHome("Home", Route.MangaHome),
 }
 
 /**
@@ -138,7 +141,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // last used, when this server still has it; after that the hat says where it goes.
     // Each side has pages of its own, and [nav] is those of the side the app is on.
     val navs = rememberSideNavs()
-    var sideKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(sideShown(app.prefs.side.value, sidesOffered(app.prefs.hasMusic.value)).key) }
+    var sideKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(sideShown(app.prefs.side.value, sidesOffered(app.prefs.hasMusic.value, app.prefs.hasManga.value)).key) }
     val side = Side.entries.firstOrNull { it.key == sideKey } ?: Side.Video
     val nav = navs.getValue(side)
     // The player: kept with the activity's saved state, so it is back where it was (open or
@@ -165,7 +168,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
     val scope = rememberCoroutineScope()
     val hasMusic by app.prefs.hasMusic.collectAsStateWithLifecycle()
-    val offered = remember(hasMusic) { sidesOffered(hasMusic) }
+    val hasManga by app.prefs.hasManga.collectAsStateWithLifecycle()
+    val offered = remember(hasMusic, hasManga) { sidesOffered(hasMusic, hasManga) }
     val goToSide: (Side) -> Unit = remember {
         { to ->
             if (to.key != sideKey) {
@@ -177,7 +181,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val sideSwitch = remember(side, offered) {
         SideSwitch(side, offered, opened = { if (side != Side.Music && Side.Music in offered) scope.launch { tv.roxy.tv.ui.phone.music.readMusicHomeAhead(app) } }, pick = goToSide)
     }
-    // The music went (another server, an emptied folder) while the app was on its side: back to the shows.
+    // The music or the manga went (another server, an emptied folder) while the app was on its side: back to the shows.
     LaunchedEffect(offered) { if (side !in offered) goToSide(Side.Video) }
     // Does this server have music? Asked when a profile is chosen and when the server is
     // back; until it answers, what it said last time holds (Prefs.hasMusic), so the hat
@@ -189,6 +193,14 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
     LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) askForMusic() }
     tv.roxy.tv.ui.components.OnServerBack { scope.launch { askForMusic() } }
+    // The same for manga.
+    suspend fun askForManga() {
+        runCatching { app.api.manga.hasAny() }
+            .onSuccess { app.prefs.setHasManga(it) }
+            .onFailure { timber.log.Timber.i("whether the server has manga: %s", it.message) }
+    }
+    LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) askForManga() }
+    tv.roxy.tv.ui.components.OnServerBack { scope.launch { askForManga() } }
     // (Asked of the controller too: the state is a frame behind when the side has just changed.)
     val entryNow by nav.currentBackStackEntryAsState()
     val entry = entryNow ?: nav.currentBackStackEntry
@@ -275,6 +287,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val libraryAsks = remember { mutableStateOf<tv.roxy.tv.ui.phone.music.LibrarySection?>(null) }
     // Words the library's search found nothing for, on their way to Discover's.
     val discoverAsks = remember { mutableStateOf<String?>(null) }
+    // A genre pressed on a manga's page, on its way to the search of that side's Home.
+    val mangaAsks = remember { mutableStateOf<String?>(null) }
     val musicGo = remember(navs) {
         { place: tv.roxy.tv.ui.phone.music.MusicPlace ->
             val pages = navs.getValue(Side.Music)
@@ -488,6 +502,32 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             bottomInset = bottomInset,
                             onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
                             onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) },
+                        )
+                    }
+                }
+                composable<Route.MangaHome> {
+                    Page {
+                        tv.roxy.tv.ui.phone.manga.MangaHomePage(
+                            bottomInset, asked = mangaAsks.value, onAsked = { mangaAsks.value = null },
+                            onOpenSeries = { nav.openPage(app, Route.MangaSeries(it.id, it.title)) }, onRead = { nav.openPage(app, Route.MangaReader(it)) },
+                        )
+                    }
+                }
+                composable<Route.MangaSeries> { e ->
+                    Page {
+                        val r = e.toRoute<Route.MangaSeries>()
+                        tv.roxy.tv.ui.phone.manga.MangaSeriesView(
+                            r.id, r.title, onBack = { nav.popBackStack() }, onRead = { nav.openPage(app, Route.MangaReader(it)) },
+                            onOpenAnime = { nav.openPage(app, if (it.type == "movie") Route.Movie(it.id, it.title) else Route.Series(it.id, it.title)) },
+                            onGenre = { mangaAsks.value = it; if (!nav.popBackStack(Route.MangaHome, inclusive = false)) nav.navigate(Route.MangaHome) },
+                        )
+                    }
+                }
+                composable<Route.MangaReader> { e ->
+                    Page {
+                        tv.roxy.tv.ui.phone.manga.MangaReaderPage(
+                            e.toRoute<Route.MangaReader>().volumeId, onBack = { nav.popBackStack() },
+                            onSeries = { id -> if (nav.previousBackStackEntry?.destination?.hasRoute<Route.MangaSeries>() == true) nav.popBackStack() else nav.navigate(Route.MangaSeries(id)) { popUpTo<Route.MangaReader> { inclusive = true } } },
                         )
                     }
                 }
@@ -750,10 +790,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece
                     // (the owner's word, after seeing both: "i liked the bottom bar following the song").
                     else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
-                        BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, updateDot = updateDot, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
+                        BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, updateDot = updateDot, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current, tabs = side.tabs)
                     }
                     else BottomBar(
                         current = barTab,
+                        tabs = side.tabs,
                         homeReloading = homeReloading,
                         profileName = profileName,
                         avatarUrl = avatarUrl,
@@ -917,7 +958,7 @@ internal fun BottomBar(
                     }
                 } else {
                     val icon: ImageVector = when (tab) {
-                        Tab.Home -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                        Tab.Home, Tab.MangaHome -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
                         Tab.Discover -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
                         Tab.Watchlist -> Icons.Outlined.Bookmark
                         else -> Icons.Outlined.GridView

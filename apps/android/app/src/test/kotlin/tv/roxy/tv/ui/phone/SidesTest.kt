@@ -34,11 +34,18 @@ class SidesTest {
         assertEquals(listOf(Side.Video, Side.Music), sidesOffered(hasMusic = true))
     }
 
+    @Test fun mangaIsOfferedOnlyWhereThereIsSome() {
+        assertEquals(listOf(Side.Video, Side.Manga), sidesOffered(hasMusic = false, hasManga = true))
+        assertEquals(listOf(Side.Video, Side.Music, Side.Manga), sidesOffered(hasMusic = true, hasManga = true))
+        assertEquals(Side.Manga, sideShown("manga", sidesOffered(hasMusic = true, hasManga = true)))
+        assertEquals("the manga went", Side.Video, sideShown("manga", sidesOffered(hasMusic = true)))
+    }
+
     @Test fun theAppOpensOnTheSideLastUsedWhileItIsStillOffered() {
         assertEquals(Side.Music, sideShown("music", sidesOffered(hasMusic = true)))
         assertEquals("the music went (another server, an emptied folder)", Side.Video, sideShown("music", sidesOffered(hasMusic = false)))
         assertEquals(Side.Video, sideShown("video", sidesOffered(hasMusic = true)))
-        assertEquals("a side this build does not know", Side.Video, sideShown("manga", sidesOffered(hasMusic = true)))
+        assertEquals("a side this build does not know", Side.Video, sideShown("radio", sidesOffered(hasMusic = true)))
     }
 
     // What the shell counts on for every side there is or will be.

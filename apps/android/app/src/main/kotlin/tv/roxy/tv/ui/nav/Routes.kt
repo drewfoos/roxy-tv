@@ -63,6 +63,10 @@ sealed interface Route {
     @Serializable data class MusicDiscoverLike(val ref: String) : Route
     /** What plays, as a page of its own: the TV's (the phone's is a layer over its pages). */
     @Serializable data object MusicPlaying : Route
+    // Phone: the manga side (ui/phone/manga): its Home, a series, and the reader of a volume.
+    @Serializable data object MangaHome : Route
+    @Serializable data class MangaSeries(val id: String, val title: String = "") : Route
+    @Serializable data class MangaReader(val volumeId: String) : Route
     // Phone: the Downloads page (from Account, and from Home when the server is away) and one downloaded show.
     @Serializable data object Downloads : Route
     @Serializable data class DownloadedTitle(val id: String) : Route

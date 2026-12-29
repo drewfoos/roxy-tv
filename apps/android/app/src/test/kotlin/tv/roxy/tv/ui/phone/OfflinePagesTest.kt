@@ -113,6 +113,10 @@ class OfflinePagesTest {
     @Test fun musicSearch() { show(true, music = true) { MusicSearchPage(bottomInset = bar, {}, {}) }; isTheOfflinePage("music-away", "music-away-retry", true) }
     @Test fun anAlbum() { show(true, music = true) { MusicAlbumPage("al1", bottomInset = bar, {}, { _, _ -> }) }; isTheOfflinePage("music-away", "music-away-retry", true) }
 
+    @Test fun mangaHome() { show(true) { tv.roxy.tv.ui.phone.manga.MangaHomePage(bar, null, {}, {}, {}) }; isTheOfflinePage("offline", "offline-main", true) }
+    @Test fun aManga() { show(false) { tv.roxy.tv.ui.phone.manga.MangaSeriesView("m1", "A manga", {}, {}, {}, {}) }; isTheOfflinePage("offline", "offline-main", false) }
+    @Test fun aVolume() { show(false) { tv.roxy.tv.ui.phone.manga.MangaReaderPage("v1", {}, {}) }; isTheOfflinePage("offline", "offline-main", false) }
+
     // ---- the page itself
 
     private fun scene(height: Dp, inset: Dp = 0.dp, onMain: () -> Unit = {}, onSecond: () -> Unit = {}) {

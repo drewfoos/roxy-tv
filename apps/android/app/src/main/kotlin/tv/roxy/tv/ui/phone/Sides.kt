@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material3.DropdownMenuItem
@@ -55,21 +56,22 @@ import tv.roxy.tv.ui.theme.ShowsColors
 /**
  * The app's sides. A side is one kind of media with a bottom bar of its own; the hat at
  * the top left of every tab switches between them. Shows and movies were the whole app;
- * music is the second side, and more are meant to come (manga), so nothing here counts
- * on there being two: a new kind of media is a new entry, not a tab on another's bar.
+ * music is the second side and manga the third, and more may come, so nothing here counts
+ * on how many there are: a new kind of media is a new entry, not a tab on another's bar.
  *
  * [tabs] is the side's bottom bar, its Home first. Account is the same page on every side.
  */
 internal enum class Side(val key: String, val label: String, val icon: ImageVector, val tabs: List<Tab>) {
     Video("video", "Shows & Movies", Icons.Outlined.Movie, listOf(Tab.Home, Tab.Discover, Tab.Browse, Tab.Watchlist, Tab.Account)),
-    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.MusicPlaylists, Tab.MusicSearch, Tab.Account));
+    Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.MusicPlaylists, Tab.MusicSearch, Tab.Account)),
+    Manga("manga", "Manga", Icons.Outlined.AutoStories, listOf(Tab.MangaHome, Tab.Account));
 
     /** The side's first page: the foot of its pages, where Back leaves the app. */
     val home: Tab get() = tabs.first()
 }
 
-/** The sides this server has something for: shows and movies always, music when it has any. */
-internal fun sidesOffered(hasMusic: Boolean): List<Side> = Side.entries.filter { it != Side.Music || hasMusic }
+/** The sides this server has something for: shows and movies always, music and manga when it has any. */
+internal fun sidesOffered(hasMusic: Boolean, hasManga: Boolean = false): List<Side> = Side.entries.filter { (it != Side.Music || hasMusic) && (it != Side.Manga || hasManga) }
 
 /** The side to show for the one last used ([saved], a [Side.key]): that one while it is offered, else shows and movies. */
 internal fun sideShown(saved: String, offered: List<Side>): Side = offered.firstOrNull { it.key == saved } ?: Side.Video
