@@ -536,6 +536,23 @@ func (l *MangaShelf) GoOn(m model.MangaSeries) (model.MangaContinue, bool) {
 	return model.MangaContinue{}, false
 }
 
+// Reading is the edition of a series the profile read in last, else its first.
+func (l *MangaShelf) Reading(series string) model.MangaEdition {
+	eds := l.Editions[series]
+	if len(eds) == 0 {
+		return model.MangaEdition{}
+	}
+	best, last := 0, time.Time{}
+	for i, e := range eds {
+		for _, v := range e.Volumes {
+			if e.Kind != "extra" && v.Progress != nil && v.Progress.ReadAt.After(last) {
+				best, last = i, v.Progress.ReadAt
+			}
+		}
+	}
+	return eds[best]
+}
+
 // MangaVolumeFile is where a volume's file is, as the last scan saw it.
 type MangaVolumeFile struct {
 	Path        string

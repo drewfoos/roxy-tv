@@ -110,6 +110,7 @@ export const IconBook = (p: P) => <Svg {...p}><path d="M12 6.3C10.4 5 8.2 4.4 5.
 export const IconList = (p: P) => <Svg {...p}><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z" /></Svg>
 export const IconPageSingle = (p: P) => <Svg {...p}><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h10V5z" /></Svg>
 export const IconPageDouble = (p: P) => <Svg {...p}><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h7V7zm9 0v10h7V7z" /></Svg>
+export const IconShelf = (p: P) => <Svg {...p}><path d="M4 3h4v14H4zm5 0h4v14H9zm5.2 1.1 3.7-1 3.5 13-3.7 1zM2 19h20v2H2z" /></Svg>
 export const IconPageStrip = (p: P) => <Svg {...p}><path d="M7 1h10v6H7zm2 2v2h6V3zM7 9h10v6H7zm2 2v2h6v-2zm-2 6h10v6H7zm2 2v2h6v-2z" /></Svg>
 export const IconArrowLeft = (p: P) => <Svg {...p}><path d="M20 11H7.800l5.600-5.600L12 4l-8 8 8 8 1.400-1.400L7.800 13H20z" /></Svg>
 export const IconArrowRight = (p: P) => <Svg {...p}><path d="m12 4-1.400 1.400 5.600 5.600H4v2h12.200l-5.600 5.600L12 20l8-8z" /></Svg>

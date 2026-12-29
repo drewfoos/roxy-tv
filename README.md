@@ -70,7 +70,9 @@ fast as one without.
 
 - **Your volumes** (`.cbz`, `.cbr`), a folder for each series, with covers, descriptions and
   scores from AniList; several editions of a series side by side.
-- **Web reader**: one page, two pages or one long strip, right to left or left to right,
+- **A shelf of your own**: volumes stand as books, as thick as they have pages, and turn
+  their cover when you reach for one.
+- **Web reader**: pages that turn like paper, one page, two pages or one long strip, right to left or left to right,
   chapters, zoom, and your place kept per profile. The phone app does not have it yet.
 
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).

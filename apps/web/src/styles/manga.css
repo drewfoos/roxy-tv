@@ -118,7 +118,9 @@
   .mghero__do .btn--outline { display: none; }
   .mghead { margin: 32px 0 16px; gap: 10px; }
   .mghead h2, .mg .row__title { font-size: 20px; }
-  .mgfind { order: 5; flex: 1 0 100%; }
+  .mgfind { order: 5; flex: 1 1 calc(100% - 110px); width: auto; }
+  .mghead:has(.mgfind) .mgswitch { order: 6; }
+  .mghero .mgink { filter: brightness(0.5); }
   .mggrid { gap: 20px var(--card-gap); }
   .mgtile__name { margin-top: 8px; font-size: 13px; line-height: 17px; }
   .mgtile__sub { font-size: 12px; }
@@ -134,6 +136,59 @@
   .mgeds { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; max-width: 100%; }
   .mged { flex: none; padding: 0 13px; }
 }
+
+/* ---------- ink ---------- */
+/* The banner drawn in dots and lines (Ink.tsx), over the picture it was made from. */
+.mgink { opacity: 0; transition: opacity 300ms; }
+.mgink--on { opacity: 1; }
+.mgtop__back .mgink { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ---------- the shelf ---------- */
+.mgswitch { display: flex; gap: 2px; padding: 3px; border-radius: 20px; background: var(--surface-high); }
+.mgswitch button { display: grid; place-items: center; width: 38px; height: 34px; border-radius: 17px; color: var(--muted); transition: background-color 140ms, color 140ms; }
+.mgswitch button:hover { color: #fff; }
+.mgswitch .mgswitch--on, .mgswitch .mgswitch--on:hover { background: #fff; color: #0b0b0f; }
+.mgswitch button:focus-visible { outline: 2px solid var(--accent); }
+.mgshelf { margin: 0 var(--gutter); animation: mg-in 260ms var(--mg-out); }
+.mgboard { position: relative; padding-top: 58px; }
+.mgboard__books { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 26px; padding: 0 14px; }
+/* The board: its top seen from a little above, and its edge. */
+.mgboard::before { content: ""; position: absolute; left: 0; right: 0; bottom: 20px; height: 16px; background: linear-gradient(to bottom, #15151b, #24242d); clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 100%, 0 100%); }
+.mgboard::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 20px; border-radius: 0 0 4px 4px; background: linear-gradient(to bottom, #34343f, #22222a 40%, #1a1a21); box-shadow: 0 18px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+.mgrun { min-width: 0; padding-bottom: 27px; }
+.mgrun__books { display: flex; align-items: flex-end; gap: 2px; }
+.mgplate { position: absolute; bottom: 2px; max-width: 220px; height: 16px; padding: 0 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); color: #cfcfd6; font-size: 11px; font-weight: 700; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background-color 140ms, color 140ms; }
+.mgplate:hover, .mgplate:focus-visible { background: #fff; color: #0b0b0f; }
+.mgbook { position: relative; flex: none; width: var(--t); height: var(--h); transition: width 340ms var(--mg-out); }
+.mgbook--out { z-index: 3; width: calc(var(--w) * 0.97 + var(--t) * 0.24); }
+.mgbook__hit { position: absolute; inset: 0; display: block; perspective: 1100px; perspective-origin: 50% -14%; outline: none; }
+/* A box: its back to the room, the cover along its left side (bound at the right, as manga is). */
+.mgbook__body { position: absolute; left: 0; top: 0; width: var(--t); height: 100%; transform-style: preserve-3d; transform-origin: 0 50%; transition: transform 340ms var(--mg-out); }
+.mgbook--out .mgbook__body { transform: translateX(calc(var(--w) * 0.97)) translateZ(26px) rotateY(76deg); }
+.mgbook__back { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: 2px; background: #2a2a33; backface-visibility: hidden; }
+.mgbook__back img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 30% 50%; }
+/* Rounded like a back, dark enough for its words. */
+.mgbook__back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.1) 22%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.45)), linear-gradient(to bottom, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.3) 60%, rgba(0, 0, 0, 0.72)); }
+.mgbook__title { position: relative; z-index: 1; max-height: calc(100% - 62px); margin: 14px 0 auto; padding: 7px 1px; border-radius: 2px; background: rgba(8, 8, 12, 0.62); writing-mode: vertical-rl; line-height: 16px; color: #fff; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }
+.mgbook__no { position: relative; z-index: 1; margin-bottom: 9px; color: #fff; font-size: 14px; font-weight: 800; line-height: 16px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); }
+.mgbook__done { position: relative; z-index: 1; display: grid; place-items: center; width: 16px; height: 16px; margin: -3px 0 8px; border-radius: 50%; background: var(--accent); color: var(--on-brand); }
+.mgbook__cover { position: absolute; right: 100%; top: 0; width: var(--w); height: 100%; transform-origin: 100% 50%; transform: rotateY(-90deg); background: #2a2a33; backface-visibility: hidden; border-radius: 3px 0 0 3px; overflow: hidden; }
+.mgbook__cover img { width: 100%; height: 100%; object-fit: cover; }
+.mgbook__cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to left, rgba(255, 255, 255, 0.2), rgba(0, 0, 0, 0.22) 3%, rgba(0, 0, 0, 0) 8%); }
+.mgbook__top { position: absolute; left: 0; bottom: 100%; width: 100%; height: var(--w); transform-origin: 50% 100%; transform: rotateX(90deg); background: repeating-linear-gradient(to right, #cfc9bb 0 1px, #b5af9f 1px 2px); }
+.mgbook__ribbon { position: absolute; right: 2px; bottom: -8px; width: 6px; height: calc(20px + 60px * var(--part)); background: var(--accent); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 5px), 0 100%); }
+.mgbook__hit:focus-visible .mgbook__cover, .mgbook__hit:focus-visible .mgbook__back { box-shadow: 0 0 0 3px var(--accent); }
+.mgbook__tip { position: absolute; left: 50%; bottom: calc(100% + 12px); display: flex; flex-direction: column; max-width: 260px; padding: 6px 11px; border-radius: 8px; background: #26262f; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); color: var(--facts); font-size: 12px; line-height: 16px; text-align: center; white-space: nowrap; opacity: 0; transform: translate(-50%, 6px); transition: opacity 140ms, transform 200ms var(--mg-out); pointer-events: none; }
+.mgbook__tip b { color: #fff; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.mgbook--out .mgbook__tip { opacity: 1; transform: translate(-50%, 0); }
+@media (max-width: 600px) {
+  .mgboard__books { gap: 26px; padding: 0 6px; }
+  .mgbook__title { font-size: 11px; }
+}
+
+/* ---------- a cover that becomes a page (fly.ts) ---------- */
+.mgfly { position: fixed; inset: 0; z-index: 70; overflow: hidden; pointer-events: none; }
+.mgfly img { position: absolute; display: block; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); will-change: transform; }
 
 /* ---------- the reader ---------- */
 body.reading { overflow: hidden; }
@@ -163,6 +218,27 @@ body.reading { overflow: hidden; }
 .mrpage__failed { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 92%; padding: 24px 28px; border-radius: 12px; background: rgba(23, 23, 30, 0.96); color: #f2f2f5; text-align: center; font-size: 14px; }
 .mrpage__failed span { color: var(--muted); font-size: 13px; }
 .mrpage__failed .btn { margin-top: 8px; }
+
+/* a page of paper going over (Leaf.tsx) */
+.mrtrack--under { visibility: hidden; }
+.mrleaf { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.mrpiece { position: absolute; background: #fff no-repeat; }
+.mrleaf__shade { position: absolute; background: linear-gradient(to right, #000, rgba(0, 0, 0, 0.25)); opacity: 0; }
+.mrleaf--right .mrleaf__shade { background: linear-gradient(to left, #000, rgba(0, 0, 0, 0.25)); }
+.mrleaf__room { position: absolute; inset: 0; perspective: 2400px; }
+.mrleaf__page { position: absolute; transform-style: preserve-3d; --turn: 0deg; --bend: 0deg; --dim: 0; }
+.mrstripe { position: absolute; top: 0; height: 100%; transform-style: preserve-3d; transform-origin: 0 50%; transform: rotateY(var(--bend)); }
+.mrleaf--right .mrstripe { transform-origin: 100% 50%; }
+.mrstripe--first { transform: rotateY(var(--turn)); }
+.mrface { position: absolute; inset: 0; background: #fff no-repeat; backface-visibility: hidden; }
+.mrface--back { transform: rotateY(180deg); }
+.mrface::after { content: ""; position: absolute; inset: 0; background: #000; opacity: var(--dim); }
+
+/* the light behind the pages: the colours of the page's two sides */
+@property --glow-a { syntax: "<color>"; inherits: true; initial-value: #101014; }
+@property --glow-b { syntax: "<color>"; inherits: true; initial-value: #101014; }
+.mrview { transition: --glow-a 900ms ease-out, --glow-b 900ms ease-out; }
+.mrglow { position: absolute; inset: 0; background: radial-gradient(70% 95% at 12% 50%, var(--glow-a), transparent 100%), radial-gradient(70% 95% at 88% 50%, var(--glow-b), transparent 100%), #08080a; }
 
 /* pages scrolled */
 .mrstrip { position: absolute; inset: 0; overflow: hidden auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; scrollbar-color: rgba(128, 128, 136, 0.5) transparent; }
@@ -239,6 +315,7 @@ body.reading { overflow: hidden; }
 .mrset__one:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mrset__hint { margin: -8px 0 0; font-size: 13px; line-height: 19px; color: var(--muted); }
 .mrswatch { width: 24px; height: 24px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); }
+.mrswatch--glow { background: conic-gradient(#7a2b4f, #274a86, #2a6b5c, #8a5a24, #7a2b4f); }
 .mrswatch--black { background: #000; }
 .mrswatch--grey { background: #26262b; }
 .mrswatch--white { background: #fff; }
@@ -286,5 +363,5 @@ body.reading { overflow: hidden; }
   .mrsheet--going { transform: translateY(100%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mrtrack, .mrtop, .mrfoot, .mrsheet, .mrsheet__back, .mgtile__art, .mgtile__hit .card__img, .mggrid { transition: none; animation: none; }
+  .mgbook, .mgbook__body, .mgbook__tip, .mgshelf, .mgink, .mrview, .mrtrack, .mrtop, .mrfoot, .mrsheet, .mrsheet__back, .mgtile__art, .mgtile__hit .card__img, .mggrid { transition: none; animation: none; }
 }

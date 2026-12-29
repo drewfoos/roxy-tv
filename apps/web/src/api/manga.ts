@@ -83,6 +83,12 @@ export interface MangaHome {
   series: MangaSeries[]
 }
 
+export interface MangaRun {
+  id: string
+  title: string
+  volumes: MangaVolume[]
+}
+
 export interface MangaSeriesPage {
   series: MangaSeries
   editions: MangaEdition[]
@@ -133,6 +139,7 @@ const at = (kind: 'series' | 'volumes', id: string) => `/v1/manga/${kind}/${enco
 
 export const manga = {
   home: () => call.get<MangaHome>('/v1/manga'),
+  shelf: () => call.get<{ series: MangaRun[] }>('/v1/manga/shelf'),
   series: (id: string) => call.get<MangaSeriesPage>(at('series', id)),
   volume: (id: string) => call.get<MangaVolumePage>(at('volumes', id)),
   choose: (id: string, change: Partial<MangaChoices>) => call.patch<MangaChoices>(at('series', id) + '/choices', change),

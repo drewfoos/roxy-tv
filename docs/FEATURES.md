@@ -371,3 +371,10 @@ checked by hand.
   begin, the next volume a press after the last page, keys for all of it. The pages ahead
   are loaded before they are turned to. A place the server did not take is kept in the
   browser and told later.
+- Manga, how it looks: volumes stand as books on a shelf, their backs cut from their covers
+  and as thick as they have pages; one comes out and turns its cover under the mouse (or at
+  a first tap), and a pressed cover becomes the page it opens on. Banners are drawn in ink
+  and screentone and take their colour where the mouse is (WebGL; else the picture as it
+  is). Pages turn over like paper, in the hand of the finger that turns them, or slide, or
+  change at once; the light behind them takes their colours. Covers instead of books, and
+  plain backgrounds, are a press away; where less motion is asked for nothing flies or turns.

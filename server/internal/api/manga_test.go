@@ -65,6 +65,32 @@ func (w *musicWorld) mangaAll() mangaHomeAnswer {
 	return h
 }
 
+// The shelf holds each series once: the edition being read, else the first.
+func TestTheMangaShelfHoldsTheEditionBeingRead(t *testing.T) {
+	w := newMangaWorld(t)
+	type shelf struct {
+		Series []struct {
+			ID, Title string
+			Volumes   []model.MangaVolume
+		}
+	}
+	var s shelf
+	w.get("/v1/manga/shelf", w.aliceTok, 200, &s)
+	if len(s.Series) != 2 || s.Series[0].Title != "Akira" || len(s.Series[0].Volumes) != 3 || s.Series[0].Volumes[0].Pages != 6 {
+		t.Fatalf("%+v", s)
+	}
+	var one mangaSeriesAnswer
+	w.get("/v1/manga/series/"+s.Series[0].ID, w.aliceTok, 200, &one)
+	other := one.Editions[1].Volumes[0]
+	if rec := w.do("PUT", "/v1/manga/volumes/"+other.ID+"/progress", w.aliceTok, map[string]any{"page": 2}); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	w.get("/v1/manga/shelf", w.aliceTok, 200, &s)
+	if got := s.Series[0].Volumes; len(got) != 1 || got[0].ID != other.ID || got[0].Progress == nil {
+		t.Errorf("another edition is being read: %+v", got)
+	}
+}
+
 func TestMangaIsReadFromCoverToTheNextVolume(t *testing.T) {
 	w := newMangaWorld(t)
 	h := w.mangaAll()

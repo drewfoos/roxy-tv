@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { manga, type MangaEdition, type MangaSeriesPage, type MangaVolume } from '../api/manga'
 import { saveOrSay } from '../app/saving'
@@ -14,7 +14,11 @@ import { TopBar } from '../components/TopBar'
 import { FloatingMenu, MenuItems, MoreButton, useMenu } from '../music/Menus'
 import { bannerShape } from '../manga/banner'
 import { afterPlaces } from '../manga/place'
-import { VolumeTile } from '../manga/Tiles'
+import { fly } from '../manga/fly'
+import { Ink } from '../manga/Ink'
+import { useLook } from '../manga/look'
+import { Shelf } from '../manga/Shelf'
+import { ShelfSwitch, VolumeTile, volumeMenu } from '../manga/Tiles'
 import { startPage } from '../manga/layout'
 import '../styles/music.css'
 import '../styles/manga.css'
@@ -45,6 +49,7 @@ export function MangaSeriesView() {
   // Picked here: shown at once, whatever becomes of keeping it.
   const [picked, setPicked] = useState<string | null>(null)
   const [newest, setNewest] = useState(false)
+  const l = useLook()
   if (loading && !data)
     return (
       <div className="page mg">
@@ -97,14 +102,9 @@ export function MangaSeriesView() {
             <IconExpand size={18} style={{ transform: newest ? 'rotate(180deg)' : undefined }} /> {newest ? 'Newest' : 'Oldest'}
           </button>
         )}
+        <ShelfSwitch />
       </div>
-      {edition && (
-        <div className="grid mggrid" key={edition.id}>
-          {volumes.map((v) => (
-            <VolumeTile key={v.id} volume={v} onMark={markIn(edition)(v)} />
-          ))}
-        </div>
-      )}
+      {edition && <Volumes key={edition.id} name={data.series.title} volumes={volumes} shelf={l.shelf} onMark={markIn(edition)} />}
       {editions.length > 0 &&
         extras.map((e) => (
           <section key={e.id}>
@@ -112,14 +112,34 @@ export function MangaSeriesView() {
               <h2>{e.name}</h2>
               <span className="mghead__count">{e.volumes.length}</span>
             </div>
-            <div className="grid mggrid">
-              {e.volumes.map((v) => (
-                <VolumeTile key={v.id} volume={v} onMark={markIn(e)(v)} />
-              ))}
-            </div>
+            <Volumes name={data.series.title} volumes={e.volumes} shelf={l.shelf} onMark={markIn(e)} />
           </section>
         ))}
       <Footer />
+    </div>
+  )
+}
+
+function Volumes({ name, volumes, shelf, onMark }: { name: string; volumes: MangaVolume[]; shelf: boolean; onMark: (v: MangaVolume) => (upTo: boolean, read: boolean) => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const runs = useMemo(() => [{ key: 'all', volumes }], [volumes])
+  if (!shelf)
+    return (
+      <div className="grid mggrid">
+        {volumes.map((v) => (
+          <VolumeTile key={v.id} volume={v} onMark={onMark(v)} />
+        ))}
+      </div>
+    )
+  const mark = (v: MangaVolume) => async (upTo: boolean, read: boolean) => {
+    if (busy) return
+    setBusy(true)
+    await onMark(v)(upTo, read)
+    setBusy(false)
+  }
+  return (
+    <div className={busy ? 'mgbusy' : undefined}>
+      <Shelf runs={runs} label={name} menuOf={(v) => volumeMenu(v, (upTo, read) => void mark(v)(upTo, read))} />
     </div>
   )
 }
@@ -143,7 +163,7 @@ function Head({ data, edition, onMark, onChanged }: { data: MangaSeriesPage; edi
     <section className={'mgtop' + (series.banner ? '' : ' mgtop--soft')} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
       <PhoneTitleHeader title={series.title} />
       <div className="mgtop__back" ref={box}>
-        {back && <img src={back} alt="" />}
+        {back && (series.banner ? <Ink src={back} color={series.color} /> : <img src={back} alt="" />)}
       </div>
       <div className="mgtop__in">
         <div className="mgtop__cover">
@@ -161,7 +181,7 @@ function Head({ data, edition, onMark, onChanged }: { data: MangaSeriesPage; edi
           </p>
           <div className="mgtop__do">
             {next && (
-              <Link to={`/manga/read/${next.volume.id}`} className="btn btn--brand">
+              <Link to={`/manga/read/${next.volume.id}`} className="btn btn--brand" onClick={(e) => !e.ctrlKey && !e.metaKey && !e.shiftKey && fly(document.querySelector('.mgtop__cover'))}>
                 <IconBook size={20} /> {next.label}
               </Link>
             )}

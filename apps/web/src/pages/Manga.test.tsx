@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 vi.mock('../components/TopBar', () => ({ TopBar: () => null }))
 vi.mock('../components/Footer', () => ({ Footer: () => null }))
-const server = vi.hoisted(() => ({ home: vi.fn(), series: vi.fn(), volume: vi.fn(), choose: vi.fn(), progress: vi.fn(), mark: vi.fn() }))
+const server = vi.hoisted(() => ({ shelf: vi.fn(), home: vi.fn(), series: vi.fn(), volume: vi.fn(), choose: vi.fn(), progress: vi.fn(), mark: vi.fn() }))
 vi.mock('../api/manga', async (real) => {
   const m = await real<typeof import('../api/manga')>()
   return { ...m, manga: { ...m.manga, ...server } }
@@ -17,6 +17,7 @@ import { connection } from '../api/connection'
 import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { at, editionOf, noChoices, seriesOf, seriesPageOf, volumeOf, volumePageOf } from '../manga/fixtures'
+import { look } from '../manga/look'
 import { featured, found, Manga, sorted } from './Manga'
 import { MangaReader } from './MangaReader'
 import { MangaSeriesView, openEdition, readNext } from './MangaSeries'
@@ -65,6 +66,8 @@ beforeEach(() => {
   connection.reset()
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   localStorage.clear()
+  look.forget()
+  look.set({ shelf: false }) // (covers; the shelf has tests of its own)
   clearAsyncCache()
   for (const f of Object.values(server)) f.mockReset().mockResolvedValue(undefined)
   session.set({ token: 't', userId: 'u', userName: 'drew', isAdmin: true, profileId: 'p', profileName: 'Drew', profileHasAvatar: false, profileAvatarKey: '' } as never)
@@ -110,6 +113,28 @@ describe('the manga home', () => {
     await click(button('Clear the search'))
     expect(where).toBe('/manga?sort=score')
     expect(names()[0]).toBe('Solo Leveling')
+  })
+
+  it('stands as books on a shelf, in the order chosen, and as covers again', async () => {
+    server.home.mockResolvedValue({ continue: [], series: [seriesOf('Akira', { score: 7 }), seriesOf('Berserk', { score: 9 })] })
+    server.shelf.mockResolvedValue({ series: [{ id: 's-Akira', title: 'Akira', volumes: [volumeOf(1)] }, { id: 's-Berserk', title: 'Berserk', volumes: [volumeOf(2), volumeOf(3)] }] })
+    await open('/manga?sort=score')
+    expect(server.shelf).not.toHaveBeenCalled()
+    await click(button('Books on a shelf'))
+    expect($$('.mgplate').map((p) => p.textContent)).toEqual(['Berserk', 'Akira'])
+    expect($$('.mgbook').length).toBe(3)
+    await click(button('Covers'))
+    expect(names()).toEqual(['Berserk', 'Akira'])
+  })
+
+  it('a shelf that could not be loaded says so and is asked for again', async () => {
+    look.set({ shelf: true })
+    server.home.mockResolvedValue({ continue: [], series: [seriesOf('Akira')] })
+    server.shelf.mockRejectedValueOnce(new Error('no')).mockResolvedValue({ series: [{ id: 's-Akira', title: 'Akira', volumes: [volumeOf(1)] }] })
+    await open('/manga')
+    expect(document.body.textContent).toContain("Your shelf couldn't be loaded")
+    await click($$('button').find((b) => /again/i.test(b.textContent!)) ?? null)
+    expect($$('.mgbook').length).toBe(1)
   })
 
   it('empty says how to begin; failed says so and asks again', async () => {
@@ -191,6 +216,22 @@ describe('the reader', () => {
     expect($('.mrfirst')!.textContent).toContain('first page')
     await press(' ')
     expect(count()).toBe('2 / 10')
+  })
+
+  it('a page turns like paper, is drawn again on the way, and the reader has its own page after it', async () => {
+    server.volume.mockResolvedValue(volumePageOf())
+    await open('/manga/read/v1')
+    await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect($('.mrleaf')).toBeTruthy()
+    expect($('.mrtrack--under')).toBeTruthy()
+    await act(async () => look.set({ back: 'grey' })) // the reader is drawn again: the page goes on
+    await act(async () => void (await new Promise((r) => setTimeout(r, 1000))))
+    expect($('.mrleaf')).toBeNull()
+    expect($('.mrtrack--under')).toBeNull()
+    expect($('.mrslide--on img')!.getAttribute('alt')).toBe('Page 2')
+    await act(async () => look.set({ turn: 'slide' }))
+    await press('ArrowLeft')
+    expect($('.mrleaf')).toBeNull()
   })
 
   it('left to right the other way round', async () => {

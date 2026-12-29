@@ -49,6 +49,30 @@ func (s *Server) mangaHome(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, map[string]any{"continue": shelf.Continue(mangaContinueMax), "series": append([]model.MangaSeries{}, series...)})
 }
 
+// GET /v1/manga/shelf -> {series: [{id, title, volumes}]}: every volume, as the books of a
+// shelf. Of a series' editions it is the one being read, else the first.
+func (s *Server) mangaShelf(w http.ResponseWriter, r *http.Request) {
+	p := userFrom(w, r)
+	if p == nil {
+		return
+	}
+	shelf, err := s.store.MangaShelfOf(r.Context(), p.ScopeID, "")
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	type run struct {
+		ID      string              `json:"id"`
+		Title   string              `json:"title"`
+		Volumes []model.MangaVolume `json:"volumes"`
+	}
+	out := make([]run, 0, len(shelf.Series))
+	for _, m := range shelf.Series {
+		out = append(out, run{m.ID, m.Title, append([]model.MangaVolume{}, shelf.Reading(m.ID).Volumes...)})
+	}
+	writeTagged(w, r, map[string]any{"series": out})
+}
+
 // GET /v1/manga/series/{id} -> {series, editions, continue, choices, anime}
 func (s *Server) mangaSeries(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)

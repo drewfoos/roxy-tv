@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MangaDirection, PageSize } from '../api/manga'
 import { lessMotionAsked } from '../music/motion'
+import { Leaf, type LeafHandle } from './Leaf'
+import { ratio, turning } from './turning'
+import type { Look } from './look'
 import { PageImage } from './PageImage'
 
 /** What the reader's keys do to the pages on screen. */
@@ -17,7 +20,8 @@ const SLOP = 8
 /**
  * Pages turned one opening at a time. The openings stand beside each other on a track,
  * the next at the left for a book read from right to left; the ones on either side are
- * there already, so a turn slides over to a page that is drawn. A finger drags the track;
+ * there already, so a turn slides over to a page that is drawn; or the page goes over like
+ * paper (Leaf), in the hand of the finger that turns it. A finger drags the track;
  * two fingers, the wheel with Ctrl, or a double press in the middle zoom.
  */
 export function Paged({
@@ -26,7 +30,7 @@ export function Paged({
   at,
   direction,
   fit,
-  slide,
+  turn,
   size,
   urlOf,
   onTurn,
@@ -41,7 +45,7 @@ export function Paged({
   at: number
   direction: MangaDirection
   fit: 'page' | 'width'
-  slide: boolean
+  turn: Look['turn']
   size: { w: number; h: number }
   urlOf: (n: number) => string
   /** 1 onwards, -1 back; false when there is nowhere to go. */
@@ -59,6 +63,29 @@ export function Paged({
   const side = direction === 'rtl' ? -1 : 1
   const base = -at * side * 100
   const last = useRef({ at, side, w: size.w })
+  // A page going over: from the opening `low` to the one after it, starting there (0) or here (1).
+  const paper = turn === 'paper' && fit === 'page' && !lessMotionAsked()
+  const [going, setGoing] = useState<{ low: number; start: 0 | 1; key: number } | null>(null)
+  const leaf = useRef<LeafHandle>(null)
+  const held = useRef(false) // by a finger
+  // Down: the reader's own page shows below it, and it goes a moment later, when that one is painted.
+  const [settled, setSettled] = useState(false)
+  const lying = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(lying.current), [])
+  const raise = (next: { low: number; start: 0 | 1 }) => {
+    clearTimeout(lying.current)
+    setSettled(false)
+    setGoing({ ...next, key: performance.now() })
+  }
+  const layDown = () => {
+    held.current = false
+    setSettled(true)
+    clearTimeout(lying.current)
+    lying.current = setTimeout(() => setGoing(null), 70)
+  }
+  const turns = (low: number) => paper && low >= 0 && low + 1 < openings.length
+  const over = going && going.low + 1 < openings.length ? going : null
+  const turningNow = useMemo(() => (over ? turning(openings[over.low], openings[over.low + 1], pages, direction, size) : null), [over, openings, pages, direction, size])
 
   const put = useCallback((percent: number, px: number, moving: boolean) => {
     const el = track.current
@@ -72,10 +99,21 @@ export function Paged({
   useLayoutEffect(() => {
     const was = last.current
     const one = Math.abs(at - was.at) === 1 && was.side === side && was.w === size.w
-    put(base, 0, one && slide && !lessMotionAsked())
+    const low = Math.min(at, was.at)
+    const leafs = one && turns(low)
+    put(base, 0, one && !leafs && turn !== 'none' && !lessMotionAsked())
+    // Turned by a finger it is down already; else it goes over now, to be let go of at the other side.
+    if (held.current && leafs) layDown()
+    else if (leafs) raise({ low, start: at > was.at ? 0 : 1 })
+    else setGoing(null)
+    held.current = false
     last.current = { at, side, w: size.w }
     current()?.scrollTo?.(0, 0)
-  }, [at, base, side, slide, size.w, put])
+  }, [at, base, side, turn, size.w, put]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!going || held.current) return
+    leaf.current?.run(going.start ? 0 : 1, layDown)
+  }, [going]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- zoom ----
   const apply = useCallback(
@@ -227,6 +265,18 @@ export function Paged({
       // Nothing further that way: it gives a little and no more.
       const dir = dx * side < 0 ? 1 : -1
       const wall = dir < 0 ? at === 0 : at >= openings.length
+      const low = dir > 0 ? at : at - 1
+      if (turns(low)) {
+        put(base, 0, false)
+        const start = dir > 0 ? 0 : 1
+        const far = Math.min(0.98, Math.abs(dx) / (size.w * 0.8))
+        held.current = true
+        if (going?.low !== low || going.start !== start || settled) raise({ low, start })
+        else leaf.current?.put(start ? 1 - far : far)
+        return
+      }
+      if (going) setGoing(null)
+      held.current = false
       put(base, wall ? dx / 4 : dx, false)
     }
   }
@@ -244,7 +294,17 @@ export function Paged({
     if (d.mode === 'swipe') {
       const dir = dx * side < 0 ? 1 : -1
       const far = Math.abs(dx) > size.w * 0.22 || (Math.abs(dx) > 30 && Math.abs(dx) / quick > 0.35)
-      if (e.type === 'pointercancel' || !far || !onTurn(dir)) put(base, 0, true)
+      const off = e.type === 'pointercancel' || !far
+      if (held.current && going) {
+        // It goes on from where the finger left it, over or back.
+        const to = (going.start ? !off : off) ? 0 : 1
+        leaf.current?.run(to, () => {
+          if (off || !onTurn(dir)) layDown()
+        })
+        return
+      }
+      if (off) held.current = false
+      if (off || !onTurn(dir)) put(base, 0, true)
       return
     }
     if (d.mode !== 'none' || e.type === 'pointercancel' || quick > 600) return
@@ -279,19 +339,17 @@ export function Paged({
   const shown = [at - 1, at, at + 1].filter((i) => i >= 0 && i <= openings.length)
   return (
     <div ref={stage} className={'mrstage mrstage--' + fit + (zoomed ? ' mrstage--zoomed' : '')} data-direction={direction} onPointerDown={press} onPointerMove={move} onPointerUp={lift} onPointerCancel={lift}>
-      <div className="mrtrack" ref={track}>
+      <div className={'mrtrack' + (over && !settled ? ' mrtrack--under' : '')} ref={track}>
         {shown.map((i) => (
           <div key={i === openings.length ? 'end' : i} className={'mrslide' + (i === at ? ' mrslide--on' : '')} style={{ transform: `translateX(${i * side * 100}%)` }} inert={i !== at}>
             {i === openings.length ? end : <Opening opening={openings[i]} pages={pages} direction={direction} fit={fit} size={size} urlOf={urlOf} onShape={onShape} />}
           </div>
         ))}
       </div>
+      {over && turningNow && <Leaf key={over.key} ref={leaf} turning={turningNow} start={over.start} urlOf={urlOf} />}
     </div>
   )
 }
-
-/** A page of unknown size is taken for a usual one until its picture says better. */
-const ratio = ([w, h]: PageSize) => (w > 0 && h > 0 ? w / h : 0.7)
 
 /** The pages of one opening, at one height, side by side without a seam. */
 function Opening({ opening, pages, direction, fit, size, urlOf, onShape }: { opening: number[]; pages: PageSize[]; direction: MangaDirection; fit: 'page' | 'width'; size: { w: number; h: number }; urlOf: (n: number) => string; onShape: (n: number, w: number, h: number) => void }) {

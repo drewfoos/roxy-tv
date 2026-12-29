@@ -7,6 +7,8 @@ import { Art } from '../components/Cards'
 import { LoadError } from '../components/Connection'
 import { px } from '../api/imageWidths'
 import { IconBack, IconFullscreen, IconFullscreenExit, IconList, IconSettings, IconCheck } from '../components/Icons'
+import { land } from '../manga/fly'
+import { useGlow } from '../manga/glow'
 import { chapterAt, directionOf, lastOf, modeOf, openingOf, openings as openingsOf, pageWords, startPage, wanted } from '../manga/layout'
 import { look, STRIP_MAX, STRIP_MIN, useLook } from '../manga/look'
 import { Paged, type PagesHandle } from '../manga/Paged'
@@ -278,6 +280,19 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
     return () => window.removeEventListener('keydown', on)
   }, [])
 
+  // ---- the light behind the pages ----
+  const glow = useGlow(l.back === 'glow' ? manga.pageUrl(volume.id, mode === 'strip' ? page : (opening?.[0] ?? 0), version, px(110)) : null)
+  // The cover that flew here goes when the page it became is drawn.
+  const firstUrl = useRef(manga.pageUrl(volume.id, mode === 'strip' ? page : (opening?.[0] ?? 0), version))
+  useEffect(() => {
+    const img = new Image()
+    img.onload = img.onerror = () => land()
+    img.src = firstUrl.current
+    return () => {
+      img.onload = img.onerror = null
+    }
+  }, [])
+
   // ---- pages got ready ----
   const urlOf = useCallback((n: number) => manga.pageUrl(volume.id, n, version), [volume.id, version])
   const thumbOf = useCallback((n: number) => manga.pageUrl(volume.id, n, version, px(110)), [volume.id, version])
@@ -316,7 +331,8 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
     />
   )
   return (
-    <div className={'mrview' + (shown ? ' mrview--shown' : '')} tabIndex={-1} onPointerMove={mouse}>
+    <div className={'mrview' + (shown ? ' mrview--shown' : '')} tabIndex={-1} onPointerMove={mouse} style={{ '--glow-a': glow.left, '--glow-b': glow.right } as React.CSSProperties}>
+      {l.back === 'glow' && <div className="mrglow" aria-hidden="true" />}
       {mode === 'strip' ? (
         <Strip
           pages={sizes}
@@ -336,7 +352,7 @@ function Reader({ data, leave }: { data: MangaVolumePage; leave: () => void }) {
           end={end}
         />
       ) : (
-        <Paged openings={all} pages={sizes} at={at} direction={direction} fit={l.fit} slide={l.slide} size={size} urlOf={urlOf} onTurn={turn} onMiddle={() => showControls(!shown)} onShape={onShape} handle={handle} end={end} />
+        <Paged openings={all} pages={sizes} at={at} direction={direction} fit={l.fit} turn={l.turn} size={size} urlOf={urlOf} onTurn={turn} onMiddle={() => showControls(!shown)} onShape={onShape} handle={handle} end={end} />
       )}
 
       <header className="mrtop" inert={!shown}>

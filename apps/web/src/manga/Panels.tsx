@@ -103,12 +103,25 @@ export function SettingsSheet({ mode, choices, direction, onChoose, going, onClo
         value={l.back}
         onChange={(back) => look.set({ back })}
         options={[
+          { id: 'glow', label: 'Glow', icon: <i className="mrswatch mrswatch--glow" /> },
           { id: 'black', label: 'Black', icon: <i className="mrswatch mrswatch--black" /> },
           { id: 'grey', label: 'Grey', icon: <i className="mrswatch mrswatch--grey" /> },
           { id: 'white', label: 'White', icon: <i className="mrswatch mrswatch--white" /> },
         ]}
       />
-      {mode !== 'strip' && <ToggleRow title="Slide between pages" on={l.slide} onChange={(slide) => look.set({ slide })} />}
+      {mode !== 'strip' && (
+        <Choice
+          label="Page turn"
+          value={l.turn}
+          onChange={(turn) => look.set({ turn })}
+          options={[
+            { id: 'paper', label: 'Paper' },
+            { id: 'slide', label: 'Slide' },
+            { id: 'none', label: 'At once' },
+          ]}
+        />
+      )}
+      {mode !== 'strip' && l.turn === 'paper' && l.fit === 'width' && <p className="mrset__hint">Pages turn like paper when the whole page is shown; now they slide.</p>}
       <dl className="mrkeys desk-only">
         <dt>
           <kbd>←</kbd> <kbd>→</kbd>

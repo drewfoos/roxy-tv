@@ -403,6 +403,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Post("/music/scan", s.musicScan)
 			// Manga (manga.go, docs/api/manga.md).
 			r.Get("/manga", s.mangaHome)
+			r.Get("/manga/shelf", s.mangaShelf)
 			r.Get("/manga/series/{id}", s.mangaSeries)
 			r.Patch("/manga/series/{id}/choices", s.mangaChoices)
 			r.Get("/manga/volumes/{id}", s.mangaVolume)

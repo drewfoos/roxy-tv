@@ -11,7 +11,10 @@ import { IconBook, IconClose, IconSearch } from '../components/Icons'
 import { GridSkeleton } from '../components/Skeleton'
 import { TopBar } from '../components/TopBar'
 import { Empty } from '../music/Parts'
-import { ContinueTile, SeriesTile } from '../manga/Tiles'
+import { Ink } from '../manga/Ink'
+import { useLook } from '../manga/look'
+import { Shelf } from '../manga/Shelf'
+import { ContinueTile, SeriesTile, ShelfSwitch } from '../manga/Tiles'
 import { bannerShape } from '../manga/banner'
 import { afterPlaces } from '../manga/place'
 import '../styles/music.css'
@@ -62,6 +65,7 @@ export function featured(home: { continue: MangaContinue[]; series: MangaSeries[
 /** /manga: what is being read, then the whole library. */
 export function Manga() {
   const s = useSession()
+  const l = useLook()
   const [params, setParams] = useSearchParams()
   const { data, error, loading, reload } = useAsync('manga-home', () => afterPlaces(manga.home))
   useReloadOnFocus(reload)
@@ -139,8 +143,11 @@ export function Manga() {
                 </option>
               ))}
             </select>
+            <ShelfSwitch />
           </div>
-          {shown.length ? (
+          {shown.length && l.shelf ? (
+            <Wall series={shown} />
+          ) : shown.length ? (
             <div className="grid mggrid">
               {shown.map((x) => (
                 <SeriesTile key={x.id} series={x} />
@@ -158,6 +165,19 @@ export function Manga() {
   )
 }
 
+/** The whole library as books: every volume, a series beside the next, in the order chosen. */
+function Wall({ series }: { series: MangaSeries[] }) {
+  const { data, error, loading, reload } = useAsync('manga-shelf', () => afterPlaces(manga.shelf))
+  useReloadOnFocus(reload)
+  const runs = useMemo(() => {
+    const books = new Map((data?.series ?? []).map((r) => [r.id, r.volumes]))
+    return series.map((x) => ({ key: x.id, title: x.title, to: `/manga/series/${x.id}`, volumes: books.get(x.id) ?? [] })).filter((r) => r.volumes.length)
+  }, [data, series])
+  if (loading && !data) return <GridSkeleton />
+  if (!data) return <LoadError error={error} title="Your shelf couldn't be loaded" onRetry={() => reload()} />
+  return <Shelf runs={runs} />
+}
+
 function Hero({ series, entry }: { series: MangaSeries; entry?: MangaContinue }) {
   const [box, w] = useDrawnWidth<HTMLDivElement>(1800, { aspect: bannerShape(series) })
   const back = w == null ? null : manga.artUrl(series.banner ?? series.cover, w)
@@ -166,7 +186,7 @@ function Hero({ series, entry }: { series: MangaSeries; entry?: MangaContinue })
   const facts = [series.score ? `★ ${series.score.toFixed(1)}` : null, series.year, ...series.genres.slice(0, 3)].filter(Boolean)
   return (
     <section className={'mghero' + (series.banner ? ' mghero--banner' : ' mghero--soft')} ref={box} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
-      {back && <img className="mghero__back" src={back} alt="" />}
+      {back && (series.banner ? <Ink className="mghero__back" src={back} color={series.color} /> : <img className="mghero__back" src={back} alt="" />)}
       <div className="mghero__in">
         <div className="mghero__words">
           <span className="mghero__say">{entry ? (entry.next ? 'Next up' : 'Continue reading') : 'Start something'}</span>

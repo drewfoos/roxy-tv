@@ -2,9 +2,11 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { manga, type MangaContinue, type MangaSeries, type MangaVolume } from '../api/manga'
 import { Art } from '../components/Cards'
-import { IconBook, IconBookmark, IconCheck } from '../components/Icons'
+import { IconBook, IconBookmark, IconCheck, IconGrid, IconShelf } from '../components/Icons'
 import { FloatingMenu, MenuItems, MoreButton, useMenu, type MenuItem } from '../music/Menus'
+import { fly } from './fly'
 import { volumeFacts, volumeFraction } from './layout'
+import { look, useLook } from './look'
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
@@ -14,7 +16,7 @@ function Tile({ to, cover, title, name, sub, marks, book = false, menu }: { to: 
   return (
     <div className={'mgtile' + (m.at ? ' mgtile--open' : '')} onContextMenu={menu ? m.context : undefined}>
       <div className="mgtile__art card__art">
-        <Link to={to} className="mgtile__hit" aria-label={title} draggable={false}>
+        <Link to={to} className="mgtile__hit" aria-label={title} draggable={false} onClick={(e) => book && !e.ctrlKey && !e.metaKey && !e.shiftKey && fly(e.currentTarget)}>
           <Art title={title} hint={220} pick={(w) => manga.artUrl(cover, w)} />
           <span className="mgtile__shade" />
           {marks}
@@ -82,6 +84,31 @@ export function ContinueTile({ entry }: { entry: MangaContinue }) {
   )
 }
 
+/** What can be done with a volume, on its cover and on its book. */
+export function volumeMenu(volume: MangaVolume, mark: (upTo: boolean, read: boolean) => void): MenuItem[] {
+  const read = !!volume.progress?.finished
+  return [
+    { label: read ? 'Mark as not read' : 'Mark as read', onSelect: () => mark(false, !read) },
+    ...(!read && volume.progress ? [{ label: 'Forget my place', onSelect: () => mark(false, false) }] : []),
+    { label: 'Mark all up to here as read', onSelect: () => mark(true, true) },
+  ]
+}
+
+/** Books on a shelf, or covers: how volumes are looked at in this browser. */
+export function ShelfSwitch() {
+  const l = useLook()
+  return (
+    <div className="mgswitch" role="group" aria-label="Show as">
+      <button type="button" className={l.shelf ? 'mgswitch--on' : ''} aria-pressed={l.shelf} onClick={() => look.set({ shelf: true })} aria-label="Books on a shelf" title="Books on a shelf">
+        <IconShelf size={20} />
+      </button>
+      <button type="button" className={l.shelf ? '' : 'mgswitch--on'} aria-pressed={!l.shelf} onClick={() => look.set({ shelf: false })} aria-label="Covers" title="Covers">
+        <IconGrid size={20} />
+      </button>
+    </div>
+  )
+}
+
 /** A volume on its series' page. `onMark`: marks it, or it and all before it. */
 export function VolumeTile({ volume, onMark }: { volume: MangaVolume; onMark: (upTo: boolean, read: boolean) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false)
@@ -112,11 +139,7 @@ export function VolumeTile({ volume, onMark }: { volume: MangaVolume; onMark: (u
             )}
           </>
         }
-        menu={[
-          { label: read ? 'Mark as not read' : 'Mark as read', onSelect: () => void mark(false, !read) },
-          ...(!read && volume.progress ? [{ label: 'Forget my place', onSelect: () => void mark(false, false) }] : []),
-          { label: 'Mark all up to here as read', onSelect: () => void mark(true, true) },
-        ]}
+        menu={volumeMenu(volume, (upTo, to) => void mark(upTo, to))}
       />
     </div>
   )

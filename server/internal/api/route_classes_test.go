@@ -214,6 +214,7 @@ GET    /v1/manga/art/{hash}                    user
 GET    /v1/manga/folders                       admin
 GET    /v1/manga/scan                          admin
 GET    /v1/manga/series/{id}                   user
+GET    /v1/manga/shelf                         user
 GET    /v1/manga/volumes/{id}                  user
 GET    /v1/manga/volumes/{id}/pages/{n}        user
 PATCH  /v1/manga/series/{id}/choices           user

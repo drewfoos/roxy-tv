@@ -4,15 +4,19 @@ import { useSyncExternalStore } from 'react'
 export interface Look {
   /** A page, or a pair, whole in the window; or as wide as it. */
   fit: 'page' | 'width'
-  back: 'black' | 'grey' | 'white'
-  slide: boolean
+  /** Behind the pages; `glow`: a dim light in the colours of the page. */
+  back: 'glow' | 'black' | 'grey' | 'white'
+  /** How a page goes: over like paper, aside, or at once. */
+  turn: 'paper' | 'slide' | 'none'
+  /** A series' volumes, and the whole library: as books on a shelf, or as covers. */
+  shelf: boolean
   /** How wide a strip is at most, in CSS pixels. */
   strip: number
 }
 
 export const STRIP_MIN = 400
 export const STRIP_MAX = 1600
-const START: Look = { fit: 'page', back: 'black', slide: true, strip: 800 }
+const START: Look = { fit: 'page', back: 'glow', turn: 'paper', shelf: true, strip: 800 }
 const KEY = 'roxy:manga-look'
 
 function read(): Look {
@@ -20,8 +24,9 @@ function read(): Look {
     const l = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Look>
     return {
       fit: l.fit === 'width' ? 'width' : 'page',
-      back: l.back === 'grey' || l.back === 'white' ? l.back : 'black',
-      slide: l.slide !== false,
+      back: l.back === 'black' || l.back === 'grey' || l.back === 'white' ? l.back : 'glow',
+      turn: l.turn === 'slide' || l.turn === 'none' ? l.turn : 'paper',
+      shelf: l.shelf !== false,
       strip: typeof l.strip === 'number' && l.strip >= STRIP_MIN && l.strip <= STRIP_MAX ? l.strip : START.strip,
     }
   } catch {
