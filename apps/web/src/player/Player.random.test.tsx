@@ -171,7 +171,7 @@ async function run(seed: number) {
         const bar = host.querySelector('.seek') as HTMLElement
         bar.getBoundingClientRect = () => ({ left: 0, width: DURATION }) as DOMRect
         from = has.at = to
-        act(() => { bar.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: to })) })
+        for (const what of ['pointerdown', 'pointerup']) act(() => { bar.dispatchEvent(new MouseEvent(what, { bubbles: true, clientX: to })) })
       })
     }],
     [4, () => {

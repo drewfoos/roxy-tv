@@ -1795,6 +1795,96 @@ describe('Player', () => {
     })
   })
 
+  describe('the bar, dragged', () => {
+    const bar = () => host.querySelector('.seek') as HTMLElement
+    /** The bar is drawn a pixel a second, from 100 px in; the film is 1400 s. */
+    const at = (what: string, seconds: number, more: MouseEventInit = {}) => act(() => { bar().dispatchEvent(new MouseEvent(what, { bubbles: true, cancelable: true, clientX: 100 + seconds, ...more })) })
+    const lay = () => { bar().getBoundingClientRect = () => ({ left: 100, width: 1400 }) as DOMRect }
+    const place = () => [parseFloat((bar().querySelector('.seek__thumb') as HTMLElement).style.left), parseFloat((bar().querySelector('.seek__played') as HTMLElement).style.width)].map((x) => Math.round(x * 14))
+
+    it('the thumb goes with the pointer, and the film goes there when it is let go', async () => {
+      await mount(item('a', 'aac'))
+      lay()
+      st(video()).t = 10
+      fire('timeupdate')
+      expect(place()).toEqual([10, 10])
+      at('pointerdown', 300)
+      expect(place()).toEqual([300, 300])
+      at('pointermove', 420)
+      expect(place()).toEqual([420, 420])
+      expect(bar().querySelector('.seek__time')!.textContent).toBe('7:00')
+      expect(bar().getAttribute('aria-valuenow')).toBe('420')
+      expect(st(video()).t).toBe(10) // (nothing is asked for along the way)
+      // The film plays on meanwhile, and does not take the thumb back.
+      st(video()).t = 11
+      fire('timeupdate')
+      expect(place()).toEqual([420, 420])
+      // Past the bar's end is its end; what is said over it stays on it.
+      at('pointermove', 9000)
+      expect(place()).toEqual([1400, 1400])
+      expect((bar().querySelector('.seek__hover') as HTMLElement).style.left).toBe('1400px')
+      at('pointermove', 700)
+      at('pointerup', 705)
+      expect(st(video()).t).toBe(705)
+      expect(place()).toEqual([705, 705])
+      expect(bar().className).toBe('seek')
+      // Let go, it goes with the film again, and the pointer only looks.
+      at('pointermove', 900)
+      expect(place()).toEqual([705, 705])
+      expect(bar().querySelector('.seek__time')!.textContent).toBe('15:00')
+      expect(st(video()).t).toBe(705)
+    })
+
+    it('by the main button only, and not when the browser takes the pointer away', async () => {
+      await mount(item('a', 'aac'))
+      lay()
+      st(video()).t = 10
+      fire('timeupdate')
+      at('pointerdown', 300, { button: 2 })
+      at('pointerup', 300, { button: 2 })
+      expect(st(video()).t).toBe(10)
+      at('pointerdown', 300)
+      at('pointercancel', 0)
+      expect(place()).toEqual([10, 10])
+      at('pointerup', 500)
+      expect(st(video()).t).toBe(10)
+    })
+
+    it('keeps the controls up while it is held still, and they go once it is let go', async () => {
+      await mount(item('a', 'aac'))
+      lay()
+      vi.useFakeTimers()
+      try {
+        act(() => { video().dispatchEvent(new MouseEvent('mousemove', { bubbles: true })) })
+        const hidden = () => host.querySelector('.player')!.className.includes('player--hidden')
+        act(() => { vi.advanceTimersByTime(4000) })
+        expect(hidden()).toBe(true)
+        at('pointerdown', 300)
+        act(() => { vi.advanceTimersByTime(20_000) })
+        expect(hidden()).toBe(false)
+        at('pointerup', 300)
+        expect(hidden()).toBe(false)
+        act(() => { vi.advanceTimersByTime(4000) })
+        expect(hidden()).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('the next episode is not sent to where the last one was dragged', async () => {
+      await mount(item('a', 'aac'))
+      lay()
+      at('pointerdown', 300)
+      act(() => setShown(item('b', 'aac')))
+      await flush()
+      lay()
+      const was = st(video()).t
+      at('pointerup', 900)
+      expect(st(video()).t).toBe(was)
+      expect(bar().className).toBe('seek')
+    })
+  })
+
   describe('chapters', () => {
     const withChapters = (id: string, chapters: { startMs: number; title: string }[] = [
       { startMs: 0, title: 'Prologue' },

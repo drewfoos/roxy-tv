@@ -1424,6 +1424,12 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     if (!playing || menu !== 'none') setVisible(true)
     else poke()
   }, [playing, menu, poke])
+  // The bar held still under a finger or a pointer: the controls stay, and go a while after it is let go.
+  const [dragging, setDragging] = useState(false)
+  const onDrag = useCallback((on: boolean) => {
+    setDragging(on)
+    poke()
+  }, [poke])
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current
@@ -1756,7 +1762,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
 
   const rating = item.officialRating ?? series?.officialRating
   const advisories = item.advisories?.length ? item.advisories : (series?.advisories ?? [])
-  const hidden = !visible && playing && menu === 'none'
+  const hidden = !visible && playing && menu === 'none' && !dragging
 
   if (!source) return <div className="player player--empty">No media for this title.</div>
 
@@ -1822,7 +1828,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
       )}
 
       <div className="player__controls" onClick={(e) => e.stopPropagation()}>
-        <SeekBar sourceId={source.id} duration={duration} current={shown} buffered={buffered} segments={source.segments ?? []} chapters={chapters} trick={trick} onSeek={seekTo} />
+        <SeekBar sourceId={source.id} duration={duration} current={shown} buffered={buffered} segments={source.segments ?? []} chapters={chapters} trick={trick} onSeek={seekTo} onDrag={onDrag} />
         <div className="controls">
           <button className="controls__btn" onClick={() => seekTo(absTime() - 10)} aria-label="Back 10 seconds">
             <IconReplay10 size={26} />
