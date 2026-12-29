@@ -517,18 +517,48 @@ characters and cast, its genres and studio, and the words of its description.
 - An empty `q` finds nothing. The first 200 bytes and 12 words are looked for.
 - An older server answers `404`: filter the list of titles instead.
 
-## A film's page
+## A title's page in one answer
 
-`GET /v1/items/{id}/page[?audio=<lang>]` → `{item, partOf[], similar[] | null, extras[],
-details | null}`: everything a film's page shows, in one answer: what `/v1/items/{id}`,
-`/related` (its `partOf`), `/similar`, `/extras` and `/details?audio=` say.
+`GET /v1/items/{id}/page[?audio=<lang>]`: everything the page of a film or a series shows,
+in one answer.
 
-- It waits for nobody. `similar` or `details` is `null` when TMDB (or AniList, for an anime
-  film's voice casts) was not asked yet: ask for that one by its own address, which waits.
-- The server reads the films ahead of their pages (a minute after its start and as they
-  come in), and makes their pictures at the sizes the pages ask for them at. So `null` is
-  rare: a film added a moment ago, or TMDB away.
-- `404` for anything but a film, and from an older server: ask for the parts by themselves.
+- A film → `{item, partOf[], similar[] | null, extras[], details | null}`: what
+  `/v1/items/{id}`, `/related` (its `partOf`), `/similar`, `/extras` and `/details?audio=`
+  say.
+- A series → `{item, seasons[], sections[], counts: {<season id>: n}, next | null,
+  episodes: {parent, recursive, items[], total}, related[], partOf[], extras[],
+  similar[] | null, details | null, discover | null}`: also what `/sections` and `/next`
+  say, how many episodes each season has, and the title as Discover has it
+  (`/v1/discover/tv/{tmdbId}`: the seasons the library lacks, the request).
+  - `episodes` are those of the entry the page opens on: the one of the season list that
+    holds `next`, else the first. `items` are what
+    `GET /v1/items?type=episode&parent={parent}&include=sources&sort=index` lists
+    (`recursive`: a series without seasons, all of them); for a film's entry, the film. A
+    group of specials takes its rows from its season's. Fewer `items` than `total`: read
+    the list by its own address, in pages.
+  - `&episodes=<season id>`: a page read again names the season on its screen, and gets
+    that one's episodes.
+- It waits for nobody. `similar`, `details` or `discover` is `null` when TMDB (or AniList,
+  for an anime's voice casts) was not asked yet: ask for that one by its own address, which
+  waits. A series no provider knows (its names and seasons from `.nfo` files) has no
+  `providerIds.tmdb`: its `similar` is `[]`, its `details` are there, and `discover` stays
+  `null`: there is nothing to ask for.
+- `404` for a season, an episode or an extra, and from an older server (a series: from one
+  that knows only films' pages): ask for the parts by themselves.
+
+`GET /v1/discover/{type}/{tmdbId}/page[?audio=<lang>]` → `{title, films | null, details |
+null}`: the page of a title on Discover: what `/v1/discover/{type}/{tmdbId}`,
+`/v1/discover/tv/{tmdbId}/films` and `/details` say. It waits only for a title TMDB was
+never asked about, and then for its `title` alone.
+
+A `title` or `discover` with `stale: true` holds facts more than three hours old, which are
+being read again: show them, and ask `GET /v1/discover/{type}/{tmdbId}` behind them, which
+waits for the new ones. A request is always decided by new ones.
+
+The server reads what these pages need ahead of them: the library's titles and Discover's
+front page, a minute after its start and as they come in, and makes the titles' pictures at
+the sizes the pages ask for them at. So `null` is rare: a title added a moment ago, one
+found by a search, or TMDB away.
 
 ## Details page
 
@@ -536,9 +566,9 @@ details | null}`: everything a film's page shows, in one answer: what `/v1/items
 `{item, facts: {files, bytes, video[], audio[], subtitles[], subFormats[]}, tmdb:
 {originalTitle, firstAired, lastAired, status, episodes, seasons, runtimeMinutes,
 networks[], companies[], countries[], languages[], keywords[], cast[{name, character,
-photo}], homepage, tagline}, links: {tmdb, imdb, anilist, mal, tvdb}}`. The TMDB part of a
-library title is kept in the database: read once, and again behind the answer when it is
-over a week old. Profiles carry `avatarKey` (a hash of the picture's source); clients
+photo}], homepage, tagline}, links: {tmdb, imdb, anilist, mal, tvdb}}`. The TMDB part
+is kept in the database: read once, and again behind the answer when it is over a week
+old. Profiles carry `avatarKey` (a hash of the picture's source); clients
 put it on the avatar URL so a changed picture is never served from an image cache.
 
 **People from the title's .nfo, and the crew.** The answer may also carry `cast: [{name,

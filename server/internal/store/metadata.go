@@ -208,11 +208,11 @@ func (s *Store) GetItemImage(ctx context.Context, itemID, imageType string) (*It
 	return img, err
 }
 
-// FilmImages lists the pictures of the films, the newest film's first.
-func (s *Store) FilmImages(ctx context.Context) ([]*ItemImage, error) {
+// TitleImages lists the pictures of the films and series, the newest title's first.
+func (s *Store) TitleImages(ctx context.Context) ([]*ItemImage, error) {
 	return all(ctx, s.db, func(r row) (*ItemImage, error) { return scanImage(r) },
 		`SELECT im.item_id, im.type, im.path, im.width, im.height, im.source_url, im.fetched_at, im.locked
-		FROM items i JOIN item_images im ON im.item_id = i.id WHERE i.type = 'movie' ORDER BY i.date_created DESC, i.id, im.type`)
+		FROM items i JOIN item_images im ON im.item_id = i.id WHERE i.type IN ('movie', 'series') ORDER BY i.date_created DESC, i.id, im.type`)
 }
 
 func scanImage(sc interface{ Scan(...any) error }) (*ItemImage, error) {

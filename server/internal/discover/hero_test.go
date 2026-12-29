@@ -201,7 +201,7 @@ func TestTheVerticalBannerIsReadFromTMDBOnce(t *testing.T) {
 
 	// The details are old (read again, as any page whose facts are old is) and TMDB has
 	// another textless poster first: the banner stays what it was.
-	s.details.drop("movie:7")
+	s.forget(ctx, "movie:7")
 	h.mu.Lock()
 	h.posters[7] = tmdbPoster("/two.jpg", "") + "," + tmdbPoster("/one.jpg", "")
 	h.mu.Unlock()

@@ -145,9 +145,6 @@ func (s *Service) RenewSimilar(ctx context.Context, kind string, tmdbID int) (ti
 	return s.similar.Renew(ctx, titleKey(kind, tmdbID))
 }
 
-// SimilarPrefix is what the keys it is kept under in the settings begin with.
-func (s *Service) SimilarPrefix() string { return s.similar.Prefix() }
-
 func titleKey(kind string, tmdbID int) string { return fmt.Sprintf("%s:%d", kind, tmdbID) }
 
 // marked is items with what the library has and what was asked for noted on them.

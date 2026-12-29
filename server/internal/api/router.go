@@ -151,7 +151,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 		if a := meta.AniList(); a != nil {
 			s.voice = &voiceCasts{read: a.VoiceCast, person: s.tmdbPerson}
 		}
-		s.startFilmsReady(ctx) // (after the voice casts are set: it reads them)
+		s.startPagesReady(ctx) // (after the voice casts are set: it reads them)
 	}
 
 	r := chi.NewRouter()
@@ -246,6 +246,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/discover/tv/{tmdbId}/films", s.discoverFilms)
 			r.Get("/discover/{type}/{tmdbId}", s.discoverDetail)
 			r.Get("/discover/{type}/{tmdbId}/details", s.discoverMoreDetails)
+			r.Get("/discover/{type}/{tmdbId}/page", s.discoverPage)
 			r.Get("/discover/{type}/{tmdbId}/images/hero", s.discoverHero)
 			r.Post("/webhooks/{source}", s.webhook)
 			r.Post("/ingest/{source}", s.webhook)

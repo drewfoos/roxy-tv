@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,12 +178,7 @@ func (s *Server) discoverDetail(w http.ResponseWriter, r *http.Request) {
 		upstreamError(w, r, "tmdb", "discover detail", err)
 		return
 	}
-	if d.Request != nil {
-		dd := *d // a copy: the detail is cached and shared
-		dd.Request = requestFor(auth.PrincipalFrom(r.Context()), d.Request)
-		d = &dd
-	}
-	writeJSON(w, 200, d)
+	writeJSON(w, 200, forCaller(r.Context(), d))
 }
 
 // GET /v1/discover/{type}/{tmdbId}/images/hero[?w=<px>]: a title page's vertical banner
@@ -272,6 +268,31 @@ func (s *Server) discoverMoreDetails(w http.ResponseWriter, r *http.Request) {
 		upstreamError(w, r, "tmdb", "discover details", err)
 		return
 	}
+	more, _ := s.moreAbout(r.Context(), kind, id, d, r.URL.Query().Get("audio"), true)
+	writeJSON(w, 200, more)
+}
+
+// discoverCastAsk is the question for the voice casts of an anime on Discover (x: TMDB's
+// facts of it).
+func (s *Server) discoverCastAsk(ctx context.Context, kind string, id int, d *discover.Detail, x *tmdbExtras, want string) castAsk {
+	ask := castAsk{movie: kind == "movie", tmdbID: id, title: d.Title, year: d.Year, want: want}
+	if d.LibraryItemID != "" {
+		// In the library: its files say which cast is heard, as on its own page.
+		if lib, err := s.store.GetItem(ctx, d.LibraryItemID); err == nil && lib != nil {
+			ask.anilistID, _ = strconv.Atoi(lib.ProviderIDs["anilist"])
+		}
+		if f, err := s.store.ItemMediaFacts(ctx, d.LibraryItemID); err == nil && f != nil {
+			ask.audio = f.Audio
+		}
+	}
+	ask.byName, ask.byRole = creditMaps(x)
+	return ask
+}
+
+// moreAbout is what the page of a title on Discover shows under it: its cast, crew and
+// facts. With wait it waits for what TMDB and AniList were not asked yet; without, false
+// says that something is not at hand.
+func (s *Server) moreAbout(ctx context.Context, kind string, id int, d *discover.Detail, audio string, wait bool) (*detailsResponse, bool) {
 	it := model.Item{Type: model.TypeSeries, Title: d.Title, Overview: d.Overview, Genres: d.Genres, IsAnime: d.IsAnime, ProviderIDs: map[string]string{"tmdb": strconv.Itoa(id)}}
 	if kind == "movie" {
 		it.Type = model.TypeMovie
@@ -288,15 +309,16 @@ func (s *Server) discoverMoreDetails(w http.ResponseWriter, r *http.Request) {
 		n := d.SeasonCount
 		it.SeasonCount = &n
 	}
-	resp := detailsResponse{Item: it, Backdrop: d.Backdrop, Links: map[string]string{"tmdb": "https://www.themoviedb.org/" + kind + "/" + strconv.Itoa(id)}}
+	resp := &detailsResponse{Item: it, Backdrop: d.Backdrop, Links: map[string]string{"tmdb": "https://www.themoviedb.org/" + kind + "/" + strconv.Itoa(id)}}
 	if d.IMDBID != "" {
 		resp.Links["imdb"] = "https://www.imdb.com/title/" + d.IMDBID + "/"
 	}
 	if d.TVDBID > 0 {
 		resp.Links["tvdb"] = "https://thetvdb.com/dereferrer/series/" + strconv.Itoa(d.TVDBID)
 	}
+	whole := true
 	if s.meta != nil && s.meta.TMDB() != nil {
-		resp.TMDB = s.tmdbExtras(r.Context(), kind == "movie", id)
+		resp.TMDB, whole = s.titleExtras(ctx, kind == "movie", id, wait)
 		// The page's season count follows Discover's layout (an episode group may split a
 		// TMDB "season" the way Sonarr counts them).
 		if resp.TMDB != nil && d.SeasonCount > 0 {
@@ -304,23 +326,17 @@ func (s *Server) discoverMoreDetails(w http.ResponseWriter, r *http.Request) {
 			c.Seasons = d.SeasonCount
 			resp.TMDB = &c
 		}
-		if d.IsAnime {
-			ask := castAsk{movie: kind == "movie", tmdbID: id, title: d.Title, year: d.Year, want: r.URL.Query().Get("audio")}
-			if d.LibraryItemID != "" {
-				// In the library: its files say which cast is heard, as on its own page.
-				if lib, err := s.store.GetItem(r.Context(), d.LibraryItemID); err == nil && lib != nil {
-					ask.anilistID, _ = strconv.Atoi(lib.ProviderIDs["anilist"])
-				}
-				if f, err := s.store.ItemMediaFacts(r.Context(), d.LibraryItemID); err == nil && f != nil {
-					ask.audio = f.Audio
-				}
+		if d.IsAnime && whole {
+			ask := s.discoverCastAsk(ctx, kind, id, d, resp.TMDB, audio)
+			if wait {
+				resp.Casts, resp.CastLanguage = s.casts(ctx, ask)
+			} else {
+				resp.Casts, resp.CastLanguage, whole = s.castsAtHand(ctx, ask)
 			}
-			ask.byName, ask.byRole = creditMaps(resp.TMDB)
-			resp.Casts, resp.CastLanguage = s.casts(r.Context(), ask)
 		}
 	}
-	crewOf(&resp)
-	writeJSON(w, 200, resp)
+	crewOf(resp)
+	return resp, whole
 }
 
 // POST /v1/discover/request {type, tmdbId} -> the request row

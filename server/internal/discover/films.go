@@ -50,6 +50,12 @@ import (
 //     requested once before (the "storyfilm:" marker) or already in Radarr is not
 //     requested.
 
+// StoriesFrom takes the links of a series' story from read and not from AniList itself: a
+// test asks nobody outside. It is for before the first question.
+func (s *Service) StoriesFrom(read func(ctx context.Context, anilistID int, title string, year int) (*metadata.StoryGraph, error)) {
+	s.storyGraph = read
+}
+
 // storyGraphTTL: how long a series' AniList links are trusted before they are read again.
 const storyGraphTTL = 24 * time.Hour
 
@@ -480,13 +486,51 @@ func (s *Service) Films(ctx context.Context, tmdbID int) (*Films, error) {
 }
 
 func (s *Service) filmsOf(ctx context.Context, det *Detail) (*Films, error) {
+	sc, err := s.story(ctx, det)
+	out, _ := s.filmsWith(ctx, det, sc, 0)
+	return out, err
+}
+
+// radarrAtHand is how long a page that waits for nobody lets Radarr, a server in the
+// house, say which of a series' films it holds.
+const radarrAtHand = 300 * time.Millisecond
+
+// FilmsAtHand is Films for such a page (det is DetailAtHand's): by the links last read,
+// read again behind the answer when they are old. False when they never were, or Radarr
+// did not answer at once.
+func (s *Service) FilmsAtHand(ctx context.Context, det *Detail) (*Films, bool) {
+	if det.Type != "tv" || !det.IsAnime || s.storyGraph == nil {
+		return s.filmsWith(ctx, det, nil, radarrAtHand)
+	}
+	var saved storyCache
+	if have, _ := s.store.GetSetting(ctx, storyKey(det.TMDBID), &saved); !have || saved.Read != storyGraphReading {
+		return nil, false
+	}
+	if !saved.fresh() {
+		behind, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		safe.Go("discover: a series' films read again", func() {
+			defer cancel()
+			_, _ = s.story(behind, det)
+		})
+	}
+	return s.filmsWith(ctx, det, &saved, radarrAtHand)
+}
+
+// filmsWith is the films by the links of sc (nil: none). It lets Radarr take limit in all
+// (0: as long as it takes); false when Radarr did not say which of them it holds.
+func (s *Service) filmsWith(ctx context.Context, det *Detail, sc *storyCache, limit time.Duration) (*Films, bool) {
 	out := &Films{Films: []Film{}, RequestsEnabled: s.RequestsEnabled("movie")}
 	if det.Request != nil {
 		out.Auto = det.Request.FilmAuto
 	}
-	sc, err := s.story(ctx, det)
-	if err != nil || sc == nil || sc.Graph == nil {
-		return out, err
+	if sc == nil || sc.Graph == nil {
+		return out, true
+	}
+	asking, whole := ctx, true
+	if limit > 0 {
+		var cancel context.CancelFunc
+		asking, cancel = context.WithTimeout(ctx, limit)
+		defer cancel()
 	}
 	placed := placeFilms(sc.Graph, det.Seasons, det.lastAir)
 	items := make([]Item, 0, len(placed))
@@ -537,7 +581,10 @@ func (s *Service) filmsOf(ctx context.Context, det *Detail) (*Films, error) {
 		if f.TMDBID == 0 || f.LibraryItemID != "" || f.RequestStatus != "" {
 			continue
 		}
-		f.InRadarr = s.inRadarr(ctx, f.TMDBID)
+		known := false
+		if f.InRadarr, known = s.inRadarr(asking, f.TMDBID); !known {
+			whole = false
+		}
 		if !f.Eligible || f.InRadarr || !button {
 			continue
 		}
@@ -547,25 +594,25 @@ func (s *Service) filmsOf(ctx context.Context, det *Detail) (*Films, error) {
 		}
 		f.WithRequest = true
 	}
-	return out, nil
+	return out, whole
 }
 
 // inRadarr: Radarr already has the film (remembered for two minutes; a page asks per film).
-func (s *Service) inRadarr(ctx context.Context, tmdbID int) bool {
+func (s *Service) inRadarr(ctx context.Context, tmdbID int) (has, known bool) {
 	_, radarr := s.clients()
 	if radarr == nil {
-		return false
+		return false, true
 	}
 	key := strconv.Itoa(tmdbID)
 	if v, ok := s.radarrHas.get(key); ok {
-		return v
+		return v, true
 	}
 	has, err := radarr.HasMovie(ctx, tmdbID)
 	if err != nil {
-		return false
+		return false, false
 	}
 	s.radarrHas.put(key, has)
-	return has
+	return has, true
 }
 
 func storyMarker(tmdbID int) string { return fmt.Sprintf("storyfilm:%d", tmdbID) }

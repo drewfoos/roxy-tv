@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"time"
@@ -39,14 +40,20 @@ func (s *Server) itemNext(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	writeJSON(w, 200, map[string]any{"item": s.nextOf(ctx, it.ID, eps)})
+}
+
+// nextOf is the episode Play means on the series' page, of all its episodes (which are
+// given what can play and what the caller watched).
+func (s *Server) nextOf(ctx context.Context, seriesID string, eps []model.Item) *model.Item {
 	fillAvailability(eps)
 	s.attachUserData(ctx, eps)
 	// The order of watching (the season list's). Not read: the seasons' numbers alone.
-	keys, err := s.store.WatchKeys(ctx, it.ID)
+	keys, err := s.store.WatchKeys(ctx, seriesID)
 	if err != nil {
 		keys = nil
 	}
-	writeJSON(w, 200, map[string]any{"item": nextToPlay(eps, keys)})
+	return nextToPlay(eps, keys)
 }
 
 // nextToPlay is the episode a show's Play means: one in progress that is still where the

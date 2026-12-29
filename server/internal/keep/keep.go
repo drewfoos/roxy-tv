@@ -17,6 +17,8 @@ import (
 type Settings interface {
 	GetSetting(ctx context.Context, key string, out any) (bool, error)
 	SetSetting(ctx context.Context, key string, v any) error
+	DeleteSetting(ctx context.Context, key string) error
+	SettingKeys(ctx context.Context, prefix string) ([]string, error)
 }
 
 // readLimit bounds one reading of the provider, which is on no caller's context: a page
@@ -53,9 +55,6 @@ func New[T any](s Settings, prefix string, life time.Duration, read func(ctx con
 	return &Answers[T]{store: s, prefix: prefix, life: life, read: read, doing: map[string]*reading[T]{}}
 }
 
-// Prefix is what the keys in the settings table begin with.
-func (a *Answers[T]) Prefix() string { return a.prefix }
-
 func (a *Answers[T]) saved(ctx context.Context, key string) (answer[T], bool) {
 	var s answer[T]
 	have, err := a.store.GetSetting(ctx, a.prefix+key, &s)
@@ -65,11 +64,55 @@ func (a *Answers[T]) saved(ctx context.Context, key string) (answer[T], bool) {
 // AtHand is the answer when there is one, however old: it never waits for the provider.
 // One past its life is given and read again behind it.
 func (a *Answers[T]) AtHand(ctx context.Context, key string) (T, bool) {
+	v, _, ok := a.Since(ctx, key)
+	return v, ok
+}
+
+// Since is AtHand with when the answer was read.
+func (a *Answers[T]) Since(ctx context.Context, key string) (T, time.Time, bool) {
 	s, ok := a.saved(ctx, key)
 	if ok && time.Since(s.At) > a.life {
 		a.start(ctx, key)
 	}
-	return s.Value, ok
+	return s.Value, s.At, ok
+}
+
+// Fresh is the answer while it is within its life, with when it was read, and otherwise
+// the provider's of now, waited for: for what is decided by it, not only shown.
+func (a *Answers[T]) Fresh(ctx context.Context, key string) (T, time.Time, error) {
+	if s, ok := a.saved(ctx, key); ok && time.Since(s.At) <= a.life {
+		return s.Value, s.At, nil
+	}
+	v, err := a.wait(ctx, a.start(ctx, key))
+	return v, time.Now(), err
+}
+
+// Ahead begins the reading of an answer there is none of yet and waits for nothing.
+func (a *Answers[T]) Ahead(ctx context.Context, key string) {
+	if _, ok := a.saved(ctx, key); !ok {
+		a.start(ctx, key)
+	}
+}
+
+// Drop takes one answer out.
+func (a *Answers[T]) Drop(ctx context.Context, key string) error {
+	return a.store.DeleteSetting(ctx, a.prefix+key)
+}
+
+// Sweep drops the answers wanted says no to.
+func (a *Answers[T]) Sweep(ctx context.Context, wanted func(key string) bool) error {
+	keys, err := a.store.SettingKeys(ctx, a.prefix)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if key := k[len(a.prefix):]; !wanted(key) {
+			if err := a.Drop(ctx, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Get is AtHand, and where there is no answer yet the provider's, waited for and kept.
@@ -83,11 +126,16 @@ func (a *Answers[T]) Get(ctx context.Context, key string) (T, error) {
 // Renew reads the answer when there is none or it is past its life, and says until when
 // the one there then is good.
 func (a *Answers[T]) Renew(ctx context.Context, key string) (until time.Time, err error) {
-	if s, ok := a.saved(ctx, key); ok && time.Since(s.At) <= a.life {
-		return s.At.Add(a.life), nil
+	return a.RenewAfter(ctx, key, a.life)
+}
+
+// RenewAfter is Renew for an answer that may be another age before it is read again.
+func (a *Answers[T]) RenewAfter(ctx context.Context, key string, age time.Duration) (until time.Time, err error) {
+	if s, ok := a.saved(ctx, key); ok && time.Since(s.At) <= age {
+		return s.At.Add(age), nil
 	}
 	_, err = a.wait(ctx, a.start(ctx, key))
-	return time.Now().Add(a.life), err
+	return time.Now().Add(age), err
 }
 
 func (a *Answers[T]) wait(ctx context.Context, r *reading[T]) (T, error) {

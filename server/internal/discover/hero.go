@@ -135,9 +135,12 @@ func (s *Service) HeroPicture(ctx context.Context, kind string, tmdbID int) (str
 	key := fmt.Sprintf("%s:%d", kind, tmdbID)
 	pick, ok := s.heroPicks.get(key)
 	if !ok {
-		d, err := s.detailBase(ctx, kind, tmdbID)
-		if err != nil {
-			return "", "", err
+		d, _, there := s.baseAtHand(ctx, kind, tmdbID)
+		if !there {
+			var err error
+			if d, err = s.detailBase(ctx, kind, tmdbID); err != nil {
+				return "", "", err
+			}
 		}
 		if d.Hero == "" {
 			return "", "", ErrNoHero
@@ -198,7 +201,7 @@ func (s *Service) HeroPicture(ctx context.Context, kind string, tmdbID int) (str
 		if metadata.PictureGone(err) {
 			// TMDB took it away: the next details choose again.
 			s.heroPicks.put(key, "")
-			s.details.drop(key)
+			s.forget(context.WithoutCancel(ctx), key)
 		}
 		if ctx.Err() == nil {
 			slog.Debug("discover: a vertical banner was not kept", "title", key, "err", err)

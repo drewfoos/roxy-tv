@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -110,14 +109,6 @@ func crewOf(resp *detailsResponse) {
 	}
 }
 
-var (
-	detailsMu    sync.Mutex
-	detailsCache = map[string]struct {
-		at time.Time
-		v  *tmdbExtras
-	}{}
-)
-
 func (s *Server) itemDetails(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	it, err := s.store.GetItemOrMoved(ctx, chi.URLParam(r, "id"))
@@ -187,7 +178,7 @@ func (s *Server) detailsOf(ctx context.Context, it *model.Item, audio string, wa
 	return resp, whole
 }
 
-// titleExtrasLife is how old TMDB's facts of a library title may be before they are read
+// titleExtrasLife is how old TMDB's facts of a title may be before they are read
 // again behind the answer.
 const titleExtrasLife = 7 * 24 * time.Hour
 
@@ -209,7 +200,7 @@ func (k keptExtras) whole() *tmdbExtras {
 	return &x
 }
 
-// keptFacts is what TMDB says about the library's titles, kept in the database.
+// keptFacts is what TMDB says about the library's titles and Discover's, kept in the database.
 func (s *Server) keptFacts() *keep.Answers[keptExtras] {
 	s.factsOnce.Do(func() {
 		s.facts = keep.New(s.store, "kept:facts:", titleExtrasLife, func(ctx context.Context, key string) (keptExtras, error) {
@@ -228,14 +219,19 @@ func (s *Server) keptFacts() *keep.Answers[keptExtras] {
 var errTMDBAway = errors.New("TMDB did not answer")
 
 func factsKey(movie bool, tmdbID int) string {
-	if movie {
-		return fmt.Sprintf("movie:%d", tmdbID)
-	}
-	return fmt.Sprintf("tv:%d", tmdbID)
+	return fmt.Sprintf("%s:%d", tmdbKind(movie), tmdbID)
 }
 
-// titleExtras is tmdbExtras for a library title: from the database once it was read. The
-// bool is false when it was not and wait does not ask for it.
+// tmdbKind is what TMDB calls a film and everything else.
+func tmdbKind(movie bool) string {
+	if movie {
+		return "movie"
+	}
+	return "tv"
+}
+
+// titleExtras is TMDB's facts of a title, from the database once they were read. The bool
+// is false when they were not and wait does not ask for them.
 func (s *Server) titleExtras(ctx context.Context, movie bool, tmdbID int, wait bool) (*tmdbExtras, bool) {
 	if !wait {
 		k, ok := s.keptFacts().AtHand(ctx, factsKey(movie, tmdbID))
@@ -246,38 +242,6 @@ func (s *Server) titleExtras(ctx context.Context, movie bool, tmdbID int, wait b
 		return nil, true
 	}
 	return k.whole(), true
-}
-
-func (s *Server) tmdbExtras(ctx context.Context, movie bool, tmdbID int) *tmdbExtras {
-	kind := "tv"
-	if movie {
-		kind = "movie"
-	}
-	key := fmt.Sprintf("%s:%d", kind, tmdbID)
-	detailsMu.Lock()
-	if c, ok := detailsCache[key]; ok && time.Since(c.at) < 10*time.Minute {
-		detailsMu.Unlock()
-		return c.v
-	}
-	detailsMu.Unlock()
-	x := readTMDBExtras(ctx, s.meta.TMDB(), movie, tmdbID)
-	if x == nil {
-		return nil
-	}
-	detailsMu.Lock()
-	detailsCache[key] = struct {
-		at time.Time
-		v  *tmdbExtras
-	}{time.Now(), x}
-	if len(detailsCache) > 300 {
-		for k, c := range detailsCache {
-			if time.Since(c.at) > 10*time.Minute {
-				delete(detailsCache, k)
-			}
-		}
-	}
-	detailsMu.Unlock()
-	return x
 }
 
 // readTMDBExtras asks TMDB about a title for its details page (nil when it does not answer).

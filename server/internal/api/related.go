@@ -36,10 +36,19 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "item not found")
 		return
 	}
-	rels, err := s.store.RelationsFor(ctx, it.ID)
+	out, err := s.relatedOf(ctx, it)
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	writeJSON(w, 200, map[string]any{"related": out, "partOf": s.partOf(ctx, it)})
+}
+
+// relatedOf is the provider's linked titles, with the library's own where it has them.
+func (s *Server) relatedOf(ctx context.Context, it *model.Item) ([]relatedEntry, error) {
+	rels, err := s.store.RelationsFor(ctx, it.ID)
+	if err != nil {
+		return nil, err
 	}
 	byProvider := map[string][]string{}
 	for _, rl := range rels {
@@ -49,8 +58,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 	for p, ids := range byProvider {
 		m, err := s.store.ItemsByProviderIDs(ctx, p, ids)
 		if err != nil {
-			serverError(w, r, err)
-			return
+			return nil, err
 		}
 		for k, v := range m {
 			resolved[k] = v
@@ -79,8 +87,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 			n++
 		}
 	}
-
-	writeJSON(w, 200, map[string]any{"related": out, "partOf": s.partOf(ctx, it)})
+	return out, nil
 }
 
 // partOf is the library's series that link to this title (a film's own franchise).

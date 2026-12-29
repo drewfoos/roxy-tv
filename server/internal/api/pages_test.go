@@ -29,14 +29,17 @@ import (
 // extra and another film TMDB recommends with it, over a TMDB that counts what it is asked.
 type filmWorld struct {
 	*Server
-	t      *testing.T
-	st     *store.Store
-	lib    *model.Library
-	router chi.Router
-	mu     sync.Mutex
-	asked  []string // of TMDB, by path
-	casts  int      // of AniList
-	away   bool
+	t       *testing.T
+	st      *store.Store
+	lib     *model.Library
+	router  chi.Router
+	mu      sync.Mutex
+	asked   []string // of TMDB, by path
+	casts   int      // of AniList
+	stories int      // of AniList: how a series goes on
+	away    bool
+	front   string            // Discover's front page, where it is another one
+	hold    func(path string) // before TMDB answers
 }
 
 func newFilmWorld(t *testing.T) *filmWorld {
@@ -53,15 +56,31 @@ func newFilmWorld(t *testing.T) *filmWorld {
 	tmdb := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		w.asked = append(w.asked, r.URL.Path)
-		away := w.away
+		away, front, hold := w.away, w.front, w.hold
 		w.mu.Unlock()
+		if hold != nil {
+			hold(r.URL.Path)
+		}
 		switch {
 		case away:
 			rw.WriteHeader(503)
+		case strings.HasPrefix(r.URL.Path, "/tv/9/"):
+			fmt.Fprint(rw, `{"results":[{"id":50,"name":"Alike","poster_path":"/a.jpg"}]}`)
 		case strings.HasSuffix(r.URL.Path, "/recommendations"):
 			fmt.Fprint(rw, `{"results":[{"id":604,"title":"Second","poster_path":"/s.jpg"},{"id":700,"title":"Elsewhere","poster_path":"/e.jpg"}]}`)
 		case strings.HasPrefix(r.URL.Path, "/genre/"):
 			fmt.Fprint(rw, `{"genres":[]}`)
+		case r.URL.Path == "/trending/all/week" && front != "":
+			fmt.Fprint(rw, front)
+		case r.URL.Path == "/trending/all/week":
+			fmt.Fprint(rw, `{"results":[{"id":50,"media_type":"tv","name":"New Show","poster_path":"/n.jpg"},{"id":701,"media_type":"movie","title":"New Film","poster_path":"/f.jpg"}]}`)
+		case strings.HasPrefix(r.URL.Path, "/discover/") || strings.HasSuffix(r.URL.Path, "/popular") || strings.HasSuffix(r.URL.Path, "/upcoming"):
+			fmt.Fprint(rw, `{"results":[]}`)
+		case strings.HasPrefix(r.URL.Path, "/tv/"):
+			id := strings.TrimPrefix(r.URL.Path, "/tv/")
+			fmt.Fprintf(rw, `{"id":%s,"name":"Show %s","tagline":"A line.","genres":[{"id":16}],"origin_country":["JP"],"original_language":"ja","number_of_seasons":2,
+				"seasons":[{"season_number":1,"name":"Season 1","episode_count":2,"air_date":"2020-01-01"},{"season_number":2,"name":"Season 2","episode_count":3,"air_date":"2021-01-01"}],
+				"episode_groups":{"results":[]},"aggregate_credits":{"cast":[{"id":3,"name":"Lead","roles":[{"character":"Hero","episode_count":5}]}]}}`, id, id)
 		case strings.HasPrefix(r.URL.Path, "/movie/"):
 			fmt.Fprint(rw, `{"title":"Film","tagline":"One line.","credits":{"cast":[{"id":1,"name":"Lead","character":"Hero"}],"crew":[{"name":"Dee","job":"Director","department":"Directing"}]}}`)
 		default:
@@ -71,7 +90,7 @@ func newFilmWorld(t *testing.T) *filmWorld {
 	t.Cleanup(tmdb.Close)
 	cfg := &config.Config{DataDir: data}
 	client := metadata.NewTMDBAt("k", tmdb.URL)
-	w.Server = &Server{store: st, cfg: cfg, meta: metadata.NewWith(st, cfg, client), discover: discover.New(st, cfg, client)}
+	w.Server = w.server(cfg, client)
 	w.lib = &model.Library{Name: "Movies", Kind: model.KindMovies, Root: t.TempDir()}
 	if err := st.CreateLibrary(ctx, w.lib); err != nil {
 		t.Fatal(err)
@@ -87,13 +106,36 @@ func newFilmWorld(t *testing.T) *filmWorld {
 	w.router.Get("/v1/items/{id}/extras", w.itemExtras)
 	w.router.Get("/v1/items/{id}/details", w.itemDetails)
 	w.router.Get("/v1/items/{id}/images/{type}", w.getItemImage)
+	w.router.Get("/v1/items", w.listItems)
+	w.router.Get("/v1/items/{id}/sections", w.seriesSections)
+	w.router.Get("/v1/items/{id}/next", w.itemNext)
+	w.router.Get("/v1/discover/tv/{tmdbId}/films", w.discoverFilms)
+	w.router.Get("/v1/discover/{type}/{tmdbId}", w.discoverDetail)
+	w.router.Get("/v1/discover/{type}/{tmdbId}/details", w.discoverMoreDetails)
+	w.router.Get("/v1/discover/{type}/{tmdbId}/page", w.discoverPage)
 	return w
+}
+
+// server is a server over the world's database that asks client about titles, and nobody
+// at all how an anime's story goes on (AniList: no series here has a film).
+func (w *filmWorld) server(cfg *config.Config, client *metadata.TMDB) *Server {
+	s := &Server{store: w.st, cfg: cfg, meta: metadata.NewWith(w.st, cfg, client), discover: discover.New(w.st, cfg, client)}
+	s.discover.StoriesFrom(func(context.Context, int, string, int) (*metadata.StoryGraph, error) {
+		w.mu.Lock()
+		w.stories++
+		w.mu.Unlock()
+		return &metadata.StoryGraph{}, nil
+	})
+	return s
 }
 
 func (w *filmWorld) put(it *model.Item, tmdb string) {
 	w.t.Helper()
 	it.GUID, it.LibraryID = "g-"+it.ID, w.lib.ID
-	it.ProviderIDs = map[string]string{"tmdb": tmdb}
+	it.ProviderIDs = map[string]string{}
+	if tmdb != "" {
+		it.ProviderIDs["tmdb"] = tmdb
+	}
 	if err := w.st.UpsertItem(context.Background(), it); err != nil {
 		w.t.Fatal(err)
 	}
@@ -151,7 +193,9 @@ func TestAFilmsPageIsOneAnswer(t *testing.T) {
 	if w.questions() != n {
 		t.Fatal("the page asked TMDB")
 	}
-	for path, want := range map[string]int{"/v1/items/show/page": 404, "/v1/items/nothing/page": 404} {
+	show := "show"
+	w.put(&model.Item{ID: "season", Type: model.TypeSeason, Title: "Season 1", ParentID: &show}, "")
+	for path, want := range map[string]int{"/v1/items/season/page": 404, "/v1/items/nothing/page": 404} {
 		if code, _ := w.get(path); code != want {
 			t.Fatalf("%s answered %d", path, code)
 		}
@@ -165,7 +209,7 @@ func TestAFilmsFactsOutliveTheServer(t *testing.T) {
 	w.get("/v1/items/film/similar")
 	_, before := w.get("/v1/items/film/details")
 	client := metadata.NewTMDBAt("k", "http://127.0.0.1:1")
-	next := &Server{store: w.st, cfg: w.cfg, meta: metadata.NewWith(w.st, w.cfg, client), discover: discover.New(w.st, w.cfg, client)}
+	next := w.server(w.cfg, client)
 	w.router = chi.NewRouter()
 	w.router.Get("/v1/items/{id}/page", next.itemPage)
 	w.router.Get("/v1/items/{id}/details", next.itemDetails)
@@ -178,51 +222,72 @@ func TestAFilmsFactsOutliveTheServer(t *testing.T) {
 	}
 }
 
-// The films are read before anybody opens one, a film TMDB did not answer for again
-// later, and what is kept of a title goes with it.
-func TestFilmsAreMadeReadyAheadOfTheirPages(t *testing.T) {
+// The library's titles and Discover's front page are read before anybody opens one, a title
+// TMDB did not answer for again later, and what is kept of a title goes with it.
+func TestTitlesAreMadeReadyAheadOfTheirPages(t *testing.T) {
 	ctx := context.Background()
 	w := newFilmWorld(t)
-	st := &filmsReady{good: map[string]time.Time{}, logos: map[string]bool{}}
+	st := &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}
 	w.away = true
-	w.makeFilmsReady(ctx, st, 0)
+	w.makePagesReady(ctx, st, 0)
 	if _, page := w.get("/v1/items/film/page"); string(page["details"]) != "null" {
 		t.Fatalf("TMDB is away, and the page has %s", page["details"])
+	}
+	for key, until := range st.good {
+		if time.Until(until) > pagesReadyRetry {
+			t.Fatalf("%s failed, and is let be until %s", key, until)
+		}
+	}
+	if len(st.good) < 3 {
+		t.Fatalf("tried only %v", st.good)
 	}
 	w.mu.Lock()
 	w.away, w.asked = false, nil
 	w.mu.Unlock()
-	w.makeFilmsReady(ctx, st, 0)
-	if n := w.questions(); n != 0 {
-		t.Fatalf("asked %d times again at once", n)
-	}
-	st.good = map[string]time.Time{}
-	w.makeFilmsReady(ctx, st, 0)
-	n := w.questions()
-	for _, id := range []string{"film", "second"} {
-		if _, page := w.get("/v1/items/" + id + "/page"); string(page["details"]) == "null" || string(page["similar"]) == "null" {
-			t.Fatalf("%s is not ready: %s %s", id, page["details"], page["similar"])
+	w.makePagesReady(ctx, st, 0)
+	w.mu.Lock()
+	for _, p := range w.asked { // (the front page is, it has no titles yet)
+		if strings.HasPrefix(p, "/movie/60") || strings.HasPrefix(p, "/tv/9") {
+			t.Fatalf("asked for %s again at once", p)
 		}
 	}
-	w.mu.Lock()
-	series := slices.ContainsFunc(w.asked, func(p string) bool { return strings.Contains(p, "/9") })
 	w.mu.Unlock()
-	if w.questions() != n || series {
-		t.Fatalf("asked by the pages: %d, about the series: %v", w.questions()-n, series)
+	st.good = map[string]time.Time{}
+	w.makePagesReady(ctx, st, 0)
+	n := w.questions()
+	for path, parts := range map[string][]string{
+		"/v1/items/film/page": {"details", "similar"}, "/v1/items/second/page": {"details", "similar"},
+		"/v1/items/show/page":         {"details", "similar", "discover"},
+		"/v1/discover/movie/701/page": {"title", "films", "details"},
+	} {
+		_, page := w.get(path)
+		for _, part := range parts {
+			if v := string(page[part]); v == "null" || v == "" {
+				t.Fatalf("%s is not ready: its %s is %q", path, part, v)
+			}
+		}
 	}
-	w.makeFilmsReady(ctx, st, 0)
 	if w.questions() != n {
-		t.Fatal("asked again about films that are ready")
+		t.Fatalf("the pages asked %d times", w.questions()-n)
+	}
+	w.makePagesReady(ctx, st, 0)
+	if w.questions() != n {
+		t.Fatal("asked again about titles that are ready")
 	}
 
 	if err := w.st.DeleteItem(ctx, "second"); err != nil {
 		t.Fatal(err)
 	}
 	st.swept = time.Time{}
-	w.makeFilmsReady(ctx, st, 0)
-	for prefix, want := range map[string]string{"kept:facts:": "kept:facts:movie:603", "kept:similar:": "kept:similar:movie:603"} {
-		if keys, err := w.st.SettingKeys(ctx, prefix); err != nil || len(keys) != 1 || keys[0] != want {
-			t.Fatalf("kept under %s: %v (%v)", prefix, keys, err)
+	w.makePagesReady(ctx, st, 0)
+	for prefix, want := range map[string]string{"kept:facts:": "movie:603 movie:701 tv:50 tv:9", "kept:similar:": "movie:603 tv:9", "kept:title:": "movie:701 tv:50 tv:9"} {
+		keys, err := w.st.SettingKeys(ctx, prefix)
+		for i := range keys {
+			keys[i] = strings.TrimPrefix(keys[i], prefix)
+		}
+		slices.Sort(keys)
+		if err != nil || strings.Join(keys, " ") != want {
+			t.Fatalf("kept under %s: %v (%v), want %s", prefix, keys, err, want)
 		}
 	}
 }
@@ -233,10 +298,12 @@ func TestAnAnimeFilmsCastIsMadeReadyToo(t *testing.T) {
 	w := newFilmWorld(t)
 	w.voice = &voiceCasts{
 		wait: 5 * time.Second,
-		read: func(context.Context, int, string, int, bool) (*metadata.VoiceCast, error) {
+		read: func(_ context.Context, _ int, title string, _ int, _ bool) (*metadata.VoiceCast, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			w.casts++
+			if title == "Film" { // (Discover's front page has an anime of its own)
+				w.casts++
+			}
 			return bunnyCast(), nil
 		},
 		person: func(context.Context, string) (int, error) { return 0, nil },
@@ -249,13 +316,57 @@ func TestAnAnimeFilmsCastIsMadeReadyToo(t *testing.T) {
 	if _, page := w.get("/v1/items/film/page"); string(page["details"]) != "null" {
 		t.Fatalf("the casts were not read, and the page has %s", page["details"])
 	}
-	st := &filmsReady{good: map[string]time.Time{}, logos: map[string]bool{}}
-	w.makeFilmsReady(ctx, st, 0)
+	st := &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}
+	w.makePagesReady(ctx, st, 0)
 	if _, page := w.get("/v1/items/film/page"); !strings.Contains(string(page["details"]), "Stephen Fu") {
 		t.Fatalf("no casts: %s", page["details"])
 	}
 	if w.casts != 1 {
 		t.Fatalf("AniList was asked %d times", w.casts)
+	}
+}
+
+// An anime far along its row on Discover is ready too, after the pages opened most: AniList
+// answers thirty questions a minute. (It was left out, and its page waited three seconds.)
+func TestAnAnimeFarAlongItsRowIsReadyInItsTurn(t *testing.T) {
+	ctx := context.Background()
+	w := newFilmWorld(t)
+	var row []string
+	for i := 1; i <= 14; i++ {
+		row = append(row, fmt.Sprintf(`{"id":%d,"media_type":"tv","name":"Show %d","poster_path":"/n.jpg"}`, 100+i, 100+i))
+	}
+	w.front = `{"results":[` + strings.Join(row, ",") + `]}`
+	var order []string
+	w.voice = &voiceCasts{
+		wait: 5 * time.Second,
+		read: func(_ context.Context, _ int, title string, _ int, _ bool) (*metadata.VoiceCast, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if len(title) == len("Show 101") {
+				order = append(order, title)
+				// (Its facts are kept when its page is ready; the title itself is read with the rows.)
+				if have, _ := w.st.GetSetting(ctx, "kept:facts:tv:114", new(json.RawMessage)); title > "Show 110" && !have {
+					t.Errorf("%s was asked about while the page of another was not ready", title)
+				}
+			}
+			return bunnyCast(), nil
+		},
+		person: func(context.Context, string) (int, error) { return 0, nil },
+	}
+	st := &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}
+	w.makePagesReady(ctx, st, 0)
+	if len(order) != 14 || !slices.IsSorted(order) {
+		t.Fatalf("AniList was asked about %v", order)
+	}
+	for _, id := range []int{101, 111, 114} {
+		_, page := w.get(fmt.Sprintf("/v1/discover/tv/%d/page", id))
+		if !strings.Contains(string(page["details"]), "Stephen Fu") || string(page["films"]) == "null" {
+			t.Fatalf("title %d: details %s, films %s", id, page["details"], page["films"])
+		}
+	}
+	w.makePagesReady(ctx, st, 0)
+	if len(order) != 14 || w.stories != 14 {
+		t.Fatalf("asked again about titles that are ready: %d casts, %d stories", len(order), w.stories)
 	}
 }
 
@@ -279,7 +390,7 @@ func TestAnAnimeLibrarysFilmWithoutAnAniListIDHasItsCastToo(t *testing.T) {
 				t.Fatal(err)
 			}
 			if by == "the pass" {
-				w.makeFilmsReady(ctx, &filmsReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
+				w.makePagesReady(ctx, &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
 			} else if _, d := w.get("/v1/items/film/details"); !strings.Contains(string(d["casts"]), "Stephen Fu") {
 				t.Fatalf("no casts in the details: %s", d["casts"])
 			}
@@ -298,10 +409,12 @@ func TestACastThatFailedIsAskedForBehindThePage(t *testing.T) {
 	away, reads := true, make(chan bool, 8)
 	w.voice = &voiceCasts{
 		wait: 5 * time.Second,
-		read: func(context.Context, int, string, int, bool) (*metadata.VoiceCast, error) {
+		read: func(_ context.Context, _ int, title string, _ int, _ bool) (*metadata.VoiceCast, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			reads <- true
+			if title == "Film" { // (Discover's front page has an anime of its own)
+				reads <- true
+			}
 			if away {
 				return nil, errors.New("AniList is away")
 			}
@@ -312,7 +425,7 @@ func TestACastThatFailedIsAskedForBehindThePage(t *testing.T) {
 	if err := w.st.SetProviderIDs(ctx, "film", map[string]string{"tmdb": "603", "anilist": "7"}); err != nil {
 		t.Fatal(err)
 	}
-	w.makeFilmsReady(ctx, &filmsReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
+	w.makePagesReady(ctx, &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}, 0)
 	details := func() string {
 		_, page := w.get("/v1/items/film/page")
 		return string(page["details"])
@@ -339,9 +452,9 @@ func TestACastThatFailedIsAskedForBehindThePage(t *testing.T) {
 	}
 }
 
-// The films' pictures are made at the sizes their pages ask for, before they are asked:
+// The titles' pictures are made at the sizes their pages ask for, before they are asked:
 // the first copy of a banner took a third of a second.
-func TestFilmPicturesAreMadeAtTheSizesAskedFor(t *testing.T) {
+func TestTitlePicturesAreMadeAtTheSizesAskedFor(t *testing.T) {
 	ctx := context.Background()
 	w := newFilmWorld(t)
 	itemPictures = newCoverResizer(2)
@@ -390,13 +503,13 @@ func TestFilmPicturesAreMadeAtTheSizesAskedFor(t *testing.T) {
 	if !there(first, "backdrop.w1600.jpg") || !there(first, "logo.w320.png") {
 		t.Fatal("the film's own copies are not those asked for (a square logo is as wide as its box is tall)")
 	}
-	st := &filmsReady{good: map[string]time.Time{}, logos: map[string]bool{}}
-	w.makeFilmsReady(ctx, st, 0)
+	st := &pagesReady{good: map[string]time.Time{}, logos: map[string]bool{}}
+	w.makePagesReady(ctx, st, 0)
 	if !there(second, "backdrop.w1600.jpg") || !there(second, "logo.w480.png") {
 		t.Fatal("the other film's pictures were not made")
 	}
-	if there(second, "backdrop.w320.jpg") || there(show, "backdrop.w1600.jpg") {
-		t.Fatal("made a size no page asks for, or a series'")
+	if there(second, "backdrop.w320.jpg") || !there(show, "backdrop.w1600.jpg") {
+		t.Fatal("made a size no page asks for, or not a series' too")
 	}
 
 	// Another start of the server knows the sizes.

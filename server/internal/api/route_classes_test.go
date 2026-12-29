@@ -166,6 +166,7 @@ GET    /v1/discover/tv/{tmdbId}/films          user
 GET    /v1/discover/tv/{tmdbId}/season/{n}     user
 GET    /v1/discover/{type}/{tmdbId}/details    user
 GET    /v1/discover/{type}/{tmdbId}/images/hero user
+GET    /v1/discover/{type}/{tmdbId}/page       user
 GET    /v1/discover/{type}/{tmdbId}            user
 GET    /v1/discover                            user
 GET    /v1/home                                user

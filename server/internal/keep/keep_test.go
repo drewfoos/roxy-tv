@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -31,6 +32,24 @@ func (m *memory) SetSetting(_ context.Context, key string, v any) error {
 	defer m.mu.Unlock()
 	m.rows[key] = b
 	return err
+}
+
+func (m *memory) DeleteSetting(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.rows, key)
+	return nil
+}
+
+func (m *memory) SettingKeys(_ context.Context, prefix string) (keys []string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k := range m.rows {
+		if strings.HasPrefix(k, prefix) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, nil
 }
 
 func (m *memory) age(t *testing.T, key string, by time.Duration) {
@@ -217,5 +236,67 @@ func TestAReadingThatPanics(t *testing.T) {
 	}
 	if _, ok := a.AtHand(ctx, "x"); ok {
 		t.Fatal("nothing was read, and something is kept")
+	}
+}
+
+// What is decided by an answer takes none past its life: it waits, and says so when the
+// provider is away. What is only shown has the old one all the while.
+func TestAFreshAnswerIsWaitedForPastItsLife(t *testing.T) {
+	ctx := context.Background()
+	p := &provider{}
+	m, a := world(p)
+	if v, _, err := a.Fresh(ctx, "x"); err != nil || v != "x 1" {
+		t.Fatalf("the first: %q, %v", v, err)
+	}
+	m.age(t, "k:x", 30*time.Minute)
+	if v, at, err := a.Fresh(ctx, "x"); err != nil || v != "x 1" || time.Since(at) < 29*time.Minute {
+		t.Fatalf("within its life: %q read at %v, %v", v, at, err)
+	}
+	m.age(t, "k:x", time.Hour)
+	p.err = errors.New("away")
+	if v, _, err := a.Fresh(ctx, "x"); err == nil {
+		t.Fatalf("past its life with the provider away: %q", v)
+	}
+	if v, _, ok := a.Since(ctx, "x"); !ok || v != "x 1" {
+		t.Fatalf("to be shown: %q, %v", v, ok)
+	}
+	settled(t, a)
+	p.err = nil
+	n := p.asked.Load()
+	if v, at, err := a.Fresh(ctx, "x"); err != nil || v == "x 1" || p.asked.Load() != n+1 || time.Since(at) > time.Minute {
+		t.Fatalf("past its life: %q read at %v, %v", v, at, err)
+	}
+}
+
+// Another age than the life, for what nobody looks at; a reading begun and not waited for;
+// and the answers nobody wants any more go.
+func TestAnswersAheadAndSwept(t *testing.T) {
+	ctx := context.Background()
+	p := &provider{}
+	m, a := world(p)
+	for _, key := range []string{"x", "y"} {
+		a.Ahead(ctx, key)
+		settled(t, a)
+		a.Ahead(ctx, key)
+		settled(t, a)
+	}
+	if n := p.asked.Load(); n != 2 {
+		t.Fatalf("asked %d times about two", n)
+	}
+	m.age(t, "k:x", 2*time.Hour)
+	if until, err := a.RenewAfter(ctx, "x", 3*time.Hour); err != nil || p.asked.Load() != 2 || time.Until(until) > time.Hour+time.Minute {
+		t.Fatalf("good until %v (%v), asked %d times", until, err, p.asked.Load())
+	}
+	if _, err := a.RenewAfter(ctx, "x", time.Hour); err != nil || p.asked.Load() != 3 {
+		t.Fatalf("an old one: %v, asked %d times", err, p.asked.Load())
+	}
+	if err := a.Sweep(ctx, func(key string) bool { return key == "y" }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := a.AtHand(ctx, "x"); ok {
+		t.Error("x is still there")
+	}
+	if _, ok := a.AtHand(ctx, "y"); !ok {
+		t.Error("y went too")
 	}
 }

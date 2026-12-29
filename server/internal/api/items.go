@@ -95,18 +95,31 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	items, total, err := s.store.ListItems(r.Context(), q)
+	items, total, err := s.itemList(r.Context(), q, r.URL.Query().Get("include") == "sources")
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
+	// version: items' change counter (store.ItemsVersion); a client reading pages starts
+	// over when it differs between them. It covers the list itself (which items, in which
+	// order: items rows), not what each item carries besides (sources, availability, the
+	// caller's user data, audio languages): no snapshot of the whole response.
+	writeJSON(w, 200, map[string]any{"items": items, "total": total, "version": version})
+}
+
+// itemList is the items q asks for as every list of them is sent: with what the caller
+// watched, what can play, the languages, and with sources the files. total: how many there
+// are in all.
+func (s *Server) itemList(ctx context.Context, q store.ItemQuery, sources bool) (items []model.Item, total int, err error) {
+	if items, total, err = s.store.ListItems(ctx, q); err != nil {
+		return nil, 0, err
+	}
 	if items == nil {
 		items = []model.Item{}
 	}
-	if r.URL.Query().Get("include") == "sources" {
-		if err := s.attachSources(r.Context(), items); err != nil {
-			serverError(w, r, err)
-			return
+	if sources {
+		if err := s.attachSources(ctx, items); err != nil {
+			return nil, 0, err
 		}
 	}
 	sortTitles(items)
@@ -120,16 +133,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 			return strings.Compare(a.SortTitle, b.SortTitle)
 		})
 	}
-	s.fillSeriesRefs(r.Context(), items)
-	s.fillWatchOrder(r.Context(), items)
+	s.fillSeriesRefs(ctx, items)
+	s.fillWatchOrder(ctx, items)
 	fillAvailability(items)
-	s.attachUserData(r.Context(), items)
-	s.fillAudioLanguages(r.Context(), items)
-	// version: items' change counter (store.ItemsVersion); a client reading pages starts
-	// over when it differs between them. It covers the list itself (which items, in which
-	// order: items rows), not what each item carries besides (sources, availability, the
-	// caller's user data, audio languages): no snapshot of the whole response.
-	writeJSON(w, 200, map[string]any{"items": items, "total": total, "version": version})
+	s.attachUserData(ctx, items)
+	s.fillAudioLanguages(ctx, items)
+	return items, total, nil
 }
 
 // sortTitles gives each item of a list the key titles are ordered by as its sortTitle:

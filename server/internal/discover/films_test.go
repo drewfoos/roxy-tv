@@ -670,7 +670,7 @@ func TestFilmAnnouncedAfterTheRequest(t *testing.T) {
 	w.graph = g
 	w.tv = strings.Replace(bunnyTV, `"episode_count":13}],`, `"episode_count":13},{"season_number":3,"air_date":"2027-10-02","episode_count":13}],`, 1)
 	w.mu.Unlock()
-	w.s.details = newTTLCache[*Detail](10*time.Minute, 500)
+	w.s.forget(ctx, "tv:100") // (its facts are read again after some hours)
 	w.aDayLater()
 	w.s.AcquireStoryFilms(ctx)
 	w.wantAdded("after a third season was announced", dreamingGirl, sisterOut, knapsackKid)

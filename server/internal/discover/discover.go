@@ -86,6 +86,9 @@ type Detail struct {
 	// SeasonLayout says where Seasons came from: "tmdb", or "episodeGroup" when TMDB's
 	// "Seasons" grouping (TVDB's numbering, what Sonarr uses) replaced its merged season.
 	SeasonLayout string `json:"seasonLayout,omitempty"`
+	// Stale: TMDB's part is older than it is taken for decisions and is being read again
+	// behind this answer (DetailAtHand); GET /v1/discover/{type}/{tmdbId} waits for it.
+	Stale bool `json:"stale,omitempty"`
 	// lastAir is the date of the newest episode aired (series), for films.go.
 	lastAir string
 	// groupEpisodes holds each season's episodes when the layout is an episode group.
@@ -141,6 +144,7 @@ type Service struct {
 	browse     *ttlCache[*BrowseResult]
 	people     *ttlCache[*Person]
 	similar    *keep.Answers[[]Item]
+	titles     *keep.Answers[keptTitle] // (titles.go)
 
 	mu     sync.Mutex
 	genres map[string]map[int]string // "tv"/"movie" -> id -> name
@@ -194,7 +198,10 @@ func (c *ttlCache[T]) get(k string) (T, bool) {
 	return e.v, true
 }
 
-func (c *ttlCache[T]) put(k string, v T) {
+func (c *ttlCache[T]) put(k string, v T) { c.putOf(k, v, time.Now()) }
+
+// putOf is put for what was read at some moment before.
+func (c *ttlCache[T]) putOf(k string, v T, at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.data) >= c.max {
@@ -208,7 +215,7 @@ func (c *ttlCache[T]) put(k string, v T) {
 			}
 		}
 	}
-	c.data[k] = cacheEntry[T]{v: v, at: time.Now()}
+	c.data[k] = cacheEntry[T]{v: v, at: at}
 }
 
 func (c *ttlCache[T]) drop(k string) {
@@ -220,6 +227,7 @@ func (c *ttlCache[T]) drop(k string) {
 func New(st *store.Store, cfg *config.Config, tmdb *metadata.TMDB) *Service {
 	s := &Service{store: st, cfg: cfg, tmdb: tmdb, genres: map[string]map[int]string{}, details: newTTLCache[*Detail](detailsLife, 1000), search: newTTLCache[[]Item](5*time.Minute, 300), browse: newTTLCache[*BrowseResult](5*time.Minute, 300), people: newTTLCache[*Person](time.Hour, 300), episodes: newTTLCache[[]Episode](10*time.Minute, 500), radarrHas: newTTLCache[bool](2*time.Minute, 500), heroPicks: newTTLCache[string](heroPicksLife, heroPicksMax), heroes: newHeroPictures(), life: context.Background()}
 	s.similar = keep.New(st, "kept:similar:", similarLife, s.readSimilar)
+	s.titles = keep.New(st, "kept:title:", detailsLife, s.keepTitle)
 	s.storyGraph = metadata.NewAniList().StoryGraph
 	s.dl = tracker{status: map[string]*Download{}, progress: map[string]progressMark{}, kick: make(chan struct{}, 1), refresh: map[string]time.Time{}, stalled: map[string]time.Time{}}
 	s.loadArr(context.Background())
@@ -1034,85 +1042,77 @@ func (s *Service) Detail(ctx context.Context, kind string, tmdbID int) (*Detail,
 	return s.withLocalState(ctx, kind, tmdbID, base), nil
 }
 
-// detailBase is a title's TMDB facts, kept for detailsLife (shared: never changed).
-func (s *Service) detailBase(ctx context.Context, kind string, tmdbID int) (*Detail, error) {
-	if kind != "tv" && kind != "movie" {
-		return nil, errors.New("type must be tv or movie")
+// readTitle asks TMDB for a title page's facts.
+func (s *Service) readTitle(ctx context.Context, kind string, tmdbID int) (*Detail, error) {
+	var d tmdbDetail
+	extra := "external_ids,images,content_ratings,episode_groups"
+	if kind == "movie" {
+		extra = "external_ids,images,release_dates"
 	}
-	key := fmt.Sprintf("%s:%d", kind, tmdbID)
-	base, ok := s.details.get(key)
-	if !ok {
-		var d tmdbDetail
-		extra := "external_ids,images,content_ratings,episode_groups"
-		if kind == "movie" {
-			extra = "external_ids,images,release_dates"
+	q := url.Values{"append_to_response": {extra}, "include_image_language": {"en,null"}}
+	if err := s.tmdb.Get(ctx, fmt.Sprintf("/%s/%d", kind, tmdbID), q, &d); err != nil {
+		return nil, err
+	}
+	for _, g := range d.Genres {
+		d.GenreIDs = append(d.GenreIDs, g.ID)
+	}
+	item := s.toItem(ctx, d.tmdbListEntry, kind)
+	item.Backdrop = s.tmdb.ImageURL("w1280", d.BackdropPath)
+	item.Poster = s.tmdb.ImageURL("w500", d.PosterPath)
+	base := &Detail{Item: item, lastAir: d.LastAirDate, Tagline: d.Tagline, Status: d.Status, SeasonCount: d.NumSeasons, Episodes: d.NumEpisodes, RuntimeM: d.Runtime, OfficialRating: d.usRating()}
+	if d.Images != nil {
+		// Text-free art under the logo, like the library's banners.
+		if b := pickArt(d.Images.Backdrops, ""); b != "" {
+			base.Backdrop = s.tmdb.ImageURL("w1280", b)
 		}
-		q := url.Values{"append_to_response": {extra}, "include_image_language": {"en,null"}}
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/%s/%d", kind, tmdbID), q, &d); err != nil {
-			return nil, err
+		if l := pickArt(d.Images.Logos, "en"); l != "" {
+			base.Logo = s.tmdb.ImageURL("w500", l)
+		} else if l := pickArt(d.Images.Logos, ""); l != "" {
+			base.Logo = s.tmdb.ImageURL("w500", l)
 		}
-		for _, g := range d.Genres {
-			d.GenreIDs = append(d.GenreIDs, g.ID)
-		}
-		item := s.toItem(ctx, d.tmdbListEntry, kind)
-		item.Backdrop = s.tmdb.ImageURL("w1280", d.BackdropPath)
-		item.Poster = s.tmdb.ImageURL("w500", d.PosterPath)
-		base = &Detail{Item: item, lastAir: d.LastAirDate, Tagline: d.Tagline, Status: d.Status, SeasonCount: d.NumSeasons, Episodes: d.NumEpisodes, RuntimeM: d.Runtime, OfficialRating: d.usRating()}
-		if d.Images != nil {
-			// Text-free art under the logo, like the library's banners.
-			if b := pickArt(d.Images.Backdrops, ""); b != "" {
-				base.Backdrop = s.tmdb.ImageURL("w1280", b)
+		base.Hero = heroAddress(kind, tmdbID, s.pickHero(kind, tmdbID, d.Images.Posters))
+	}
+	if base.RuntimeM == 0 && len(d.EpisodeRunTime) > 0 {
+		base.RuntimeM = d.EpisodeRunTime[0]
+	}
+	for _, n := range d.Networks {
+		base.Networks = append(base.Networks, n.Name)
+	}
+	var specials *Season
+	for _, sn := range d.SeasonList {
+		season := Season{Number: sn.SeasonNumber, Name: sn.Name, Episodes: sn.EpisodeCount, AirDate: sn.AirDate, Poster: s.tmdb.ImageURL("w185", sn.PosterPath), Special: sn.SeasonNumber == 0}
+		if season.Special {
+			if sn.EpisodeCount > 0 {
+				specials = &season
 			}
-			if l := pickArt(d.Images.Logos, "en"); l != "" {
-				base.Logo = s.tmdb.ImageURL("w500", l)
-			} else if l := pickArt(d.Images.Logos, ""); l != "" {
-				base.Logo = s.tmdb.ImageURL("w500", l)
+			continue
+		}
+		base.Seasons = append(base.Seasons, season)
+	}
+	if specials != nil {
+		base.Seasons = append(base.Seasons, *specials) // last, like Jellyfin
+	}
+	if kind == "tv" {
+		base.SeasonLayout = "tmdb"
+		regular, regularEps := 0, 0
+		for _, sn := range base.Seasons {
+			if !sn.Special {
+				regular++
+				regularEps += sn.Episodes
 			}
-			base.Hero = heroAddress(kind, tmdbID, s.pickHero(kind, tmdbID, d.Images.Posters))
 		}
-		if base.RuntimeM == 0 && len(d.EpisodeRunTime) > 0 {
-			base.RuntimeM = d.EpisodeRunTime[0]
-		}
-		for _, n := range d.Networks {
-			base.Networks = append(base.Networks, n.Name)
-		}
-		var specials *Season
-		for _, sn := range d.SeasonList {
-			season := Season{Number: sn.SeasonNumber, Name: sn.Name, Episodes: sn.EpisodeCount, AirDate: sn.AirDate, Poster: s.tmdb.ImageURL("w185", sn.PosterPath), Special: sn.SeasonNumber == 0}
-			if season.Special {
-				if sn.EpisodeCount > 0 {
-					specials = &season
-				}
-				continue
-			}
-			base.Seasons = append(base.Seasons, season)
-		}
-		if specials != nil {
-			base.Seasons = append(base.Seasons, *specials) // last, like Jellyfin
-		}
-		if kind == "tv" {
-			base.SeasonLayout = "tmdb"
-			regular, regularEps := 0, 0
-			for _, sn := range base.Seasons {
+		if seasons, eps, ok := s.groupedSeasons(ctx, tmdbID, d.EpisodeGroups, regular, regularEps); ok {
+			base.Seasons, base.groupEpisodes, base.SeasonLayout = seasons, eps, "episodeGroup"
+			base.SeasonCount = 0
+			for _, sn := range seasons {
 				if !sn.Special {
-					regular++
-					regularEps += sn.Episodes
-				}
-			}
-			if seasons, eps, ok := s.groupedSeasons(ctx, tmdbID, d.EpisodeGroups, regular, regularEps); ok {
-				base.Seasons, base.groupEpisodes, base.SeasonLayout = seasons, eps, "episodeGroup"
-				base.SeasonCount = 0
-				for _, sn := range seasons {
-					if !sn.Special {
-						base.SeasonCount++
-					}
+					base.SeasonCount++
 				}
 			}
 		}
-		if d.ExternalIDs != nil {
-			base.TVDBID, base.IMDBID = d.ExternalIDs.TvdbID, d.ExternalIDs.ImdbID
-		}
-		s.details.put(key, base)
+	}
+	if d.ExternalIDs != nil {
+		base.TVDBID, base.IMDBID = d.ExternalIDs.TvdbID, d.ExternalIDs.ImdbID
 	}
 	return base, nil
 }

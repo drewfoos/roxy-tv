@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strconv"
@@ -30,6 +31,16 @@ func (s *Server) seriesSections(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	out, err := s.sectionsOf(ctx, series, seasons, eps)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"sections": out})
+}
+
+// sectionsOf is a series' season list, from its seasons and all their episodes.
+func (s *Server) sectionsOf(ctx context.Context, series *model.Item, seasons, eps []model.Item) ([]seasonlist.Section, error) {
 	byParent := map[string][]model.Item{}
 	for _, e := range eps {
 		if e.ParentID != nil {
@@ -75,10 +86,9 @@ func (s *Server) seriesSections(w http.ResponseWriter, r *http.Request) {
 		}
 		ins = append(ins, in)
 	}
-	movies, err := s.relatedFilms(r, series)
+	movies, err := s.relatedFilms(ctx, series)
 	if err != nil {
-		serverError(w, r, err)
-		return
+		return nil, err
 	}
 	if len(films) > 0 {
 		fillAvailability(films)
@@ -97,13 +107,12 @@ func (s *Server) seriesSections(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []seasonlist.Section{}
 	}
-	writeJSON(w, 200, map[string]any{"sections": out})
+	return out, nil
 }
 
 // relatedFilms are the franchise's films the library holds (the provider's relations
 // resolved against it), with their release dates.
-func (s *Server) relatedFilms(r *http.Request, series *model.Item) ([]seasonlist.Movie, error) {
-	ctx := r.Context()
+func (s *Server) relatedFilms(ctx context.Context, series *model.Item) ([]seasonlist.Movie, error) {
 	rels, err := s.store.RelationsFor(ctx, series.ID)
 	if err != nil {
 		return nil, err
