@@ -112,4 +112,13 @@ class TvMusicReturnTest {
         repeat(7) { press(listOf(Key.DirectionDown)) }
         openedAndLeft()
     }
+
+    // With rows below the one it is on: a grid that ends at that tile cannot stand where it stood.
+    @Test fun andUpAgainFromFurtherDown() {
+        openMusic()
+        press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight))
+        repeat(9) { press(listOf(Key.DirectionDown)) }
+        repeat(3) { press(listOf(Key.DirectionUp)) }
+        openedAndLeft()
+    }
 }

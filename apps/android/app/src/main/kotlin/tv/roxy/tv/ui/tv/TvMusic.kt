@@ -555,7 +555,7 @@ internal fun TvMusicLibraryBody(
     val shelfList = rememberLazyListState()
     val grid = rememberLazyGridState()
     val foundGrid = rememberLazyGridState()
-    val lastTile = remember { arrayOf(memory.key?.takeIf { it.startsWith("tiles/") }) }
+    val lastTile = remember { arrayOfNulls<String>(1) }
     val lastFound = remember { arrayOf(memory.key?.takeIf { it.startsWith("found/") && it != "found/field" }) }
     // Which shelf the grid shows: kept with the page, so the shelf come back to (from an album, from what plays) is where it was left.
     val gridShows = rememberSaveable { mutableStateOf<String?>(selected) }

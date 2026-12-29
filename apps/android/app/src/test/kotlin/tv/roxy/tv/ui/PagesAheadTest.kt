@@ -106,6 +106,16 @@ class PagesAheadTest {
         assertEquals("and its pictures are made ready", listOf("banner/m1", "poster/m1"), memory.toList())
     }
 
+    // The remote rests on a card and the finger, or OK, comes to the same one: the guess is that page already.
+    @Test fun theSamePageGuessedTwiceIsReadOnce() {
+        slow = 400
+        onMain { ahead.touch(ref("m1")) }
+        waitFor("the page is asked for") { asked("m1") == 1 }
+        onMain { ahead.touch(ref("m1")) }
+        assertEquals("Film m1", open("m1")?.item?.title)
+        assertEquals("given up for itself, and asked for again", 1, asked("m1"))
+    }
+
     @Test fun aRemoteOnItsWayThroughARowReadsNothing() {
         for (i in 1..6) { onMain { ahead.rest(ref("m$i")) }; Thread.sleep(30) }
         onMain { ahead.rest(pages.of(Item(id = "e1", type = "episode", title = "An episode"))) }

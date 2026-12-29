@@ -233,6 +233,7 @@ class TvSkipNextTest {
         assertTrue(s.until(120_000) { s.lib.getPropertyBoolean("eof-reached") == true })
         s.pass(1_000)
         assertTrue("the card stays", s.shows("next-card") && !s.gone)
+        assertTrue("nothing goes on by itself: it stands, and is said to", s.session.ui.paused)
         s.key(KeyEvent.KEYCODE_BACK); s.pass(500)
         assertTrue("nothing is left to see", s.gone)
     }
