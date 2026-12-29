@@ -55,6 +55,8 @@ type Source struct {
 	Refusal string
 	// Slow: how long a path that begins so takes to answer.
 	Slow map[string]time.Duration
+	// Held: a path that begins so is answered only once this is closed (or its caller has gone).
+	Held map[string]chan struct{}
 	// OnFetch is called (outside the lock) when a fetch is asked for, with its id and ref.
 	OnFetch func(id, ref, by string)
 
@@ -72,7 +74,7 @@ func New(t testing.TB) *Source {
 		Can:     []string{"similar", "resolve", "search", "artist", "album", "art", "fetch"},
 		Similar: map[string][]musicsource.Song{}, Resolved: map[string]*musicsource.Song{}, Found: map[string]*musicsource.Found{},
 		Artists: map[string]*musicsource.ArtistPage{}, Albums: map[string]*musicsource.AlbumPage{}, Pictures: map[string][]byte{},
-		Raw: map[string]string{}, Status: map[string]int{}, Slow: map[string]time.Duration{}, fetches: map[string]*musicsource.Fetch{},
+		Raw: map[string]string{}, Status: map[string]int{}, Slow: map[string]time.Duration{}, Held: map[string]chan struct{}{}, fetches: map[string]*musicsource.Fetch{},
 		Later: map[string]int{},
 	}
 	s.server = httptest.NewServer(http.HandlerFunc(s.serve))
@@ -149,6 +151,12 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request) {
 			slow = d
 		}
 	}
+	var held chan struct{}
+	for prefix, c := range s.Held {
+		if strings.HasPrefix(path, prefix) {
+			held = c
+		}
+	}
 	status := 0
 	for prefix, code := range s.Status {
 		if strings.HasPrefix(path, prefix) {
@@ -171,6 +179,13 @@ func (s *Source) serve(w http.ResponseWriter, r *http.Request) {
 	if slow > 0 {
 		select {
 		case <-time.After(slow):
+		case <-r.Context().Done():
+			return
+		}
+	}
+	if held != nil {
+		select {
+		case <-held:
 		case <-r.Context().Done():
 			return
 		}

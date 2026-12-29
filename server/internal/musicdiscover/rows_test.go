@@ -212,14 +212,38 @@ func TestRowsNeverWaitForTheSource(t *testing.T) {
 		w.played(w.song(title, "Artist "+title), 3-i, time.Hour)
 		w.src.Similar[title] = []musicsource.Song{sourcetest.Song("Like "+title, "Someone", 100)}
 	}
-	w.src.Slow["/v1/similar"] = 100 * time.Millisecond
-	began := time.Now()
-	page, err := w.d.Rows(w.ctx, w.scope)
-	if err != nil || !page.Making || len(page.Rows) != 0 {
-		t.Fatalf("the first answer = %+v, %v; want none yet, and Making", page, err)
+	// The source answers nothing until the rows were: whoever waits for it waits for good.
+	// (Held to 90 ms by the clock, this failed on a machine that was only busy.)
+	meanwhile := func(what string) *musicdiscover.Page {
+		t.Helper()
+		held := make(chan struct{})
+		w.src.Lock()
+		w.src.Held["/v1/similar"] = held
+		w.src.Unlock()
+		defer func() {
+			w.src.Lock()
+			delete(w.src.Held, "/v1/similar")
+			w.src.Unlock()
+			close(held)
+		}()
+		var page *musicdiscover.Page
+		var err error
+		done := make(chan struct{})
+		go func() { defer close(done); page, err = w.d.Rows(w.ctx, w.scope) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s waited for the source", what)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return page
 	}
-	if took := time.Since(began); took > 90*time.Millisecond {
-		t.Errorf("the first answer took %s: it waited for the source", took)
+	began := time.Now()
+	page := meanwhile("the first answer")
+	if !page.Making || len(page.Rows) != 0 {
+		t.Fatalf("the first answer = %+v; want none yet, and Making", page)
 	}
 	w.d.Wait()
 	first := time.Since(began)
@@ -247,15 +271,11 @@ func TestRowsNeverWaitForTheSource(t *testing.T) {
 	w.later(13 * time.Hour)
 	w.src.Lock()
 	w.src.Similar["One"] = []musicsource.Song{sourcetest.Song("Newer Like One", "Someone", 100)}
-	delete(w.src.Slow, "/v1/similar") // (so that what takes time below is the lane's gap alone)
 	w.src.Unlock()
 	began = time.Now()
-	page, _ = w.d.Rows(w.ctx, w.scope)
+	page = meanwhile("the answer with aged rows")
 	if !page.Making || keys(page) != "because because because" || strings.Contains(fmt.Sprint(page.Rows), "Newer Like One") {
 		t.Fatalf("aged rows: making %v, rows %q", page.Making, keys(page))
-	}
-	if took := time.Since(began); took > 90*time.Millisecond {
-		t.Errorf("the answer with aged rows took %s", took)
 	}
 	w.d.Wait()
 	if behind := time.Since(began); behind < 2*musicsource.BackgroundGap {
