@@ -145,7 +145,7 @@ fun PhoneServerAddresses(onBack: () -> Unit) {
 @Composable
 private fun AddressRow(label: String, address: String, onRemove: (() -> Unit)?) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(ShowsColors.cardHigh).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

@@ -1,7 +1,11 @@
 package tv.roxy.tv.ui.phone
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,10 +28,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import tv.roxy.tv.ui.components.ProgressBar
+import tv.roxy.tv.ui.phone.music.LocalMusicSeed
 import tv.roxy.tv.ui.phone.music.MusicLook
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.RoxyTheme
 import tv.roxy.tv.ui.theme.ShowsAccent
+import tv.roxy.tv.ui.theme.ShowsColors
+import tv.roxy.tv.ui.theme.ShowsGround
 
 /**
  * The shows side's controls follow the music's colour while its small player is on the
@@ -84,6 +91,74 @@ class ShowsAccentTest {
         assertEquals("a song's: the music's own accent, the same the music's bars wear", warm.accent, a.accent)
         assertEquals(warm.onAccent, a.onAccent)
         assertTrue("and not the blue", a.accent != RoxyColors.accent)
+    }
+
+    /** Account and what opens from it lie on the song's colour on the music's side: their words stay readable on it, whatever the cover. */
+    @Test fun theWordsOfTheSharedPagesAreReadableWhateverTheCover() {
+        for ((name, seed) in seeds) for (own in listOf(0f, 0.5f, 1f)) {
+            val g = showsGroundOf(MusicLook(seed, own))
+            for ((what, under) in mapOf("the page" to g.page, "a card" to g.card, "a raised card" to g.cardHigh)) {
+                for ((words, colour) in mapOf("a name" to RoxyColors.onBackground, "a second line" to RoxyColors.muted, "Log out" to RoxyColors.error))
+                    assertTrue("$name ($own): $words on $what (${contrast(colour, under)})", contrast(colour, under) >= 4.5f)
+            }
+            assertTrue("$name ($own): a card can be told from the page", g.card != g.page && g.cardHigh != g.card)
+        }
+        assertEquals("nothing playing: the shows' own", ShowsGround.Own, showsGroundOf(MusicLook.Resting))
+    }
+
+    /** What a page both sides have lies on, opened on [side] while [seed] is what the music's side wears. */
+    private fun shared(side: () -> Side, seed: () -> Color) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RoxyTheme {
+                CompositionLocalProvider(LocalMusicSeed provides seed()) {
+                    SharedPage(side()) {
+                        Column {
+                            Box(Modifier.width(60.dp).height(60.dp).testTag("page"))
+                            Box(Modifier.width(60.dp).height(60.dp).background(ShowsColors.card).testTag("card"))
+                            Box(Modifier.width(60.dp).height(60.dp).background(ShowsColors.cardHigh).testTag("raised"))
+                            Box(Modifier.width(120.dp).testTag("progress")) { ProgressBar(1f) }
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+    }
+    private fun change(what: () -> Unit) { what(); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications(); compose.mainClock.advanceTimeBy(1_000) }
+    private fun worn(want: ShowsGround, accent: Color, why: String) {
+        for ((tag, colour) in mapOf("page" to want.page, "card" to want.card, "raised" to want.cardHigh, "progress" to accent))
+            assertTrue("$why: the $tag is ${middle(tag)}, want $colour", near(colour, middle(tag)))
+    }
+
+    @Test fun aSharedPageFollowsTheSongOnTheMusicsSideAndStaysBlackOnTheShows() {
+        val warm = MusicLook(Color(0xFF9A4A32))
+        val green = MusicLook(Color(0xFF2E8B57))
+        var side by mutableStateOf(Side.Music)
+        var seed by mutableStateOf(warm.seed)
+        shared({ side }, { seed })
+        worn(showsGroundOf(warm), warm.accent, "a song plays")
+        change { seed = green.seed }
+        worn(showsGroundOf(green), green.accent, "the next song")
+        change { seed = RoxyColors.accent }
+        worn(ShowsGround.Own, RoxyColors.accent, "the music ended")
+        change { seed = warm.seed; side = Side.Video }
+        assertTrue("on the shows' side the page is black, whatever plays (${middle("page")})", near(RoxyColors.background, middle("page")))
+        assertTrue("and its cards are the shows'", near(RoxyColors.surface, middle("card")))
+    }
+
+    /** A page that opens from Account names no ground of its own: it would stand black on the music's side. */
+    @Test fun noSharedPageNamesTheShowsBlack() {
+        val root = java.io.File("src/main/kotlin/tv/roxy/tv/ui/phone")
+        val pages = Regex("SharedPage\\(shown\\) \\{\\s*(?:val r = .*\\s*)?(\\w+)\\(").findAll(root.resolve("PhoneRoot.kt").readText()).map { it.groupValues[1] }.toList()
+        assertTrue("the pages were found: $pages", pages.size >= 18 && "PhoneAccount" in pages)
+        val files = root.listFiles { f -> f.extension == "kt" }!!.map { it to it.readText() }
+        for (page in pages) {
+            val (file, text) = files.single { (_, t) -> "fun $page(" in t }
+            if (file.name == "PhoneUi.kt") continue
+            val own = Regex("\\bRoxyColors\\.(background|surface|surfaceHigh)\\b").findAll(text).map { it.value }.toList()
+            assertEquals("${file.name} takes its ground from ShowsColors", emptyList<String>(), own)
+        }
     }
 
     /** The colour drawn in the middle of the node tagged [tag]. */

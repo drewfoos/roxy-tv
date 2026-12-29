@@ -3,18 +3,25 @@ package tv.roxy.tv.ui.phone
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import tv.roxy.tv.ui.phone.music.LOOK_CHANGES_MS
 import tv.roxy.tv.ui.phone.music.LocalMusicLook
+import tv.roxy.tv.ui.phone.music.LocalMusicSeed
 import tv.roxy.tv.ui.phone.music.MusicLook
 import tv.roxy.tv.ui.theme.LocalShowsAccent
+import tv.roxy.tv.ui.theme.LocalShowsGround
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.ShowsAccent
+import tv.roxy.tv.ui.theme.ShowsGround
 
 /*
  * Where the shows side's controls take their colour from (ui/theme/ShowsColors.kt): the
@@ -59,4 +66,28 @@ fun showsAccentOf(look: MusicLook): ShowsAccent = when {
 fun ShowsColorsOf(look: MusicLook, content: @Composable () -> Unit) {
     val accent = remember(look) { showsAccentOf(look) }
     CompositionLocalProvider(LocalShowsAccent provides accent, LocalMusicLook provides look, content = content)
+}
+
+/** What the shows' pages lie on in [look]: its page, card and raised card; the shows' own while the look is the app's own. */
+fun showsGroundOf(look: MusicLook): ShowsGround = ShowsGround(look.page, look.card, look.cardHigh)
+
+/**
+ * A page every side has (Account, the settings and lists that open from it): in the colours
+ * of the [side] it is opened on. On the music's it lies on the song's colour as the tabs
+ * beside it do, and its controls wear it whether or not the small player is on the screen;
+ * on the shows' it lies on the shows' black, whatever plays (the owner's choice, 2026-12-21).
+ */
+@Composable
+internal fun SharedPage(side: Side, content: @Composable () -> Unit) {
+    if (side != Side.Music) {
+        Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) { content() }
+        return
+    }
+    val look = rememberShowsLook(LocalMusicSeed.current, musicBar = true)
+    val ground = remember(look) { showsGroundOf(look) }
+    ShowsColorsOf(look) {
+        CompositionLocalProvider(LocalShowsGround provides ground) {
+            Box(modifier = Modifier.fillMaxSize().background(ground.page)) { content() }
+        }
+    }
 }

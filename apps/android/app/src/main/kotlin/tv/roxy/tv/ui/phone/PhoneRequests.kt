@@ -148,7 +148,7 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
     declining?.let { r ->
         AlertDialog(
             onDismissRequest = { declining = null },
-            containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+            containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
             title = { Text("Decline ${r.title}?") },
             text = { RoxyTextField(reason, { reason = it }, label = "Reason (optional, shown to them)") },
             confirmButton = {
@@ -161,9 +161,9 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
 
 @Composable
 private fun RequestCard(r: AdminRequest, busy: Boolean, onOpen: () -> Unit, onApprove: () -> Unit, onDecline: () -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).clickable(onClick = onOpen).padding(10.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable(onClick = onOpen).padding(10.dp)) {
         Row {
-            Box(modifier = Modifier.width(58.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh)) {
+            Box(modifier = Modifier.width(58.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(ShowsColors.cardHigh)) {
                 if (!r.poster.isNullOrBlank()) AsyncImage(model = r.poster, contentDescription = r.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {

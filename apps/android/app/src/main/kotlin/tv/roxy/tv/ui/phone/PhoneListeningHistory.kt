@@ -455,7 +455,7 @@ private fun Note(text: String, colour: Color, modifier: Modifier = Modifier) {
 @Composable
 private fun NamePicker(name: String, artists: List<MusicArtist>?, onPick: (String) -> Unit, onCancel: () -> Unit) {
     var query by remember { mutableStateOf("") }
-    Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(RoxyColors.surfaceHigh).padding(12.dp).testTag("import-picker")) {
+    Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(ShowsColors.cardHigh).padding(12.dp).testTag("import-picker")) {
         Text("Which artist in your library is $name?", fontSize = 14.sp, color = RoxyColors.onBackground)
         Box(modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(ChipGrey).padding(horizontal = 10.dp, vertical = 9.dp)) {
             if (query.isEmpty()) Text("Type a name", fontSize = 14.sp, color = RoxyColors.muted)

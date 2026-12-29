@@ -82,7 +82,7 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
                 }
             } else {
                 Text("In use now: " + (cur.options.firstOrNull { it.id == cur.encoder }?.label ?: cur.encoder), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card)) {
                     cur.options.forEachIndexed { i, o ->
                         if (i > 0) Box(modifier = Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(Color.White.copy(alpha = 0.06f)))
                         EncoderRow(o, checked = o.id == selected, onClick = { selected = o.id; saved = false; error = null })
@@ -92,7 +92,7 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
                 PlayButton(
                     when { saving -> "Saving…"; saved && !dirty -> "Saved"; else -> "Save" },
                     icon = Icons.Filled.Check, pill = true,
-                    container = if (dirty) ShowsColors.accent else RoxyColors.surface,
+                    container = if (dirty) ShowsColors.accent else ShowsColors.card,
                     content = if (dirty) ShowsColors.onAccent else RoxyColors.muted,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {

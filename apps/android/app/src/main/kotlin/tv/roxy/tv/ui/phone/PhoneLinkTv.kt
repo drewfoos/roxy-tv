@@ -165,7 +165,7 @@ fun PhoneLinkTv(onBack: () -> Unit, initialCode: String = "") {
 private fun StepsCard() {
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-            .background(Brush.verticalGradient(listOf(ShowsColors.accent.copy(alpha = 0.18f), RoxyColors.surface)))
+            .background(Brush.verticalGradient(listOf(ShowsColors.accent.copy(alpha = 0.18f), ShowsColors.card)))
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -192,9 +192,9 @@ private fun Step(n: Int, text: String) {
 @Composable
 private fun OrDivider() {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Box(Modifier.weight(1f).height(1.dp).background(RoxyColors.surfaceHigh))
+        Box(Modifier.weight(1f).height(1.dp).background(ShowsColors.cardHigh))
         Text("OR", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = 12.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(RoxyColors.surfaceHigh))
+        Box(Modifier.weight(1f).height(1.dp).background(ShowsColors.cardHigh))
     }
 }
 
@@ -216,8 +216,8 @@ private fun CodeBoxes(code: String, onChange: (String) -> Unit) {
                         if (i == 3) Box(Modifier.width(10.dp).height(2.dp).background(RoxyColors.muted))
                         val active = i == code.length
                         Box(
-                            modifier = Modifier.width(44.dp).height(56.dp).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surface)
-                                .border(2.dp, if (active) ShowsColors.accent else RoxyColors.surfaceHigh, RoundedCornerShape(10.dp)),
+                            modifier = Modifier.width(44.dp).height(56.dp).clip(RoundedCornerShape(10.dp)).background(ShowsColors.card)
+                                .border(2.dp, if (active) ShowsColors.accent else ShowsColors.cardHigh, RoundedCornerShape(10.dp)),
                             contentAlignment = Alignment.Center,
                         ) { Text(code.getOrNull(i)?.toString() ?: "", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground) }
                     }
@@ -231,7 +231,7 @@ private fun CodeBoxes(code: String, onChange: (String) -> Unit) {
 @Composable
 private fun ApproveCard(info: LinkInfo, code: String, userName: String, busy: Boolean, onApprove: () -> Unit, onCancel: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RoxyColors.surface).padding(20.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(ShowsColors.card).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(modifier = Modifier.size(64.dp).clip(CircleShape).background(ShowsColors.accent.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
@@ -245,13 +245,13 @@ private fun ApproveCard(info: LinkInfo, code: String, userName: String, busy: Bo
         }
         Text(
             code.chunked(3).joinToString("  "), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, color = ShowsColors.accent,
-            modifier = Modifier.padding(top = 18.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.background).padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier.padding(top = 18.dp).clip(RoundedCornerShape(12.dp)).background(ShowsColors.page).padding(horizontal = 20.dp, vertical = 8.dp),
         )
         Text("Make sure this matches the code on its screen.", fontSize = 13.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         Text("Only approve a TV you are standing in front of.", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp, bottom = 20.dp))
         PlayButton(
             when { busy -> "Signing in…"; info.approved -> "Already approved"; else -> "Sign in this TV" }, icon = Icons.Filled.Check, height = 52.dp, pill = true,
-            container = if (busy || info.approved) RoxyColors.surfaceHigh else ShowsColors.accent, content = if (busy || info.approved) RoxyColors.muted else ShowsColors.onAccent,
+            container = if (busy || info.approved) ShowsColors.cardHigh else ShowsColors.accent, content = if (busy || info.approved) RoxyColors.muted else ShowsColors.onAccent,
             modifier = Modifier.fillMaxWidth(), onClick = onApprove,
         )
         Text("Not this device", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onCancel).padding(horizontal = 12.dp, vertical = 6.dp))
@@ -270,7 +270,7 @@ private fun networkLine(network: String): Pair<String, Boolean>? = when (network
 @Composable
 private fun DoneCard(device: String, userName: String) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(RoxyColors.surface).padding(vertical = 32.dp, horizontal = 20.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(ShowsColors.card).padding(vertical = 32.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(64.dp))

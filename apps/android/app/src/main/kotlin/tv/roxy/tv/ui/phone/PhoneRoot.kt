@@ -424,7 +424,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.Downloads> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneDownloads(
                             onBack = { nav.popBackStack() },
                             onOpenTitle = { nav.navigate(Route.DownloadedTitle(it)) },
@@ -566,17 +566,17 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     Page { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.Account> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneAccount(bottomInset = bottomInset, onOpenDownloads = { nav.navigate(Route.Downloads) }, onLinkTv = { nav.navigate(Route.LinkTv()) }, onOpenArrSettings = { nav.navigate(Route.ArrSettings) }, onOpenFanart = { nav.navigate(Route.FanartSettings) }, onOpenTranscoding = { nav.navigate(Route.TranscodingSettings) }, onOpenWebhooks = { nav.navigate(Route.Webhooks) }, onOpenAddresses = { nav.navigate(Route.ServerAddresses) }, onOpenLegal = { nav.navigate(Route.Legal(it)) }, onOpenLibrary = { nav.navigate(Route.LibrarySettings) }, onChangePassword = { nav.navigate(Route.ChangePassword) }, onOpenUsers = { nav.navigate(Route.Users) }, onOpenRequests = { nav.navigate(Route.AdminRequests) }, onOpenListeningHistory = { nav.navigate(Route.ListeningHistory) })
                     }
                 }
                 composable<Route.ArrSettings> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneArrSettings(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.LibrarySettings> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneLibrarySettings(
                             onBack = { nav.popBackStack() },
                             onIdentify = { t -> nav.navigate(Route.Identify(t.id, t.title, t.type)) },
@@ -588,63 +588,63 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.AdminRequests> {
-                    Page { PhoneRequests(onBack = { nav.popBackStack() }, onOpen = { type, id -> nav.openPage(app, Route.DiscoverDetail(type, id)) }) }
+                    SharedPage(shown) { PhoneRequests(onBack = { nav.popBackStack() }, onOpen = { type, id -> nav.openPage(app, Route.DiscoverDetail(type, id)) }) }
                 }
                 composable<Route.Users> {
-                    Page { PhoneUsers(onBack = { nav.popBackStack() }) }
+                    SharedPage(shown) { PhoneUsers(onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.ChangePassword> {
-                    Page { PhoneChangePassword(onBack = { nav.popBackStack() }) }
+                    SharedPage(shown) { PhoneChangePassword(onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.LinkTv> { entry ->
                     val r = entry.toRoute<Route.LinkTv>()
-                    Page { PhoneLinkTv(onBack = { nav.popBackStack() }, initialCode = r.code) }
+                    SharedPage(shown) { PhoneLinkTv(onBack = { nav.popBackStack() }, initialCode = r.code) }
                 }
                 composable<Route.AddMediaFolder> {
-                    Page { PhoneAddFolder(onBack = { nav.popBackStack() }) }
+                    SharedPage(shown) { PhoneAddFolder(onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.LibraryRefreshPick> {
-                    Page { PhoneRefreshPicker(onBack = { nav.popBackStack() }) }
+                    SharedPage(shown) { PhoneRefreshPicker(onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.Identify> { e ->
-                    Page {
+                    SharedPage(shown) {
                         val r = e.toRoute<Route.Identify>()
                         PhoneIdentify(itemId = r.id, title = r.title, type = r.type, onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.EditMetadata> { e ->
-                    Page {
+                    SharedPage(shown) {
                         val r = e.toRoute<Route.EditMetadata>()
                         PhoneEditMetadata(itemId = r.id, fallbackTitle = r.title, onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.TranscodingSettings> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneTranscodingSettings(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.FanartSettings> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneFanartSettings(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.ServerAddresses> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneServerAddresses(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.Webhooks> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneWebhooks(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.ListeningHistory> {
-                    Page {
+                    SharedPage(shown) {
                         PhoneListeningHistory(onBack = { nav.popBackStack() })
                     }
                 }
                 composable<Route.Legal> { e ->
-                    Page {
+                    SharedPage(shown) {
                         PhoneLegal(doc = e.toRoute<Route.Legal>().doc, onBack = { nav.popBackStack() })
                     }
                 }

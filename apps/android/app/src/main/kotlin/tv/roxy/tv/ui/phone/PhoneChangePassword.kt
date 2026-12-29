@@ -70,7 +70,7 @@ fun PhoneChangePassword(onBack: () -> Unit) {
             PlayButton(
                 when { done -> "Password changed"; saving -> "Saving…"; else -> "Change password" },
                 icon = Icons.Filled.Check, pill = true,
-                container = if (ready || done) ShowsColors.accent else RoxyColors.surface, content = if (ready || done) ShowsColors.onAccent else RoxyColors.muted,
+                container = if (ready || done) ShowsColors.accent else ShowsColors.card, content = if (ready || done) ShowsColors.onAccent else RoxyColors.muted,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     when {

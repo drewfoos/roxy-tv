@@ -160,7 +160,7 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
                 val scanErrors = s?.takeIf { !it.scanning }?.lastScanError.orEmpty().lines().filter { it.isNotBlank() }
                     .map { it.replace(Regex("^library \"(.+?)\": "), "$1: ") }
                 if (scanErrors.isNotEmpty()) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).padding(12.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).padding(12.dp)) {
                         Text("The last scan had problems", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.error)
                         scanErrors.forEach { Text(it, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 4.dp)) }
                     }
@@ -168,14 +168,14 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
             }
             item(key = "folders") { MediaFoldersCard(reloadKey = s, onAdd = onAddFolder, onChanged = { scope.launch { delay(800); reload() } }) }
             item(key = "actions") {
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card)) {
                     ActionRow(Icons.Outlined.FolderOpen, "Scan for new files", "Adds new episodes and movies, removes ones deleted from disk, reads new .nfo files and artwork") { run("files", "Scanning…") }
                     Divider()
                     ActionRow(Icons.Outlined.ManageSearch, "Find missing metadata", "Looks up titles that matched nothing yet") { run("missing", "Looking up unmatched titles…") }
                 }
             }
             item(key = "refresh") {
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card)) {
                     ActionRow(Icons.Filled.Refresh, "Refresh all titles", "Metadata, images, trickplay or intro detection for the whole library") { refreshAll = true }
                     Divider()
                     ActionRow(Icons.Outlined.Checklist, "Refresh certain titles", "Pick the shows and movies to refresh") { onPickTitles() }
@@ -252,7 +252,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
         }
         Column(modifier = Modifier.padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(21.dp)).background(RoxyColors.surfaceHigh).padding(horizontal = 14.dp),
+                modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(21.dp)).background(ShowsColors.cardHigh).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Search, null, tint = RoxyColors.muted, modifier = Modifier.size(20.dp))
@@ -281,12 +281,12 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
                 }
             }
         }
-        Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.background).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
             val n = selected.size
             PlayButton(
                 when { sending -> "Starting…"; n == 0 -> "Pick titles to refresh"; n == 1 -> "Refresh 1 title"; else -> "Refresh $n titles" },
                 icon = Icons.Filled.Refresh, pill = true,
-                container = if (n > 0) ShowsColors.accent else RoxyColors.surface, content = if (n > 0) ShowsColors.onAccent else RoxyColors.muted,
+                container = if (n > 0) ShowsColors.accent else ShowsColors.card, content = if (n > 0) ShowsColors.onAccent else RoxyColors.muted,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { if (n > 0 && !sending) dialog = true },
             )
@@ -317,12 +317,12 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
 @Composable
 private fun PickRow(t: LibraryTitle, checked: Boolean, poster: String?, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface)
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card)
             .then(if (checked) Modifier.border(1.5.dp, ShowsColors.accent, RoundedCornerShape(12.dp)) else Modifier)
             .clickable(onClick = onClick).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(40.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(4.dp)).background(RoxyColors.surfaceHigh)) {
+        Box(modifier = Modifier.width(40.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(4.dp)).background(ShowsColors.cardHigh)) {
             if (poster != null) AsyncImage(model = poster, contentDescription = t.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -350,7 +350,7 @@ private fun RefreshDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+        containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
         title = { Text(heading, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column {
@@ -422,7 +422,7 @@ private fun TitleRow(
     var open by remember { mutableStateOf(false) }
     Box {
         Row(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).clickable { open = true }.padding(horizontal = 14.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable { open = true }.padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -442,7 +442,7 @@ private fun TitleRow(
                 else -> Icon(Icons.Filled.Check, "Matched", tint = ShowsColors.accent, modifier = Modifier.size(20.dp))
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = RoxyColors.surfaceHigh) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = ShowsColors.cardHigh) {
             DropdownMenuItem(text = { Text("Identify", color = Color.White) }, leadingIcon = { Icon(Icons.Outlined.ManageSearch, null, tint = Color.White) }, onClick = { open = false; onIdentify(t) })
             DropdownMenuItem(text = { Text("Edit details", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Edit, null, tint = Color.White) }, onClick = { open = false; onEdit(t) })
             DropdownMenuItem(text = { Text("Refresh…", color = Color.White) }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = Color.White) }, onClick = { open = false; onRefresh(t) })
@@ -490,7 +490,7 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
                 Chip("AniList", selected = provider == "anilist", onClick = { provider = "anilist" })
             }
             Row(
-                modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).background(RoxyColors.surfaceHigh).padding(horizontal = 14.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(22.dp)).background(ShowsColors.cardHigh).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.Search, null, tint = RoxyColors.muted, modifier = Modifier.size(20.dp))
@@ -534,8 +534,8 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
 
 @Composable
 private fun CandidateRow(c: MatchCandidate, onClick: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).clickable(onClick = onClick).padding(10.dp)) {
-        Box(modifier = Modifier.width(58.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(RoxyColors.surfaceHigh)) {
+    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable(onClick = onClick).padding(10.dp)) {
+        Box(modifier = Modifier.width(58.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)).background(ShowsColors.cardHigh)) {
             if (c.poster != null) AsyncImage(model = c.poster, contentDescription = c.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
@@ -607,7 +607,7 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
             RoxyTextField(genres, { genres = it }, label = "Genres (comma separated)")
             RoxyTextField(studio, { studio = it }, label = "Studio")
             RoxyTextField(premiered, { premiered = it }, label = "Premiered (YYYY-MM-DD)", imeAction = ImeAction.Done)
-            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).clickable { lock = !lock }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable { lock = !lock }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Keep my edits", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground)
                     Text("Metadata refreshes leave this title alone. Identify undoes it.", fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted)
@@ -654,7 +654,7 @@ private fun MultiLineField(value: String, onValueChange: (String) -> Unit, label
         BasicTextField(
             value = value, onValueChange = onValueChange, interactionSource = interaction,
             textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 15.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ShowsColors.accent),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp).clip(RoundedCornerShape(10.dp)).background(RoxyColors.surfaceHigh)
+            modifier = Modifier.fillMaxWidth().heightIn(min = 110.dp).clip(RoundedCornerShape(10.dp)).background(ShowsColors.cardHigh)
                 .border(1.dp, if (focused) ShowsColors.accent else Color.Transparent, RoundedCornerShape(10.dp)).padding(12.dp),
         )
     }

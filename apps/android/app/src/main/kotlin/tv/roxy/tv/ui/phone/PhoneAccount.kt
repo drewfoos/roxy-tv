@@ -152,7 +152,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
 
         // Profile header card: avatar, profile name, the login and server underneath.
         Row(
-            modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface).clickable { editingProfile = true }.padding(16.dp),
+            modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card).clickable { editingProfile = true }.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(60.dp) * 2, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
@@ -305,7 +305,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
 
         // Log out stands alone at the end, in red, with a confirmation.
         Row(
-            modifier = Modifier.padding(horizontal = PhonePad, vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface).clickable { confirmLogout = true }.padding(horizontal = 16.dp, vertical = 15.dp),
+            modifier = Modifier.padding(horizontal = PhonePad, vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card).clickable { confirmLogout = true }.padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
         ) {
             Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = RoxyColors.error, modifier = Modifier.size(20.dp))
@@ -329,7 +329,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+            containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
             title = { Text("Log out?") },
             text = {
                 val waiting = remember { tv.roxy.tv.music.loginOf(session)?.let { me -> app.listens.all().count { tv.roxy.tv.music.listenIsOf(it, me) } } ?: 0 }
@@ -349,7 +349,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     pick?.let { p ->
         AlertDialog(
             onDismissRequest = { pick = null },
-            containerColor = RoxyColors.surfaceHigh,
+            containerColor = ShowsColors.cardHigh,
             titleContentColor = RoxyColors.onBackground,
             textContentColor = RoxyColors.onBackground,
             title = { Text(p.title) },
@@ -376,7 +376,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
 private fun GroupCard(title: String?, content: @Composable ColumnScope.() -> Unit) {
     if (title != null) Text(title.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, color = RoxyColors.muted, modifier = Modifier.padding(start = PhonePad + 4.dp, top = 22.dp, bottom = 8.dp))
     else Spacer(Modifier.height(10.dp))
-    Column(modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface), content = content)
+    Column(modifier = Modifier.padding(horizontal = PhonePad).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card), content = content)
 }
 
 @Composable
@@ -429,11 +429,11 @@ fun LanguagePickerDialog(title: String, selected: String, onDismiss: () -> Unit,
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+        containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
         title = { Text(title) },
         text = {
             Column {
-                Row(modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(20.dp)).background(RoxyColors.surface).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(20.dp)).background(ShowsColors.card).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
                         if (query.isEmpty()) Text("Search languages", color = RoxyColors.muted, fontSize = 14.sp)

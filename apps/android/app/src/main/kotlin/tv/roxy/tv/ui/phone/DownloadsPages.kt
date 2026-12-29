@@ -191,8 +191,8 @@ internal fun entryLine(e: DownloadEntry): String = when (e.state) {
 
 // ---- The shows' own look for these pages: their surfaces and words (the controls take ShowsColors).
 
-private val Card = RoxyColors.surface
-private val CardHigh = RoxyColors.surfaceHigh
+private val Card: Color @Composable @androidx.compose.runtime.ReadOnlyComposable get() = tv.roxy.tv.ui.theme.ShowsColors.card
+private val CardHigh: Color @Composable @androidx.compose.runtime.ReadOnlyComposable get() = tv.roxy.tv.ui.theme.ShowsColors.cardHigh
 private val Words = RoxyColors.onBackground
 private val Soft = RoxyColors.muted
 
@@ -649,7 +649,7 @@ private fun TitleHead(group: DownloadedTitle, offlineNote: Boolean, onBack: () -
         if (backdrop != null) {
             Box(modifier = Modifier.fillMaxWidth().height(strip)) {
                 RoxyImage(backdrop, group.title.title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 0)
-                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.35f to Color.Transparent, 1f to RoxyColors.background)))
+                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.35f to Color.Transparent, 1f to tv.roxy.tv.ui.theme.ShowsColors.page)))
             }
         }
         Column(modifier = Modifier.fillMaxWidth()) {

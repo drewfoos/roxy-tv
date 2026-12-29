@@ -331,8 +331,8 @@ internal fun PageMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: 
     ClosedForPip(open = expanded, onClose = onDismissRequest)
     val scroll = androidx.compose.foundation.rememberScrollState()
     DropdownMenu(
-        expanded = expanded, onDismissRequest = onDismissRequest, containerColor = RoxyColors.surfaceHigh, scrollState = scroll,
-        modifier = Modifier.showsItScrolls(scroll, RoxyColors.surfaceHigh),
+        expanded = expanded, onDismissRequest = onDismissRequest, containerColor = ShowsColors.cardHigh, scrollState = scroll,
+        modifier = Modifier.showsItScrolls(scroll, ShowsColors.cardHigh),
     ) {
         TellsWhenUnfocused()
         content()

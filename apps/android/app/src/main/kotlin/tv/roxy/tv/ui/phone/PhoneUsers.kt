@@ -96,8 +96,8 @@ fun PhoneUsers(onBack: () -> Unit) {
             else items(list, key = { it.id }) { u ->
                 val expanded = open == u.id
                 Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface)
-                        .then(if (expanded) Modifier.border(1.dp, RoxyColors.surfaceHigh, RoundedCornerShape(12.dp)) else Modifier),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card)
+                        .then(if (expanded) Modifier.border(1.dp, ShowsColors.cardHigh, RoundedCornerShape(12.dp)) else Modifier),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { open = if (expanded) null else u.id; adding = false }.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -117,7 +117,7 @@ fun PhoneUsers(onBack: () -> Unit) {
                 }
             }
             item(key = "add") {
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(ShowsColors.card)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { adding = !adding; open = null }.padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -151,7 +151,7 @@ private fun AddUserForm(onDone: () -> Unit) {
         val ready = name.isNotBlank() && password.length >= 8 && !saving
         PlayButton(
             if (saving) "Adding…" else "Add user", icon = Icons.Filled.Check, pill = true,
-            container = if (ready) ShowsColors.accent else RoxyColors.surfaceHigh, content = if (ready) ShowsColors.onAccent else RoxyColors.muted,
+            container = if (ready) ShowsColors.accent else ShowsColors.cardHigh, content = if (ready) ShowsColors.onAccent else RoxyColors.muted,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 when {
@@ -201,7 +201,7 @@ private fun EditUserForm(u: ServerUser, onDone: () -> Unit) {
         val changed = role != u.role || newPassword.isNotEmpty()
         PlayButton(
             if (saving) "Saving…" else "Save", icon = Icons.Filled.Check, pill = true,
-            container = if (changed) ShowsColors.accent else RoxyColors.surfaceHigh, content = if (changed) ShowsColors.onAccent else RoxyColors.muted,
+            container = if (changed) ShowsColors.accent else ShowsColors.cardHigh, content = if (changed) ShowsColors.onAccent else RoxyColors.muted,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 when {

@@ -40,8 +40,33 @@ class ShowsAccent(
 /** The accent for what is under it; the shows' own where nothing says otherwise (the TV, a page drawn on its own). */
 val LocalShowsAccent = compositionLocalOf { ShowsAccent.Own }
 
-/** What the shows side's controls are drawn in just now (see [ShowsAccent]). */
+/**
+ * What a page of the shows' lies on: the shows' own black, card and raised card. The pages
+ * both sides have (Account and all that opens from it) take the music's where they are
+ * opened on the music's side: every other tab there wears the song's colour, and they stood
+ * black among them (2026-12-28).
+ */
+@Immutable
+data class ShowsGround(val page: Color, val card: Color, val cardHigh: Color) {
+    companion object {
+        val Own = ShowsGround(RoxyColors.background, RoxyColors.surface, RoxyColors.surfaceHigh)
+    }
+}
+
+/** The ground of what is under it; the shows' own where nothing says otherwise. */
+val LocalShowsGround = compositionLocalOf { ShowsGround.Own }
+
+/** What the shows side's controls are drawn in just now (see [ShowsAccent]), and what they lie on (see [ShowsGround]). */
 object ShowsColors {
+    val page: Color
+        @Composable @ReadOnlyComposable get() = LocalShowsGround.current.page
+
+    val card: Color
+        @Composable @ReadOnlyComposable get() = LocalShowsGround.current.card
+
+    val cardHigh: Color
+        @Composable @ReadOnlyComposable get() = LocalShowsGround.current.cardHigh
+
     val accent: Color
         @Composable @ReadOnlyComposable get() = LocalShowsAccent.current.accent
 

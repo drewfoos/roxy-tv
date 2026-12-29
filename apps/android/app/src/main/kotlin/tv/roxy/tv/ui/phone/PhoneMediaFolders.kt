@@ -82,7 +82,7 @@ fun MediaFoldersCard(reloadKey: Any?, onAdd: () -> Unit, onChanged: () -> Unit) 
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Media folders", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 6.dp))
-        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(RoxyColors.surface)) {
+        Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ShowsColors.card)) {
             val list = folders
             when {
                 list == null && error == null -> repeat(2) { BoneLine(width = 300.dp, height = 40.dp, modifier = Modifier.padding(14.dp)) }
@@ -197,7 +197,7 @@ private fun FolderEditDialog(folder: MediaFolder, error: String? = null, saving:
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+        containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
         title = { Text(folder.name) },
         text = { FolderEditBody(folder, name, { name = it }, kind, { kind = it }, anime, { anime = it }, error, onRemoveAsked = { confirmRemove = true }) },
         confirmButton = { TextButton(enabled = !saving, onClick = { onSave(name.trim(), kind, anime) }) { Text(if (saving) "Saving…" else "Save", color = ShowsColors.accent, fontWeight = FontWeight.SemiBold) } },
@@ -286,7 +286,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
             }
         }
         if (path.isNotEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.background).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
                 PlayButton(
                     "Use this folder", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                     onClick = { name = path.substringAfterLast('/').ifEmpty { path }; kind = if (name.contains("movie", true) || name.contains("film", true)) "movies" else "series"; anime = name.contains("anime", true); choosing = true },
@@ -297,7 +297,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
     if (choosing) {
         AlertDialog(
             onDismissRequest = { choosing = false },
-            containerColor = RoxyColors.surfaceHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
+            containerColor = ShowsColors.cardHigh, titleContentColor = RoxyColors.onBackground, textContentColor = RoxyColors.onBackground,
             title = { Text("New library") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -332,7 +332,7 @@ private fun FolderRow(
     // Skipped folders (downloads, extras, recycle bins...) stay visible but faded, with a tag,
     // so nobody wonders where they went.
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(RoxyColors.surface).clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ShowsColors.card).clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp).alpha(if (skipped) 0.55f else 1f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
