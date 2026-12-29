@@ -166,6 +166,9 @@ class RoxyApi(private val prefs: Prefs) {
     /** The music half of the API (docs/api/music.md). */
     val music = MusicApi(this)
 
+    /** The manga half of the API (docs/api/manga.md). */
+    val manga = MangaApi(this)
+
     /**
      * What an image at [url] is kept under on disk: the server's id and the image's path,
      * not the address it was asked at. Null for anything that is not this server's (or
