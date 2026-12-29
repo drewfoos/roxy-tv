@@ -37,6 +37,7 @@ type Config struct {
 	DataDir     string   // ROXY_DATA_DIR, default ./data (db, caches)
 	MediaRoots  []string // ROXY_MEDIA_ROOTS, comma separated; each becomes a library
 	MusicRoots  []string // ROXY_MUSIC_ROOTS, comma separated; each becomes a music folder
+	MangaRoots  []string // ROXY_MANGA_ROOTS, the same for manga
 	LyricsFetch bool     // ROXY_LYRICS_ONLINE, default off: songs with no lyrics of their own are looked up at lrclib.net (which is told their name, artist, album and length)
 	FFmpegPath  string   // ROXY_FFMPEG_PATH, default: search PATH then ~/tools/jellyfin-ffmpeg
 	FFprobePath string   // ROXY_FFPROBE_PATH
@@ -141,6 +142,13 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		c.MusicRoots = append(c.MusicRoots, abs)
+	}
+	for _, r := range splitList(env("ROXY_MANGA_ROOTS", "")) {
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			return nil, err
+		}
+		c.MangaRoots = append(c.MangaRoots, abs)
 	}
 	abs, err := filepath.Abs(c.DataDir)
 	if err != nil {

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { Link } from 'react-router'
 import { api } from '../../api/client'
 import { SizedImg } from '../../components/Cards'
+import { manga, type MangaFolder, type MangaScan } from '../../api/manga'
 import { music, type MusicFolder, type MusicScanStatus } from '../../api/music'
 import type { BrowseResponse, IdentifyCandidate, LibraryFolder, ManageTitle } from '../../api/admin'
 import type { Item } from '../../api/types'
@@ -13,8 +14,8 @@ const KINDS = [
   { id: 'series', label: 'Shows & movies', hint: 'Finds shows and movies in the folder by itself' },
   { id: 'movies', label: 'Movies only', hint: 'Every video is a movie' },
 ]
-/** What a new folder can be: music folders are added here too, and kept apart from the video ones. */
-const NEW_KINDS = [...KINDS, { id: 'music', label: 'Music', hint: 'Songs, named by their tags' }]
+/** What a new folder can be: music and manga folders are added here too, and kept apart from the video ones. */
+const NEW_KINDS = [...KINDS, { id: 'music', label: 'Music', hint: 'Songs, named by their tags' }, { id: 'manga', label: 'Manga', hint: 'Volumes (.cbz, .cbr), a folder for each series' }]
 
 /**
  * Library (admin): the media folders, scans and refreshes, and the titles the server
@@ -158,6 +159,8 @@ export function MediaFolders({ onChanged }: { onChanged?: () => void }) {
   const [err, setErr] = useState<string | null>(null)
   const [editing, setEditing] = useState<LibraryFolder | null>(null)
   const [editingMusic, setEditingMusic] = useState<number | null>(null)
+  const mangaFolders = useAsync('manga-folders', () => manga.folders())
+  const [editingManga, setEditingManga] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   // While the music folders are being read, their counts are looked at again every few seconds.
   const scanning = !!musicFolders.data?.scan.scanning
@@ -166,6 +169,15 @@ export function MediaFolders({ onChanged }: { onChanged?: () => void }) {
     const t = setInterval(() => void musicFolders.reload(true), 2000)
     return () => clearInterval(t)
   }, [scanning]) // eslint-disable-line react-hooks/exhaustive-deps
+  const readingManga = !!mangaFolders.data?.scan.scanning
+  useEffect(() => {
+    if (!readingManga) return
+    const t = setInterval(() => void mangaFolders.reload(true), 2000)
+    return () => {
+      clearInterval(t)
+      markStale('manga-home') // what it found is on the manga page at once
+    }
+  }, [readingManga]) // eslint-disable-line react-hooks/exhaustive-deps
   const run: Run = async (fn, after) => {
     setErr(null)
     try {
@@ -174,6 +186,8 @@ export function MediaFolders({ onChanged }: { onChanged?: () => void }) {
       folders.reload(true)
       musicFolders.reload(true)
       markStale('music-home')
+      mangaFolders.reload(true)
+      markStale('manga-home')
       onChanged?.()
       return true
     } catch (e) {
@@ -221,7 +235,23 @@ export function MediaFolders({ onChanged }: { onChanged?: () => void }) {
               {editingMusic === f.id && <MusicFolderEditor folder={f} scan={musicFolders.data?.scan} onDone={() => setEditingMusic(null)} run={run} />}
             </div>
           ))}
-          {folders.data && !folders.data.libraries?.length && !musicFolders.data?.folders.length && <Notice>No folders yet. Add the one your downloads land in.</Notice>}
+          {(mangaFolders.data?.folders ?? []).map((f) => (
+            <div key={'manga-' + f.id}>
+              <ListRow
+                title={f.name}
+                sub={
+                  <>
+                    <div>{f.root}</div>
+                    <div>{f.reachable === false ? "The server can't see this folder right now" : `Manga · ${f.volumes.toLocaleString()} ${f.volumes === 1 ? 'volume' : 'volumes'}`}</div>
+                  </>
+                }
+                right={<span className="link-brand">{editingManga === f.id ? 'Close' : 'Edit'}</span>}
+                onClick={() => setEditingManga(editingManga === f.id ? null : f.id)}
+              />
+              {editingManga === f.id && <MangaFolderEditor folder={f} scan={mangaFolders.data?.scan} onDone={() => setEditingManga(null)} run={run} />}
+            </div>
+          ))}
+          {folders.data && !folders.data.libraries?.length && !musicFolders.data?.folders.length && !mangaFolders.data?.folders.length && <Notice>No folders yet. Add the one your downloads land in.</Notice>}
         </div>
       )}
       {adding ? (
@@ -266,12 +296,11 @@ function FolderEditor({ folder, onDone, run }: { folder: LibraryFolder; onDone: 
   )
 }
 
-/** A music folder: what its last scan found, a scan on request, and removing it. */
-function MusicFolderEditor({ folder, scan, onDone, run }: { folder: MusicFolder; scan?: MusicScanStatus; onDone: () => void; run: Run }) {
-  const [confirm, setConfirm] = useState(false)
-  const last = scan?.folders?.find((r) => r.folderId === folder.id)
+/** How far the reading of a music or manga folder is, or what the last one found. */
+function LastScan({ scan, folderId }: { scan?: MusicScanStatus | MangaScan; folderId: number }) {
+  const last = scan?.folders?.find((r) => r.folderId === folderId)
   return (
-    <div className="acc-sub">
+    <>
       {scan?.scanning ? (
         <Notice>Reading the folder{scan.total > 0 ? `: ${scan.done.toLocaleString()} of ${scan.total.toLocaleString()} files` : '…'}</Notice>
       ) : last?.leftAlone ? (
@@ -292,6 +321,16 @@ function MusicFolderEditor({ folder, scan, onDone, run }: { folder: MusicFolder;
           {last.problems?.length ? ` (${last.problems[0]})` : ''}
         </Notice>
       ) : null}
+    </>
+  )
+}
+
+/** A music folder: what its last scan found, a scan on request, and removing it. */
+function MusicFolderEditor({ folder, scan, onDone, run }: { folder: MusicFolder; scan?: MusicScanStatus; onDone: () => void; run: Run }) {
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="acc-sub">
+      <LastScan scan={scan} folderId={folder.id} />
       <div className="acc-actions">
         <ActionButton kind="grey" onClick={() => run(() => music.scan(false))} done="Started">
           Scan now
@@ -305,6 +344,26 @@ function MusicFolderEditor({ folder, scan, onDone, run }: { folder: MusicFolder;
         <ConfirmButton label="Remove folder" confirm="Tap again to remove" onArmed={() => setConfirm(true)} onConfirm={() => run(() => music.removeFolder(folder.id), onDone)} />
       </div>
       {confirm && <div className="ffield__hint">Removing hides its songs. Their play counts, liked marks and playlist places are kept for 30 days and come back if this folder, or one holding the same files, is added. The files stay where they are.</div>}
+    </div>
+  )
+}
+
+/** A manga folder, as a music one. */
+function MangaFolderEditor({ folder, scan, onDone, run }: { folder: MangaFolder; scan?: MangaScan; onDone: () => void; run: Run }) {
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="acc-sub">
+      <LastScan scan={scan} folderId={folder.id} />
+      <div className="acc-actions">
+        <ActionButton kind="grey" onClick={() => run(() => manga.scan())} done="Started">
+          Scan now
+        </ActionButton>
+        <button className="btn btn--grey" onClick={onDone}>
+          Close
+        </button>
+        <ConfirmButton label="Remove folder" confirm="Tap again to remove" onArmed={() => setConfirm(true)} onConfirm={() => run(() => manga.removeFolder(folder.id), onDone)} />
+      </div>
+      {confirm && <div className="ffield__hint">Removing hides its volumes. How far everyone is in them is kept for when the folder is added again. The files stay where they are.</div>}
     </div>
   )
 }
@@ -335,7 +394,7 @@ function AddFolder({ onDone, run }: { onDone: () => void; run: Run }) {
       setName(base)
       setFilled(base)
     }
-    setKind(/music|songs|audio|albums/i.test(base) ? 'music' : /movie|film/i.test(base) ? 'movies' : 'series')
+    setKind(/music|songs|audio|albums/i.test(base) ? 'music' : /manga|manhwa|comic/i.test(base) ? 'manga' : /movie|film/i.test(base) ? 'movies' : 'series')
     setAnime(/anime/i.test(base))
   }
   return (
@@ -358,7 +417,7 @@ function AddFolder({ onDone, run }: { onDone: () => void; run: Run }) {
             </div>
             <div className="acc-list acc-list--scroll">
               {(tree.path ? tree.dirs : (tree.roots ?? tree.dirs)).map((d) => (
-                <ListRow key={d.path} title={d.name} sub={d.skip ? d.skip : [d.videos ? `${d.videos} videos` : '', d.audio ? `${d.audio} songs` : ''].filter(Boolean).join(' · ') || undefined} right={<span className="link-brand">Open</span>} onClick={() => go(d.path)} />
+                <ListRow key={d.path} title={d.name} sub={d.skip ? d.skip : [d.videos ? `${d.videos} videos` : '', d.audio ? `${d.audio} songs` : '', d.comics ? `${d.comics} volumes` : ''].filter(Boolean).join(' · ') || undefined} right={<span className="link-brand">Open</span>} onClick={() => go(d.path)} />
               ))}
             </div>
             {/* Cancel from the first list too: it was only offered inside a folder. */}
@@ -399,10 +458,10 @@ function AddFolder({ onDone, run }: { onDone: () => void; run: Run }) {
             <span className="ffield__label">Type</span>
             <RadioList value={kind} options={NEW_KINDS} onChange={setKind} />
           </div>
-          {kind !== 'music' && <ToggleRow title="Anime" hint="Look titles up on AniList first, then TMDB." on={anime} onChange={setAnime} />}
+          {kind !== 'music' && kind !== 'manga' && <ToggleRow title="Anime" hint="Look titles up on AniList first, then TMDB." on={anime} onChange={setAnime} />}
           <div className="acc-actions">
             <ActionButton
-              onClick={() => run(() => (kind === 'music' ? music.addFolder(chosen, name.trim() || chosen) : api.addFolder({ path: chosen, name: name.trim() || chosen, kind, anime })), onDone)}
+              onClick={() => run(() => (kind === 'music' ? music.addFolder(chosen, name.trim() || chosen) : kind === 'manga' ? manga.addFolder(chosen, name.trim() || chosen) : api.addFolder({ path: chosen, name: name.trim() || chosen, kind, anime })), onDone)}
               disabled={!name.trim()}
             >
               Add and scan

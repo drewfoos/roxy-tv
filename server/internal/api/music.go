@@ -1239,19 +1239,27 @@ func (s *Server) musicSearch(w http.ResponseWriter, r *http.Request) {
 // own bytes, so what it shows never changes and a client may keep it for good. ?w=
 // resizes (never enlarges) to one of a few fixed widths.
 func (s *Server) musicArt(w http.ResponseWriter, r *http.Request) {
+	sendArt(w, r, s.music.Art(), s.coverAsked)
+}
+
+// sendArt answers a kept picture by the hash in the address. asked, when given, is told
+// each width that is asked for (the music's covers are made ahead at those).
+func sendArt(w http.ResponseWriter, r *http.Request, from *music.ArtStore, asked func(width int)) {
 	hash := chi.URLParam(r, "hash")
 	if !music.ValidArtHash(hash) {
 		writeError(w, 404, "no such picture")
 		return
 	}
-	path := s.music.Art().Path(hash)
+	path := from.Path(hash)
 	if _, err := os.Stat(path); err != nil {
 		writeError(w, 404, "no such picture")
 		return
 	}
 	if width, _ := strconv.Atoi(r.URL.Query().Get("w")); width > 0 {
 		width = snapWidth(width)
-		s.coverAsked(width)
+		if asked != nil {
+			asked(width)
+		}
 		variant := coverCopy(path, width)
 		// A picture that cannot be made smaller (a file whose header reads as an image
 		// and whose body does not decode: a cover saved with a bad checksum), or that is

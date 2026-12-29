@@ -22,6 +22,13 @@ const api = vi.hoisted(() => ({
   ),
   addFolder: vi.fn(async (..._args: unknown[]) => undefined),
 }))
+const manga = vi.hoisted(() => ({
+  folders: vi.fn(async (): Promise<unknown> => ({ folders: [], scan: { scanning: false, done: 0, total: 0, folders: [] } })),
+  addFolder: vi.fn(async (..._args: unknown[]) => undefined),
+  removeFolder: vi.fn(async (..._args: unknown[]) => undefined),
+  scan: vi.fn(async () => undefined),
+}))
+vi.mock('../../api/manga', () => ({ manga }))
 vi.mock('../../api/client', () => ({ api, ApiError: class extends Error {} }))
 
 import { clearAsyncCache } from '../../hooks/useAsync'
@@ -285,5 +292,33 @@ describe('Add folder', () => {
     await flush()
     await click('Use this folder')
     expect(field('Name').value).toBe('Weekend films')
+  })
+})
+
+describe('Manga folders', () => {
+  it('is one of the kinds a new folder can be, guessed from its name', async () => {
+    api.browse.mockImplementation(async (path?: string) => (path ? { path, parent: '', dirs: [], roots: undefined } : { path: '', parent: null, dirs: [], roots: [{ name: 'Manga', path: '/mnt/media/Manga', comics: 12 }] }))
+    await openPage()
+    await click('Add folder')
+    expect(host.textContent).toContain('12 volumes')
+    await act(async () => (host.querySelector('.acc-list--scroll .lrow, .acc-list--scroll button') as HTMLElement).click())
+    await flush()
+    await click('Use this folder')
+    expect(host.textContent).not.toContain('Look titles up on AniList first')
+    await click('Add and scan')
+    expect(manga.addFolder).toHaveBeenCalledWith('/mnt/media/Manga', 'Manga')
+    expect(api.addFolder).not.toHaveBeenCalled()
+  })
+
+  it('says how many volumes it has, what the last scan could not read, and can be scanned', async () => {
+    manga.folders.mockResolvedValue({ folders: [{ id: 1, name: 'Manga', root: '/mnt/media/Manga', reachable: true, volumes: 236 }], scan: { scanning: false, done: 0, total: 0, folders: [{ folderId: 1, files: 237, added: 0, updated: 0, moved: 0, missing: 0, failed: 1, problems: ['Akira v02.cbz: damaged'] }] } })
+    await openPage()
+    expect(host.textContent).toContain('Manga · 236 volumes')
+    expect(host.textContent).not.toContain('No folders yet')
+    await act(async () => (Array.from(host.querySelectorAll('.link-brand')).find((e) => e.textContent === 'Edit') as HTMLElement).click())
+    await flush()
+    expect(errors().join()).toContain('1 could not be read (Akira v02.cbz: damaged)')
+    await click('Scan now')
+    expect(manga.scan).toHaveBeenCalledTimes(1)
   })
 })

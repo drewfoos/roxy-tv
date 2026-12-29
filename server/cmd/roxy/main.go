@@ -38,6 +38,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/config"
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/manga"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
@@ -144,6 +145,9 @@ func run(args []string) error {
 		return err
 	}
 	if err := music.EnsureFolders(context.Background(), db, cfg.MusicRoots); err != nil {
+		return err
+	}
+	if err := manga.EnsureFolders(context.Background(), db, cfg.MangaRoots); err != nil {
 		return err
 	}
 	// Media is read-only to Roxy: writes and deletes are only allowed in the data folder.

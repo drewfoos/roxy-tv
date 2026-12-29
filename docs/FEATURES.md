@@ -129,6 +129,15 @@ The full feature list, server and apps. The short version is in the [README](../
   Everything shown is checked against the library first; pictures are the server's own
   copies.
 
+### Manga
+
+- Manga folders (`docs/api/manga.md`): ZIP and RAR volumes read in place, never unpacked to
+  disk; series, editions, extras, volume numbers and chapters from the names of folders,
+  files and pages; long strips told from pages by their shape; descriptions, scores,
+  covers and banners from AniList, matched by name and year.
+- How far each profile is in each volume, kept when a file is moved or renamed; an older
+  word never undoes a newer one. How each profile reads each series, its edition included.
+
 ### Requests (Discover)
 
 - Discover: trending, seasonal anime, search, filters, title pages with per-season and
@@ -354,3 +363,11 @@ checked by hand.
   is counted from what was heard, kept until the server has it, and the queue with its
   place survives a reload and a change of profile. Wrapped (`/music/wrapped`) and the
   Listening History page that brings in a YouTube Music Takeout.
+- Manga: a page that opens on what is being read, the library with search and five orders, a
+  page for each series (its editions, its volumes with how far one is, the anime made from
+  it when the library has it), and a reader over the whole window: one page, two pages or a
+  long strip, right to left or left to right, whole page or full width, zoom by wheel,
+  pinch or keys, a slider with a small picture of the page under it and marks where chapters
+  begin, the next volume a press after the last page, keys for all of it. The pages ahead
+  are loaded before they are turned to. A place the server did not take is kept in the
+  browser and told later.

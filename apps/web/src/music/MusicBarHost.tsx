@@ -21,7 +21,8 @@ export function useHasMusic(): boolean {
 
 /**
  * Keeps the player bar on every page while there is a queue. A video takes over the
- * sound: on the watch page the music is paused and the bar steps aside.
+ * sound: on the watch page the music is paused and the bar steps aside. Over a manga's
+ * pages the bar steps aside too, and the music plays on.
  */
 export function MusicBarHost() {
   const s = useSession()
@@ -29,7 +30,8 @@ export function MusicBarHost() {
   const state = usePlayer()
   const profile = s?.profileId ?? null
   const video = loc.pathname.startsWith('/watch/')
-  const show = profile != null && state.queue.index >= 0 && !video && loc.pathname !== '/profiles'
+  const reading = loc.pathname.startsWith('/manga/read/')
+  const show = profile != null && state.queue.index >= 0 && !video && !reading && loc.pathname !== '/profiles'
   useEffect(() => {
     if (profile) void restorePlayer()
   }, [profile])
@@ -47,7 +49,7 @@ export function MusicBarHost() {
     return () => document.body.classList.remove('has-mbar')
   }, [show])
   // The kept queue could not be read back: said in the bar's place, with Try again (WP-13).
-  if (!show && profile != null && !video && state.restoreFailed && loc.pathname !== '/profiles') return <RestoreFailed text={state.restoreFailed} />
+  if (!show && profile != null && !video && !reading && state.restoreFailed && loc.pathname !== '/profiles') return <RestoreFailed text={state.restoreFailed} />
   if (!show) return null
   // A bar that could not be drawn is tried again with the next song (it stayed away for
   // the whole visit, the sound going on with nothing to stop it by).

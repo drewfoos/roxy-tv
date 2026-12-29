@@ -3,8 +3,9 @@ import { Link, NavLink, useNavigate } from 'react-router'
 import { api, px } from '../api/client'
 import { useSession } from '../app/useSession'
 import { Avatar } from './TopBar'
-import { IconBookmarkOutline, IconClose, IconExplore, IconGrid, IconHome, IconMore, IconMusicNote, IconSearch, WitchHat } from './Icons'
+import { IconBook, IconBookmarkOutline, IconClose, IconExplore, IconGrid, IconHome, IconMore, IconMusicNote, IconSearch, WitchHat } from './Icons'
 import { useHasMusic } from '../music/MusicBarHost'
+import { useHasManga } from '../manga/useHasManga'
 
 /*
  * The phone app's chrome, translated from apps/android ui/phone (PhoneRoot.kt,
@@ -17,6 +18,7 @@ export function BottomNav() {
   const avatar = s?.profileId && s.profileHasAvatar ? api.profileAvatarUrl(s.profileId, px(26), s.profileAvatarKey) : null
   const cls = ({ isActive }: { isActive: boolean }) => 'bnav__tab' + (isActive ? ' bnav__tab--on' : '')
   const hasMusic = useHasMusic()
+  const hasManga = useHasManga()
   return (
     <nav className="bnav phone-only" aria-label="Tabs">
       <NavLink to="/" end className={cls}>
@@ -35,6 +37,12 @@ export function BottomNav() {
         <NavLink to="/music" className={cls}>
           <IconMusicNote size={26} />
           <span>Music</span>
+        </NavLink>
+      )}
+      {hasManga && (
+        <NavLink to="/manga" className={cls}>
+          <IconBook size={26} />
+          <span>Manga</span>
         </NavLink>
       )}
       <NavLink to="/lists" className={cls}>

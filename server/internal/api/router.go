@@ -28,6 +28,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/keep"
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/manga"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/musicdiscover"
@@ -69,6 +70,7 @@ type Server struct {
 	setup        *setupCode        // what first-time setup asks for (setupcode.go)
 	voice        *voiceCasts       // anime casts per language (voicecast.go); nil without AniList
 	music        *music.Service    // the music folders' scanner and cover pictures (music.go)
+	manga        *manga.Service    // the manga folders' scanner, covers and pages (manga.go)
 	musicTC      *music.Transcoder // songs converted for players that ask (music.go)
 	musicWaves   *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
 	zips         *zipSlots         // albums and playlists being sent as archives (music_download.go)
@@ -137,6 +139,14 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	watchMemory() // the process's memory against its mark, in the log (process.go)
 	if cfg.ScanOnStart || cfg.Watch {
 		safe.Work("music scan", func() { s.music.Run(ctx, musicScanEvery, cfg.ScanOnStart, cfg.Watch) })
+	}
+	var details manga.Details // (a nil *metadata.Service in it would not be nil)
+	if meta != nil {
+		details = meta
+	}
+	s.manga = manga.New(st, filepath.Join(cfg.CacheDir(), "manga", "art"), details)
+	if cfg.ScanOnStart || cfg.Watch {
+		safe.Work("manga scan", func() { s.manga.Run(ctx, mangaScanEvery, cfg.ScanOnStart, cfg.Watch) })
 	}
 	s.startMusicDiscover(ctx)
 	s.loadSavedTMDBKey(context.Background())
@@ -391,6 +401,20 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Delete("/music/folders/{id}", s.musicRemoveFolder)
 			r.Get("/music/scan", s.musicScan)
 			r.Post("/music/scan", s.musicScan)
+			// Manga (manga.go, docs/api/manga.md).
+			r.Get("/manga", s.mangaHome)
+			r.Get("/manga/series/{id}", s.mangaSeries)
+			r.Patch("/manga/series/{id}/choices", s.mangaChoices)
+			r.Get("/manga/volumes/{id}", s.mangaVolume)
+			r.Get("/manga/volumes/{id}/pages/{n}", s.mangaPage)
+			r.Put("/manga/volumes/{id}/progress", s.mangaProgress)
+			r.Post("/manga/read", s.mangaRead)
+			r.Get("/manga/art/{hash}", s.mangaArt)
+			r.Get("/manga/folders", s.mangaFolders)
+			r.Post("/manga/folders", s.mangaAddFolder)
+			r.Delete("/manga/folders/{id}", s.mangaRemoveFolder)
+			r.Get("/manga/scan", s.mangaScan)
+			r.Post("/manga/scan", s.mangaScan)
 		})
 		// An unknown /v1 path is an API error, not the web shell.
 		r.NotFound(func(w http.ResponseWriter, _ *http.Request) { writeError(w, http.StatusNotFound, "no such endpoint") })

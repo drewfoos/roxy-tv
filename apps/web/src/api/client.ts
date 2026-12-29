@@ -109,7 +109,7 @@ export const SLOW_CALL_LIMIT_MS = 120_000
  * is given up on sooner, and said (app/saving.ts).
  */
 export const QUICK_CHANGE_LIMIT_MS = 20_000
-const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/', '/v1/me/progress']
+const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/', '/v1/me/progress', '/v1/manga/']
 
 export function callLimitMs(method: string, path: string): number {
   if (method !== 'GET' && QUICK_CHANGES.some((p) => path.startsWith(p))) return QUICK_CHANGE_LIMIT_MS
@@ -256,7 +256,9 @@ function q(params: Record<string, string | number | boolean | undefined>): strin
 }
 
 /** The request helpers, for the API's other sections (music.ts) that live in files of their own. */
-export const call = { get, post, postLast, del, put, patch, q }
+/** put, for a small change that must outlive the page that makes it. */
+const putLast = <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}, true, true)
+export const call = { get, post, postLast, del, put, putLast, patch, q }
 
 /** The scripts the server has a subtitle fallback font for (GET /v1/subtitles/fallback-font?script=). */
 export type FallbackScript = 'cjk' | 'arab' | 'thai'

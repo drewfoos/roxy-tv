@@ -3,9 +3,10 @@ import { NavLink, useNavigate } from 'react-router'
 import { api, px } from '../api/client'
 import { session } from '../api/session'
 import { useSession } from '../app/useSession'
-import { IconBookmarkOutline, IconClose, IconEdit, IconExpand, IconExplore, IconGrid, IconHistory, IconHome, IconLogout, IconMenu, IconMusicNote, IconSearch, IconSettings, IconSwap, WitchHat } from './Icons'
+import { IconBook, IconBookmarkOutline, IconClose, IconEdit, IconExpand, IconExplore, IconGrid, IconHistory, IconHome, IconLogout, IconMenu, IconMusicNote, IconSearch, IconSettings, IconSwap, WitchHat } from './Icons'
 import { BottomNav, PhoneHomeHeader } from './PhoneChrome'
 import { useHasMusic } from '../music/MusicBarHost'
+import { useHasManga } from '../manga/useHasManga'
 
 /**
  * The top bar, measured from Crunchyroll's: a solid grey bar the full width with no
@@ -30,6 +31,7 @@ export function TopBar({ phone = 'bar' }: { phone?: PhoneChrome }) {
   const [drawer, setDrawer] = useState<'none' | 'account' | 'menu'>('none')
   const searchRef = useRef<HTMLInputElement>(null)
   const hasMusic = useHasMusic()
+  const hasManga = useHasManga()
 
   useEffect(() => {
     if (searching) searchRef.current?.focus()
@@ -80,6 +82,11 @@ export function TopBar({ phone = 'bar' }: { phone?: PhoneChrome }) {
           {hasMusic && (
             <NavLink to="/music" className={link}>
               Music
+            </NavLink>
+          )}
+          {hasManga && (
+            <NavLink to="/manga" className={link}>
+              Manga
             </NavLink>
           )}
         </nav>
@@ -156,6 +163,11 @@ export function TopBar({ phone = 'bar' }: { phone?: PhoneChrome }) {
             {hasMusic && (
               <NavLink to="/music" className="drawer__item" onClick={close}>
                 <IconMusicNote size={22} /> Music
+              </NavLink>
+            )}
+            {hasManga && (
+              <NavLink to="/manga" className="drawer__item" onClick={close}>
+                <IconBook size={22} /> Manga
               </NavLink>
             )}
           </div>

@@ -2,7 +2,7 @@
 
 A self-hosted media server with its own Android TV, phone and web apps: films and shows
 whose styled subtitles play the way they were made on every screen, without the server
-transcoding, and a music library with players of its own.
+transcoding, a music library with players of its own, and a manga reader.
 
 ![Roxy TV's Home on an Android TV: the hero for The Legend of Korra with Continue: S4 E13, the side menu, and Recently added](docs/images/tv-home.jpg)
 
@@ -66,6 +66,13 @@ fast as one without.
 - **Your history**: bring in your YouTube Music listening history from a Google Takeout, and
   Roxy matches it to your library.
 
+### Manga
+
+- **Your volumes** (`.cbz`, `.cbr`), a folder for each series, with covers, descriptions and
+  scores from AniList; several editions of a series side by side.
+- **Web reader**: one page, two pages or one long strip, right to left or left to right,
+  chapters, zoom, and your place kept per profile. The phone app does not have it yet.
+
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Install
@@ -82,7 +89,7 @@ cd roxy-tv/deploy
 
 Open `docker-compose.yml` and, under the `roxy` service, point the media volume at your
 library and list its folders in `ROXY_MEDIA_ROOTS` (and your music folders in
-`ROXY_MUSIC_ROOTS`, or add them later in Library settings). Then build and start it:
+`ROXY_MUSIC_ROOTS`, manga folders in `ROXY_MANGA_ROOTS`, or add them later in Library settings). Then build and start it:
 
 ```
 docker compose up -d --build roxy                                                      # AMD / Intel GPU, or none
@@ -147,7 +154,7 @@ Roxy keeps everything in one SQLite database in its config folder, and is built 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ROADMAP.md](docs/ROADMAP.md),
   [docs/adr/](docs/adr/): design and decisions.
 - [docs/api/native.md](docs/api/native.md): the `/v1` API the apps speak
-  ([comments](docs/api/comments.md), [music](docs/api/music.md)).
+  ([comments](docs/api/comments.md), [music](docs/api/music.md), [manga](docs/api/manga.md)).
 - [docs/research/](docs/research/): how Plex, Jellyfin and other players handle subtitles,
   with sources.
 

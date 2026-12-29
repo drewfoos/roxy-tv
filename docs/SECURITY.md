@@ -132,7 +132,7 @@ page proposed it.)
 The cookie now holds a value of its own:
 
 - it opens a short list of routes, for reading: an item's pictures, a profile's avatar,
-  a seek-preview sheet, a music cover, a song, and a song, an album or a playlist saved
+  a seek-preview sheet, a music cover, a manga's cover or page, a song, and a song, an album or a playlist saved
   as a file (a browser saves by going to an address). Which request is one of them is decided
   by the route the router matched, not by the look of the path. Films are not among
   them: a video's address carries a media token for that one file;
@@ -371,6 +371,11 @@ limits that keep one file or one caller from taking the server down:
 - covers: 8000 pixels a side and 40 megapixels at most, read from the header before
   anything is decoded; smaller copies are made two at a time, each once however many
   ask together, and a picture that cannot be made smaller is not tried again;
+- manga: an archive is read in memory, a page at a time and never unpacked to disk; it has at
+  most 20,000 entries and 8,000 pages, a page is at most 64 MB unpacked whatever its header
+  says, and a RAR that wants a dictionary over 64 MB is refused. Six pages are unpacked at
+  once and two small copies made. A page is sent only when its bytes are a picture's, with
+  a policy that lets it run nothing;
 - a search is looked for by its first 200 bytes and 8 words;
 - a profile has at most 500 playlists of at most 10,000 songs each and of 100,000
   songs together (the list of a profile's playlists looks at every entry of them),

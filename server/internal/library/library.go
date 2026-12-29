@@ -199,6 +199,12 @@ func GuardMediaRoots(ctx context.Context, st *store.Store, configured []string) 
 			roots = append(roots, f.Root)
 		}
 	}
+	// And manga folders.
+	if folders, err := st.MangaFolders(ctx); err == nil {
+		for _, f := range folders {
+			roots = append(roots, f.Root)
+		}
+	}
 	safefs.SetMediaRoots(roots)
 }
 

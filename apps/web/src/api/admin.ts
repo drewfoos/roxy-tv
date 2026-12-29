@@ -116,6 +116,8 @@ export interface BrowseDir {
   videos?: number
   /** Audio files in it, counted the same way (absent on older servers). */
   audio?: number
+  /** Manga volumes in it, counted the same way. */
+  comics?: number
   /** Why a scan leaves this folder alone (download folder, extras...); empty when it doesn't. */
   skip?: string
 }

@@ -36,6 +36,9 @@ const MusicArtist = lazyPage(() => import("../pages/Music"), (m) => m.MusicArtis
 const MusicAlbum = lazyPage(() => import("../pages/Music"), (m) => m.MusicAlbumPage);
 const MusicPlaylist = lazyPage(() => import("../pages/Music"), (m) => m.MusicPlaylistPage);
 const MusicSong = lazyPage(() => import("../pages/Music"), (m) => m.MusicSongPage);
+const Manga = lazyPage(() => import("../pages/Manga"), (m) => m.Manga);
+const MangaSeries = lazyPage(() => import("../pages/MangaSeries"), (m) => m.MangaSeriesView);
+const MangaReader = lazyPage(() => import("../pages/MangaReader"), (m) => m.MangaReader);
 const MusicDiscoverArtist = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverArtistPage);
 const MusicDiscoverAlbum = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverAlbumPage);
 const MusicDiscoverLike = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverLikePage);
@@ -109,7 +112,8 @@ export default function App() {
   // The account settings are one page too, with its own pages inside: keyed by the full
   // path, every link in its column rebuilt the column, and the keyboard's place in it was
   // lost (Tab started again from the top of the site).
-  const pageKey = loc.pathname.startsWith("/watch/") ? "/watch" : /^\/account(\/|$)/.test(loc.pathname) ? "/account" : loc.pathname;
+  // So is the manga reader: going on to the next volume keeps fullscreen.
+  const pageKey = loc.pathname.startsWith("/watch/") ? "/watch" : loc.pathname.startsWith("/manga/read/") ? "/manga/read" : /^\/account(\/|$)/.test(loc.pathname) ? "/account" : loc.pathname;
   return (
     <>
     <NewBuildNotice />
@@ -139,6 +143,9 @@ export default function App() {
         <Route path="/music/discover/artist" element={<MusicDiscoverArtist />} />
         <Route path="/music/discover/album" element={<MusicDiscoverAlbum />} />
         <Route path="/music/discover/like" element={<MusicDiscoverLike />} />
+        <Route path="/manga" element={<Manga />} />
+        <Route path="/manga/series/:id" element={<MangaSeries />} />
+        <Route path="/manga/read/:id" element={<MangaReader />} />
         <Route path="/legal/:doc" element={<Legal />} />
         <Route path="/link" element={<LinkEnter />} />
         <Route path="/link/:code" element={<LinkTv />} />

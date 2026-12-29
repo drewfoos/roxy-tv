@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/manga"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/safe"
@@ -202,9 +203,10 @@ func (s *Server) browseFolders(w http.ResponseWriter, r *http.Request) {
 	type dir struct {
 		Name   string `json:"name"`
 		Path   string `json:"path"`
-		Videos int    `json:"videos"`          // video files up to two levels in (a hint, not a full count)
-		Audio  int    `json:"audio,omitempty"` // audio files, counted the same way (for picking a music folder)
-		Skip   string `json:"skip,omitempty"`  // why a scan leaves it alone (download folder, extras...)
+		Videos int    `json:"videos"`           // video files up to two levels in (a hint, not a full count)
+		Audio  int    `json:"audio,omitempty"`  // audio files, counted the same way (for picking a music folder)
+		Comics int    `json:"comics,omitempty"` // volumes, counted the same way (for a manga folder)
+		Skip   string `json:"skip,omitempty"`   // why a scan leaves it alone (download folder, extras...)
 	}
 	dirs := []dir{}
 	videosHere := 0
@@ -221,7 +223,7 @@ func (s *Server) browseFolders(w http.ResponseWriter, r *http.Request) {
 			if why := library.SkipDirReason(full); why != "" {
 				dirs = append(dirs, dir{Name: name, Path: full, Skip: why})
 			} else {
-				dirs = append(dirs, dir{Name: name, Path: full, Videos: countVideos(full), Audio: countFiles(full, music.IsAudioFile)})
+				dirs = append(dirs, dir{Name: name, Path: full, Videos: countVideos(full), Audio: countFiles(full, music.IsAudioFile), Comics: countFiles(full, manga.IsArchive)})
 			}
 		} else if library.IsVideoFile(name) && library.SkipFileReason(name) == "" {
 			videosHere++

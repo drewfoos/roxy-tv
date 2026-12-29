@@ -105,3 +105,13 @@ export const IconTune = (p: P) => <Svg {...p}><path d="M3 17v2h6v-2H3zM3 5v2h10V
 export const IconSpectrum = (p: P) => <Svg {...p}><path d="M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z" /></Svg>
 export const IconLyrics = (p: P) => <Svg {...p}><path d="M14 9c0-2.04 1.24-3.79 3-4.57V4c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v18l4-4h9c1.1 0 2-.9 2-2v-2.43c-1.76-.78-3-2.53-3-4.57zm-4 5H6v-2h4v2zm3-3H6V9h7v2zm0-3H6V6h7v2z" /><path d="M20 6.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V3h2V1h-4v5.18z" /></Svg>
 export const IconFullscreenExit = (p: P) => <Svg {...p}><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" /></Svg>
+/** An open book: manga. */
+export const IconBook = (p: P) => <Svg {...p}><path d="M12 6.3C10.4 5 8.2 4.4 5.8 4.4c-1.300 0-2.500.2-3.600.5-.4.1-.7.5-.7.900v12.100c0 .6.6 1.100 1.200.900 1-.3 2-.4 3.100-.4 2 0 3.900.5 5.300 1.500.5.3 1.200.3 1.700 0 1.400-1 3.300-1.500 5.300-1.500 1.100 0 2.100.1 3.100.4.600.2 1.200-.3 1.200-.9V5.800c0-.4-.3-.8-.7-.9-1.100-.3-2.300-.5-3.600-.5-2.400 0-4.600.6-6.100 1.900zM3.500 16.600V6.600c.7-.1 1.500-.2 2.300-.2 2.100 0 4 .6 5.200 1.600v9.900c-1.500-.8-3.300-1.300-5.200-1.300-.8 0-1.500 0-2.300 0zm17 0c-.8-.1-1.500-.1-2.300-.1-1.900 0-3.700.4-5.200 1.200V8c1.200-1 3.100-1.600 5.200-1.600.8 0 1.600.1 2.300.2z" /></Svg>
+export const IconList = (p: P) => <Svg {...p}><path d="M4 6h2v2H4zm4 0h12v2H8zM4 11h2v2H4zm4 0h12v2H8zM4 16h2v2H4zm4 0h12v2H8z" /></Svg>
+export const IconPageSingle = (p: P) => <Svg {...p}><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h10V5z" /></Svg>
+export const IconPageDouble = (p: P) => <Svg {...p}><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v10h7V7zm9 0v10h7V7z" /></Svg>
+export const IconPageStrip = (p: P) => <Svg {...p}><path d="M7 1h10v6H7zm2 2v2h6V3zM7 9h10v6H7zm2 2v2h6v-2zm-2 6h10v6H7zm2 2v2h6v-2z" /></Svg>
+export const IconArrowLeft = (p: P) => <Svg {...p}><path d="M20 11H7.800l5.600-5.600L12 4l-8 8 8 8 1.400-1.400L7.800 13H20z" /></Svg>
+export const IconArrowRight = (p: P) => <Svg {...p}><path d="m12 4-1.400 1.400 5.600 5.600H4v2h12.200l-5.600 5.600L12 20l8-8z" /></Svg>
+export const IconFitPage = (p: P) => <Svg {...p}><path d="M5 3h4v2H5v4H3V5a2 2 0 0 1 2-2zm10 0h4a2 2 0 0 1 2 2v4h-2V5h-4zM3 15h2v4h4v2H5a2 2 0 0 1-2-2zm16 0h2v4a2 2 0 0 1-2 2h-4v-2h4zM8 8h8v8H8z" /></Svg>
+export const IconFitWidth = (p: P) => <Svg {...p}><path d="M3 4h2v16H3zm16 0h2v16h-2zM10 8.400 6.400 12l3.600 3.600V13h4v2.600l3.600-3.600L14 8.400V11h-4z" /></Svg>

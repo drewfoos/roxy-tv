@@ -31,6 +31,8 @@ var cookieRoutes = map[string]bool{
 	"HEAD /v1/music/tracks/{id}/download":   true,
 	"GET /v1/music/albums/{id}/download":    true,
 	"GET /v1/music/playlists/{id}/download": true,
+	"GET /v1/manga/art/{hash}":              true,
+	"GET /v1/manga/volumes/{id}/pages/{n}":  true,
 }
 
 // unmeteredRoutes are outside the API's rate limit: media read in ranges like a film, or
@@ -52,8 +54,10 @@ var unmeteredRoutes = map[string]bool{
 	// A song saved as a file is the stream's bytes, read in ranges by whatever saves it.
 	// (An album's or a playlist's archive is one request and is counted like any other:
 	// left out, an archive that was refused could be asked for without end.)
-	"GET /v1/music/tracks/{id}/download":  true,
-	"HEAD /v1/music/tracks/{id}/download": true,
+	"GET /v1/music/tracks/{id}/download":   true,
+	"HEAD /v1/music/tracks/{id}/download":  true,
+	"GET /v1/manga/art/{hash}":             true,
+	"GET /v1/manga/volumes/{id}/pages/{n}": true, // a reader asks for some pages ahead of the one it shows
 }
 
 // unbufferedRoutes are answers a reverse proxy must pass on as they come
