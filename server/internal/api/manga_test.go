@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"fmt"
+	"image/jpeg"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -88,6 +89,35 @@ func TestTheMangaShelfHoldsTheEditionBeingRead(t *testing.T) {
 	w.get("/v1/manga/shelf", w.aliceTok, 200, &s)
 	if got := s.Series[0].Volumes; len(got) != 1 || got[0].ID != other.ID || got[0].Progress == nil {
 		t.Errorf("another edition is being read: %+v", got)
+	}
+}
+
+// The books of a run come on one picture, drawn by the scan already.
+func TestTheBacksOfARunAreOnePicture(t *testing.T) {
+	w := newMangaWorld(t)
+	var s struct {
+		Series []struct {
+			Volumes []model.MangaVolume
+			Backs   []string
+		}
+	}
+	w.get("/v1/manga/shelf", w.aliceTok, 200, &s)
+	if len(s.Series[0].Backs) != 1 {
+		t.Fatalf("%+v", s.Series[0].Backs)
+	}
+	for x, wide := range map[string]int{"1": 3 * 64, "2": 3 * 128} {
+		rec := w.do("GET", "/v1/manga/backs/"+s.Series[0].Backs[0]+"?x="+x, w.aliceTok, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+			t.Fatalf("%d %v", rec.Code, rec.Header())
+		}
+		if img, err := jpeg.DecodeConfig(rec.Body); err != nil || img.Width != wide || img.Height != wide*240/(3*64) {
+			t.Errorf("x%s: %+v %v", x, img, err)
+		}
+	}
+	for _, name := range []string{strings.Repeat("0", 40), "..%2Fart", "x"} {
+		if rec := w.do("GET", "/v1/manga/backs/"+name, w.aliceTok, nil); rec.Code != 404 {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
 	}
 }
 

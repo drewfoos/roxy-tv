@@ -32,6 +32,7 @@ var cookieRoutes = map[string]bool{
 	"GET /v1/music/albums/{id}/download":    true,
 	"GET /v1/music/playlists/{id}/download": true,
 	"GET /v1/manga/art/{hash}":              true,
+	"GET /v1/manga/backs/{name}":            true, // a sheet of books' backs (a CSS background)
 	"GET /v1/manga/volumes/{id}/pages/{n}":  true,
 }
 
@@ -57,6 +58,7 @@ var unmeteredRoutes = map[string]bool{
 	"GET /v1/music/tracks/{id}/download":   true,
 	"HEAD /v1/music/tracks/{id}/download":  true,
 	"GET /v1/manga/art/{hash}":             true,
+	"GET /v1/manga/backs/{name}":           true,
 	"GET /v1/manga/volumes/{id}/pages/{n}": true, // a reader asks for some pages ahead of the one it shows
 }
 

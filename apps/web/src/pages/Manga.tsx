@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { manga, type MangaContinue, type MangaSeries } from '../api/manga'
+import { manga, type MangaContinue, type MangaRun, type MangaSeries } from '../api/manga'
 import { useSession } from '../app/useSession'
 import { useDrawnWidth } from '../hooks/useDrawnWidth'
-import { useAsync, useReloadOnFocus } from '../hooks/useAsync'
+import { useAsync, useReloadOnFocus, type AsyncState } from '../hooks/useAsync'
 import { Art, Row } from '../components/Cards'
 import { LoadError } from '../components/Connection'
 import { Footer } from '../components/Footer'
@@ -69,6 +69,9 @@ export function Manga() {
   const [params, setParams] = useSearchParams()
   const { data, error, loading, reload } = useAsync('manga-home', () => afterPlaces(manga.home))
   useReloadOnFocus(reload)
+  // Asked for beside the page's own answer, not after it.
+  const shelf = useAsync(l.shelf ? 'manga-shelf' : null, () => afterPlaces(manga.shelf))
+  useReloadOnFocus(shelf.reload)
   const typed = params.get('q') ?? ''
   const sort = (SORTS.find((x) => x.id === params.get('sort'))?.id ?? 'title') as Sort
   const change = (key: string, value: string) => {
@@ -146,7 +149,7 @@ export function Manga() {
             <ShelfSwitch />
           </div>
           {shown.length && l.shelf ? (
-            <Wall series={shown} />
+            <Wall series={shown} shelf={shelf} />
           ) : shown.length ? (
             <div className="grid mggrid">
               {shown.map((x) => (
@@ -166,12 +169,11 @@ export function Manga() {
 }
 
 /** The whole library as books: every volume, a series beside the next, in the order chosen. */
-function Wall({ series }: { series: MangaSeries[] }) {
-  const { data, error, loading, reload } = useAsync('manga-shelf', () => afterPlaces(manga.shelf))
-  useReloadOnFocus(reload)
+function Wall({ series, shelf }: { series: MangaSeries[]; shelf: AsyncState<{ series: MangaRun[] }> }) {
+  const { data, error, loading, reload } = shelf
   const runs = useMemo(() => {
-    const books = new Map((data?.series ?? []).map((r) => [r.id, r.volumes]))
-    return series.map((x) => ({ key: x.id, title: x.title, to: `/manga/series/${x.id}`, volumes: books.get(x.id) ?? [] })).filter((r) => r.volumes.length)
+    const books = new Map((data?.series ?? []).map((r) => [r.id, r]))
+    return series.map((x) => ({ key: x.id, title: x.title, to: `/manga/series/${x.id}`, volumes: books.get(x.id)?.volumes ?? [], backs: books.get(x.id)?.backs })).filter((r) => r.volumes.length)
   }, [data, series])
   if (loading && !data) return <GridSkeleton />
   if (!data) return <LoadError error={error} title="Your shelf couldn't be loaded" onRetry={() => reload()} />
@@ -185,8 +187,10 @@ function Hero({ series, entry }: { series: MangaSeries; entry?: MangaContinue })
   const page = volume?.progress?.page ?? 0
   const facts = [series.score ? `★ ${series.score.toFixed(1)}` : null, series.year, ...series.genres.slice(0, 3)].filter(Boolean)
   return (
-    <section className={'mghero' + (series.banner ? ' mghero--banner' : ' mghero--soft')} ref={box} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
-      {back && (series.banner ? <Ink className="mghero__back" src={back} color={series.color} /> : <img className="mghero__back" src={back} alt="" />)}
+    <section className={'mghero' + (series.banner ? ' mghero--banner' : ' mghero--soft')} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
+      <div className="mghero__art" ref={box}>
+        {back && (series.banner ? <Ink src={back} color={series.color} /> : <img src={back} alt="" />)}
+      </div>
       <div className="mghero__in">
         <div className="mghero__words">
           <span className="mghero__say">{entry ? (entry.next ? 'Next up' : 'Continue reading') : 'Start something'}</span>

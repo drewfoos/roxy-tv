@@ -411,6 +411,7 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Put("/manga/volumes/{id}/progress", s.mangaProgress)
 			r.Post("/manga/read", s.mangaRead)
 			r.Get("/manga/art/{hash}", s.mangaArt)
+			r.Get("/manga/backs/{name}", s.mangaBacks)
 			r.Get("/manga/folders", s.mangaFolders)
 			r.Post("/manga/folders", s.mangaAddFolder)
 			r.Delete("/manga/folders/{id}", s.mangaRemoveFolder)

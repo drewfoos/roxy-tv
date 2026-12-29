@@ -57,8 +57,9 @@
 .mggap { height: 46px; }
 .mghero { position: relative; height: clamp(360px, 54vh, 600px); overflow: hidden; background: var(--surface); isolation: isolate; }
 .mghero--wait { height: clamp(360px, 54vh, 600px); }
-.mghero__back { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; z-index: -2; }
-.mghero--soft .mghero__back { inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); filter: blur(36px) saturate(1.2) brightness(0.8); }
+.mghero__art { position: absolute; inset: 0; overflow: hidden; z-index: -2; }
+.mghero__art > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+.mghero--soft .mghero__art > * { inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); filter: blur(36px) saturate(1.2) brightness(0.8); }
 .mghero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to right, rgba(11, 11, 15, 0.94) 0%, rgba(11, 11, 15, 0.78) 34%, rgba(11, 11, 15, 0.22) 68%, rgba(11, 11, 15, 0.45) 100%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 62%, var(--bg) 100%); }
 .mghero__in { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 48px; padding: 24px calc(var(--gutter) + 2vw) 36px var(--gutter); }
 .mghero__words { min-width: 0; max-width: 620px; display: flex; flex-direction: column; gap: 12px; }
@@ -80,6 +81,7 @@
 .mgtop__back { position: absolute; inset: 0 0 auto; height: clamp(300px, 44vh, 480px); overflow: hidden; z-index: -1; background: var(--surface); }
 .mgtop__back img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
 .mgtop--soft .mgtop__back img { filter: blur(36px) saturate(1.2) brightness(0.75); transform: scale(1.15); }
+.mgtop__art { position: absolute; inset: 0; }
 .mgtop__back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to bottom, rgba(11, 11, 15, 0.15) 0%, rgba(11, 11, 15, 0.62) 55%, var(--bg) 100%); }
 .mgtop__in { display: grid; grid-template-columns: clamp(180px, 17vw, 300px) minmax(0, 1fr); gap: clamp(24px, 3vw, 52px); align-items: start; padding: clamp(110px, 17vh, 190px) var(--gutter) 0; }
 .mgtop__cover { position: relative; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; background: var(--surface-high); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.06); }
@@ -101,6 +103,21 @@
 .mgtop__anime a { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 700; }
 .mgtop__anime a:hover { color: var(--accent-light); }
 
+/*
+ * A banner is 1900 x 400 at the source, whatever the window: over the whole of a very wide
+ * one it was drawn at nearly twice its size. It is a card as high as its art bears (a
+ * quarter over its own size at most), the art at the right in its own shape, coming out of
+ * a ground in the series' colour where the card is wider than it.
+ */
+@media (min-width: 800px) {
+  .mghero, .mghero--wait { height: clamp(340px, 46vh, 500px); margin: 16px var(--gutter) 0; border-radius: 16px; }
+  .mghero { background: linear-gradient(to right, #0d0d12, color-mix(in srgb, var(--tint) 34%, #0d0d12) 60%); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
+  .mghero::before { background: linear-gradient(to right, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.66) 34%, rgba(11, 11, 15, 0) 66%), linear-gradient(to bottom, rgba(11, 11, 15, 0) 60%, rgba(11, 11, 15, 0.5) 100%); }
+  .mghero::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); pointer-events: none; }
+  .mghero__in { padding: 24px 40px; }
+  .mghero--banner .mghero__art, .mgtop--banner .mgtop__art { left: auto; right: 0; height: 100%; aspect-ratio: 4.75; max-width: 100%; -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 34%); mask-image: linear-gradient(to right, transparent 0%, #000 34%); }
+  .mgtop--banner .mgtop__back { background: linear-gradient(to right, #0d0d12, color-mix(in srgb, var(--tint) 34%, #0d0d12) 60%); }
+}
 @media (max-width: 799px) {
   .mghero__cover { height: min(76%, 300px); }
 }
@@ -155,18 +172,22 @@
 /* The board: its top seen from a little above, and its edge. */
 .mgboard::before { content: ""; position: absolute; left: 0; right: 0; bottom: 20px; height: 16px; background: linear-gradient(to bottom, #15151b, #24242d); clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 100%, 0 100%); }
 .mgboard::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 20px; border-radius: 0 0 4px 4px; background: linear-gradient(to bottom, #34343f, #22222a 40%, #1a1a21); box-shadow: 0 18px 28px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
-.mgrun { min-width: 0; padding-bottom: 27px; }
+.mgrun { position: relative; flex: none; padding-bottom: 27px; }
 .mgrun__books { display: flex; align-items: flex-end; gap: 2px; }
-.mgplate { position: absolute; bottom: 2px; max-width: 220px; height: 16px; padding: 0 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); color: #cfcfd6; font-size: 11px; font-weight: 700; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background-color 140ms, color 140ms; }
+.mgplate { position: absolute; left: 0; bottom: 2px; box-sizing: border-box; max-width: 100%; height: 16px; padding: 0 8px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); color: #cfcfd6; font-size: 11px; font-weight: 700; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background-color 140ms, color 140ms; }
 .mgplate:hover, .mgplate:focus-visible { background: #fff; color: #0b0b0f; }
 .mgbook { position: relative; flex: none; width: var(--t); height: var(--h); transition: width 340ms var(--mg-out); }
 .mgbook--out { z-index: 3; width: calc(var(--w) * 0.97 + var(--t) * 0.24); }
-.mgbook__hit { position: absolute; inset: 0; display: block; perspective: 1100px; perspective-origin: 50% -14%; outline: none; }
+.mgbook__hit { position: absolute; inset: 0; display: block; outline: none; }
+.mgbook--box .mgbook__hit { perspective: 1100px; perspective-origin: 50% -14%; }
 /* A box: its back to the room, the cover along its left side (bound at the right, as manga is). */
-.mgbook__body { position: absolute; left: 0; top: 0; width: var(--t); height: 100%; transform-style: preserve-3d; transform-origin: 0 50%; transition: transform 340ms var(--mg-out); }
+.mgbook__body { position: absolute; left: 0; top: 0; width: var(--t); height: 100%; transform-origin: 0 50%; transition: transform 340ms var(--mg-out); }
+.mgbook--box .mgbook__body { transform-style: preserve-3d; }
+/* Flat, its pages are a line above it; a box has a top. */
+.mgbook:not(.mgbook--box) .mgbook__body::before { content: ""; position: absolute; left: 1px; right: 1px; bottom: 100%; height: 4px; background: #bdb7a8; clip-path: polygon(2px 0, calc(100% - 2px) 0, 100% 100%, 0 100%); }
 .mgbook--out .mgbook__body { transform: translateX(calc(var(--w) * 0.97)) translateZ(26px) rotateY(76deg); }
-.mgbook__back { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: 2px; background: #2a2a33; backface-visibility: hidden; }
-.mgbook__back img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 30% 50%; }
+.mgbook__back { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: 2px; background: #2a2a33 no-repeat; }
+.mgbook--box .mgbook__back { backface-visibility: hidden; }
 /* Rounded like a back, dark enough for its words. */
 .mgbook__back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to right, rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.1) 22%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.45)), linear-gradient(to bottom, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.3) 60%, rgba(0, 0, 0, 0.72)); }
 .mgbook__title { position: relative; z-index: 1; max-height: calc(100% - 62px); margin: 14px 0 auto; padding: 7px 1px; border-radius: 2px; background: rgba(8, 8, 12, 0.62); writing-mode: vertical-rl; line-height: 16px; color: #fff; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9); }

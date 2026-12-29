@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PageSize } from '../api/manga'
-import { boards, thickness } from './boards'
+import { backsOf, BACKS_A_SHEET, boards, plateWidth, thickness } from './boards'
 import { at, volumeOf } from './fixtures'
 import { fly, land } from './fly'
 import { dusk } from './glow'
@@ -68,6 +68,32 @@ describe('the shelf', () => {
   })
 })
 
+describe("a series' name under its books", () => {
+  const books = (key: string, n: number) => Array.from({ length: n }, (_, i) => volumeOf(i + 1, { id: key + i, pages: 200 }))
+  const runs = [
+    { key: 'a', title: 'Akira', volumes: books('a', 6) },
+    { key: 'b', title: 'Akira - Akira Club', volumes: books('b', 1) },
+    { key: 'c', title: 'Akira - Epic Colored Edition', volumes: books('c', 6) },
+  ]
+  it('has room of its own beside a single thin book', () => {
+    const [board] = boards(runs, 1800, 240, 160, 2, 26)
+    expect(board.runs.map((r) => r.run.key)).toEqual(['a', 'b', 'c'])
+    expect(board.runs[1].wide).toBe(plateWidth('Akira - Akira Club'))
+    expect(board.runs[1].wide).toBeGreaterThan(2 * thickness({ pages: 200 }, 240))
+  })
+  it('and is counted: what no longer fits goes to the next board', () => {
+    for (const room of [340, 420, 700, 900, 1300])
+      for (const b of boards(runs, room, 240, 160, 2, 26)) expect(b.runs.reduce((sum, r) => sum + r.wide, (b.runs.length - 1) * 26)).toBeLessThanOrEqual(room - 160)
+  })
+  it('a book finds its back on the sheets, whichever way the shelf is turned', () => {
+    const of = books('x', BACKS_A_SHEET + 2)
+    const backs = backsOf({ key: 'x', volumes: [...of].reverse(), of, backs: ['one', 'two'] })
+    expect(backs.get('x0')).toEqual({ sheet: 'one', cell: 0 })
+    expect(backs.get('x' + (BACKS_A_SHEET + 1))).toEqual({ sheet: 'two', cell: 1 })
+    expect(backsOf({ key: 'x', volumes: of }).size).toBe(0) // an older server: books without pictures
+  })
+})
+
 describe('the light behind a page', () => {
   it('keeps a hue and stays dim; black on white is dusk', () => {
     const [r, g, b] = dusk(240, 80, 40).match(/\d+/g)!.map(Number)
@@ -123,6 +149,16 @@ describe('in the page', () => {
     expect(books().map((b) => b.classList.contains('mgbook--out'))).toEqual([false, true])
     await act(async () => void document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
     expect(books().some((b) => b.classList.contains('mgbook--out'))).toBe(false)
+  })
+
+  it('a shelf asks for one picture a series, and is flat until a book is reached for', async () => {
+    await draw(<Shelf runs={[{ key: 'x', title: 'Akira', volumes: [volumeOf(1), volumeOf(2), volumeOf(3)], backs: ['aa'] }]} />)
+    expect(host.querySelectorAll('img').length).toBe(0)
+    const made = new Set(books().map((b) => b.querySelector<HTMLElement>('.mgbook__back')!.style.backgroundImage))
+    expect([...made]).toEqual(['url("/v1/manga/backs/aa?x=1")'])
+    expect(host.querySelectorAll('.mgbook--box, .mgbook__cover').length).toBe(0)
+    await tap(books()[1].querySelector('a')!, 'touch')
+    expect(host.querySelectorAll('.mgbook--box').length).toBe(1)
   })
 
   it('without WebGL the banner is the picture as it is', async () => {

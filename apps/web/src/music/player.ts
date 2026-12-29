@@ -788,6 +788,19 @@ export const player = {
     mediaTrack(null)
     saveNow()
   },
+  /**
+   * Stops and puts the player away, its queue with it. What comes back brings all of it
+   * back, playing or not as it was, unless something else was started meanwhile.
+   */
+  close(): () => void {
+    const was = { queue: state.queue, from: state.from, playing: state.playing, position: progress.position, key: storageKey() }
+    player.clear()
+    return () => {
+      if (was.queue.index < 0 || currentTrack() || storageKey() !== was.key) return
+      set({ queue: was.queue, from: was.from })
+      load(was.queue.index, was.playing, was.position)
+    }
+  },
   setShuffle(on: boolean) {
     set({ shuffle: on, queue: setShuffle(state.queue, on) })
     queueChanged()

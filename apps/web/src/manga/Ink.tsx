@@ -9,7 +9,7 @@ const VERTEX = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0);
  * pixels) with an edge of growing dots; `flood` lets it through everywhere.
  */
 const FRAGMENT = `
-precision mediump float;
+precision highp float;
 uniform sampler2D art;
 uniform vec2 size, shape, at;
 uniform float dot_, flood, time;
@@ -25,9 +25,23 @@ vec3 see(vec2 px) {
   vec2 over = shape * k - size;
   return texture2D(art, (px + over * at) / (shape * k)).rgb;
 }
+/* As see(), enlarged with a curve and not a ramp (Catmull-Rom, in five looks): a banner is
+   small at the source, and drawn larger than it is a plain stretch is soft. */
+vec3 sharp(vec2 px) {
+  float k = max(size.x / shape.x, size.y / shape.y);
+  vec2 p = (px + (shape * k - size) * at) / k;
+  vec2 c = floor(p - 0.5) + 0.5, f = p - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, a = (c - 1.0) / shape, m = (c + w2 / w12) / shape, z = (c + 2.0) / shape;
+  vec4 sum = vec4(texture2D(art, m).rgb, 1.0) * w12.x * w12.y;
+  sum += vec4(texture2D(art, vec2(m.x, a.y)).rgb, 1.0) * w12.x * w0.y + vec4(texture2D(art, vec2(a.x, m.y)).rgb, 1.0) * w0.x * w12.y;
+  sum += vec4(texture2D(art, vec2(z.x, m.y)).rgb, 1.0) * w3.x * w12.y + vec4(texture2D(art, vec2(m.x, z.y)).rgb, 1.0) * w12.x * w3.y;
+  return clamp(sum.rgb / sum.a, 0.0, 1.0);
+}
 void main() {
   vec2 px = vec2(gl_FragCoord.x, size.y - gl_FragCoord.y);
-  vec3 colour = see(px);
+  vec3 colour = sharp(px);
   float s = dot_ * 0.15;
   float l = light(colour);
   float gx = light(see(px + vec2(s, 0))) - light(see(px - vec2(s, 0)));
@@ -113,7 +127,8 @@ export function Ink({ src, color, className, at = [0.5, 0.3] }: { src: string; c
       odd = !odd
       const calm = !mouse.on && !mouse.whole && now - ready > 2600
       if (calm && odd) return // it only drifts: every other frame does
-      const scale = Math.min(window.devicePixelRatio || 1, 1.5)
+      // As fine as the screen, up to some four million dots.
+      const scale = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4e6 / Math.max(1, el.offsetWidth * el.offsetHeight)))
       const w = Math.round(el.offsetWidth * scale)
       const h = Math.round(el.offsetHeight * scale)
       if (!w || !h) return

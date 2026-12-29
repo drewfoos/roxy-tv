@@ -33,7 +33,8 @@ profile named by `X-Roxy-Profile`.
 | Route | Answer |
 |---|---|
 | `GET /v1/manga` | `{continue: [{series, volume, next}], series: [series]}`: what to go on with (the last read first; `next`: not begun, the one before it was finished), and every series by title |
-| `GET /v1/manga/shelf` | `{series: [{id, title, volumes}]}`: every volume, for a shelf; of a series' editions the one being read, else the first |
+| `GET /v1/manga/shelf` | `{series: [{id, title, volumes, backs}]}`: every volume, for a shelf; of a series' editions the one being read, else the first |
+| `GET /v1/manga/backs/{name}?x=1\|2` | The backs of up to 40 books on one JPEG, side by side, each 64 x 240 pixels (`x=2`: twice that). `backs` (here and on an edition) names a run's sheets in the order of its volumes; a name goes by the covers, so a sheet may be kept for good |
 | `GET /v1/manga/series/{id}` | `{series, editions: [{id, name, kind, volumes}], continue?, choices, anime}`; `kind` is `main`, `other` or `extra`; `anime` are the library's own titles made from it |
 | `PATCH /v1/manga/series/{id}/choices` | How the profile reads the series: `{mode?, direction?, shifted?, editionId?, favorite?}`, answered with all of them. `mode` is `single`, `double` or `strip`, `direction` `rtl` or `ltr`; `""` takes a choice back |
 | `GET /v1/manga/volumes/{id}` | What a reader needs: `{series, volume, edition, pages: [[width, height]], chapters: [{page, name, title?}], choices, version, previous?, next?}`. A page the server cannot measure is `[0, 0]` |

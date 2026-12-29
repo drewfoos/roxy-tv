@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
+	"github.com/roxy-media/roxy/server/internal/music"
 	"github.com/roxy-media/roxy/server/internal/room"
 )
 
@@ -81,4 +81,4 @@ func (s *Server) makeMusicCovers(ctx context.Context, gap time.Duration) {
 }
 
 // coverCopy is where the copy of a cover at one of the server's widths is.
-func coverCopy(path string, width int) string { return fmt.Sprintf("%s.w%d.jpg", path, width) }
+func coverCopy(path string, width int) string { return music.CopyPath(path, width) }

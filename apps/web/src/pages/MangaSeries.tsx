@@ -104,7 +104,7 @@ export function MangaSeriesView() {
         )}
         <ShelfSwitch />
       </div>
-      {edition && <Volumes key={edition.id} name={data.series.title} volumes={volumes} shelf={l.shelf} onMark={markIn(edition)} />}
+      {edition && <Volumes key={edition.id} name={data.series.title} edition={edition} volumes={volumes} shelf={l.shelf} onMark={markIn(edition)} />}
       {editions.length > 0 &&
         extras.map((e) => (
           <section key={e.id}>
@@ -112,7 +112,7 @@ export function MangaSeriesView() {
               <h2>{e.name}</h2>
               <span className="mghead__count">{e.volumes.length}</span>
             </div>
-            <Volumes name={data.series.title} volumes={e.volumes} shelf={l.shelf} onMark={markIn(e)} />
+            <Volumes name={data.series.title} edition={e} volumes={e.volumes} shelf={l.shelf} onMark={markIn(e)} />
           </section>
         ))}
       <Footer />
@@ -120,9 +120,9 @@ export function MangaSeriesView() {
   )
 }
 
-function Volumes({ name, volumes, shelf, onMark }: { name: string; volumes: MangaVolume[]; shelf: boolean; onMark: (v: MangaVolume) => (upTo: boolean, read: boolean) => Promise<void> }) {
+function Volumes({ name, edition, volumes, shelf, onMark }: { name: string; edition: MangaEdition; volumes: MangaVolume[]; shelf: boolean; onMark: (v: MangaVolume) => (upTo: boolean, read: boolean) => Promise<void> }) {
   const [busy, setBusy] = useState(false)
-  const runs = useMemo(() => [{ key: 'all', volumes }], [volumes])
+  const runs = useMemo(() => [{ key: 'all', volumes, backs: edition.backs, of: edition.volumes }], [volumes, edition])
   if (!shelf)
     return (
       <div className="grid mggrid">
@@ -160,10 +160,12 @@ function Head({ data, edition, onMark, onChanged }: { data: MangaSeriesPage; edi
     ...(volumes.some((v) => v.progress) ? [{ label: 'Mark all as not read', onSelect: () => void onMark(volumes, false) }] : []),
   ]
   return (
-    <section className={'mgtop' + (series.banner ? '' : ' mgtop--soft')} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
+    <section className={'mgtop' + (series.banner ? ' mgtop--banner' : ' mgtop--soft')} style={{ '--tint': series.color || '#1b5fa8' } as React.CSSProperties}>
       <PhoneTitleHeader title={series.title} />
-      <div className="mgtop__back" ref={box}>
-        {back && (series.banner ? <Ink src={back} color={series.color} /> : <img src={back} alt="" />)}
+      <div className="mgtop__back">
+        <div className="mgtop__art" ref={box}>
+          {back && (series.banner ? <Ink src={back} color={series.color} /> : <img src={back} alt="" />)}
+        </div>
       </div>
       <div className="mgtop__in">
         <div className="mgtop__cover">

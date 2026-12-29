@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/manga"
 	"github.com/roxy-media/roxy/server/internal/model"
 	"github.com/roxy-media/roxy/server/internal/safe"
 	"github.com/roxy-media/roxy/server/internal/safefs"
@@ -49,7 +50,7 @@ func (s *Server) mangaHome(w http.ResponseWriter, r *http.Request) {
 	writeTagged(w, r, map[string]any{"continue": shelf.Continue(mangaContinueMax), "series": append([]model.MangaSeries{}, series...)})
 }
 
-// GET /v1/manga/shelf -> {series: [{id, title, volumes}]}: every volume, as the books of a
+// GET /v1/manga/shelf -> {series: [{id, title, volumes, backs}]}: every volume, as the books of a
 // shelf. Of a series' editions it is the one being read, else the first.
 func (s *Server) mangaShelf(w http.ResponseWriter, r *http.Request) {
 	p := userFrom(w, r)
@@ -65,10 +66,12 @@ func (s *Server) mangaShelf(w http.ResponseWriter, r *http.Request) {
 		ID      string              `json:"id"`
 		Title   string              `json:"title"`
 		Volumes []model.MangaVolume `json:"volumes"`
+		Backs   []string            `json:"backs,omitempty"`
 	}
 	out := make([]run, 0, len(shelf.Series))
 	for _, m := range shelf.Series {
-		out = append(out, run{m.ID, m.Title, append([]model.MangaVolume{}, shelf.Reading(m.ID).Volumes...)})
+		volumes := shelf.Reading(m.ID).Volumes
+		out = append(out, run{m.ID, m.Title, append([]model.MangaVolume{}, volumes...), manga.Backs(volumes)})
 	}
 	writeTagged(w, r, map[string]any{"series": out})
 }
@@ -92,6 +95,9 @@ func (s *Server) mangaSeries(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	for i, e := range shelf.Editions[m.ID] {
+		shelf.Editions[m.ID][i].Backs = manga.Backs(e.Volumes)
 	}
 	out := map[string]any{"series": m, "editions": shelf.Editions[m.ID], "choices": choices, "anime": append([]model.MangaAnime{}, anime...)}
 	if c, ok := shelf.GoOn(*m); ok {
@@ -411,6 +417,38 @@ func (s *Server) mangaRead(w http.ResponseWriter, r *http.Request) {
 
 // GET /v1/manga/art/{hash}[?w=<px>]: a cover or a banner, as /v1/music/art/{hash}.
 func (s *Server) mangaArt(w http.ResponseWriter, r *http.Request) { sendArt(w, r, s.manga.Art(), nil) }
+
+// GET /v1/manga/backs/{name}?x=1|2: the backs of up to 40 books on one picture, side by
+// side (manga.Backs). Its name goes by its covers, so it never changes.
+func (s *Server) mangaBacks(w http.ResponseWriter, r *http.Request) {
+	scale := 1
+	if r.URL.Query().Get("x") == "2" {
+		scale = 2
+	}
+	file, err := s.manga.BacksFile(r.Context(), chi.URLParam(r, "name"), scale)
+	if errors.Is(err, manga.ErrNoBacks) {
+		writeError(w, 404, "no such picture")
+		return
+	}
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable") // signed-in only: no shared cache
+	http.ServeContent(w, r, "", fi.ModTime(), f)
+}
 
 // ---- manga folders (admin) ----
 

@@ -45,6 +45,8 @@ type MangaEdition struct {
 	Name    string        `json:"name"`
 	Kind    string        `json:"kind"` // main, other, extra
 	Volumes []MangaVolume `json:"volumes"`
+	// Backs are the sheets with the backs of its volumes, in their order (GET /v1/manga/backs).
+	Backs []string `json:"backs,omitempty"`
 }
 
 // MangaVolume is one archive of pages.

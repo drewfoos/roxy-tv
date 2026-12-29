@@ -433,6 +433,27 @@ describe('the player bar', () => {
   // big player's over the big player, and closing it goes back there. The bar stayed under
   // "now playing" with a second seek line, and "now playing" had a queue tab of its own;
   // the bar's Queue button closed the big player (`open` was one state).
+  it('is put away with its music, and brought back as it was', async () => {
+    await act(async () => root.render(<MemoryRouter><MusicBarHost /></MemoryRouter>))
+    await act(async () => player.playTracks(list, 1))
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    await click(button('Stop and close the player'))
+    expect($('.mbar')).toBeNull()
+    expect(player.get()).toMatchObject({ playing: false, queue: { index: -1 } })
+    expect(toast.text()).toBe('Music stopped')
+    await click(toast.button())
+    expect(currentTrack()?.id).toBe('b')
+    expect(player.get()).toMatchObject({ playing: true, queue: { index: 1 } })
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['a', 'b', 'hi'])
+    expect($('.mbar')).toBeTruthy()
+    // Something else was started before Undo was pressed: that stays.
+    await click(button('Stop and close the player'))
+    const undo = toast.button()
+    await act(async () => player.playTracks([flac]))
+    await click(undo)
+    expect(player.get().queue.tracks.map((t) => t.id)).toEqual(['hi'])
+  })
+
   describe('"now playing" in the bar\'s place', () => {
     it('has the controls of its own, and the bar under it takes nothing', async () => {
       await act(async () => player.playTracks(list, 0, { shuffle: false }))

@@ -758,7 +758,7 @@ html.music-now body { padding-right: var(--music-sbw, 0px); }
   .mbar__cover { width: 44px; }
   .mbar__buttons { gap: 0; }
   .mbar__buttons .micon:nth-child(2) { display: none; }
-  .mbar__rest .micon:not([aria-label='Queue']), .mbar__volume { display: none; }
+  .mbar__rest .micon:not([aria-label='Queue'], .mbar__close), .mbar__volume { display: none; }
   /* (The settings are in "now playing" here: its controls have a button for them.) */
   .mqueue { top: 0; width: 100vw; border-left: 0; }
   .trow { padding: 0 4px; gap: 10px; grid-template-columns: 40px minmax(0, 1fr) 44px 32px; min-height: 60px; }

@@ -57,6 +57,7 @@ export interface MangaEdition {
   name: string
   kind: 'main' | 'other' | 'extra'
   volumes: MangaVolume[]
+  backs?: string[]
 }
 
 export type MangaMode = 'single' | 'double' | 'strip'
@@ -87,6 +88,8 @@ export interface MangaRun {
   id: string
   title: string
   volumes: MangaVolume[]
+  /** The sheets with their backs, 40 books on each. */
+  backs?: string[]
 }
 
 export interface MangaSeriesPage {
@@ -153,6 +156,9 @@ export const manga = {
     if (!hash || !/^[0-9A-Za-z_-]{1,128}$/.test(hash)) return null
     return '/v1/manga/art/' + hash + (widthPx && widthPx > 0 ? '?w=' + serverWidth(Math.round(widthPx)) : '')
   },
+
+  /** A sheet of books' backs, at one or two pixels for each CSS pixel. */
+  backsUrl: (name: string, sharp: boolean) => `/v1/manga/backs/${encodeURIComponent(name)}?x=${sharp ? 2 : 1}`,
 
   // ---- folders (admin) ----
   folders: () => call.get<{ folders: MangaFolder[]; scan: MangaScan }>('/v1/manga/folders'),

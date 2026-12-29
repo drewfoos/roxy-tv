@@ -59,6 +59,7 @@ type Service struct {
 	open    opened
 	reading chan struct{} // pages being unpacked for readers
 	making  chan struct{} // small copies of pages being made
+	backs   chan struct{} // a sheet of books' backs being made
 
 	mu       sync.Mutex
 	scanning bool
@@ -100,7 +101,7 @@ type FolderResult struct {
 
 // New makes the service. Covers are kept under artDir (inside the data folder).
 func New(st *store.Store, artDir string, details Details) *Service {
-	return &Service{store: st, art: music.NewArtStore(artDir), details: details, Workers: 4, reading: make(chan struct{}, 6), making: make(chan struct{}, 2), unread: map[string]unreadFile{}}
+	return &Service{store: st, art: music.NewArtStore(artDir), details: details, Workers: 4, reading: make(chan struct{}, 6), making: make(chan struct{}, 2), backs: make(chan struct{}, 1), unread: map[string]unreadFile{}}
 }
 
 // Art is where the covers are kept.
@@ -292,6 +293,9 @@ func (s *Service) scanAll(ctx context.Context) ([]FolderResult, error) {
 				slog.Warn("manga: pictures not cleaned up", "err", err)
 			}
 		}
+	}
+	if err := s.makeAllBacks(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("manga: the shelf's books could not all be drawn", "err", err) // (tried again when they are asked for)
 	}
 	return results, nil
 }

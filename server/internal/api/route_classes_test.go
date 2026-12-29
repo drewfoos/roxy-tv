@@ -211,6 +211,7 @@ GET    /v1/link/{code}                         user
 DELETE /v1/manga/folders/{id}                  admin
 GET    /v1/manga                               user
 GET    /v1/manga/art/{hash}                    user
+GET    /v1/manga/backs/{name}                  user
 GET    /v1/manga/folders                       admin
 GET    /v1/manga/scan                          admin
 GET    /v1/manga/series/{id}                   user

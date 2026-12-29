@@ -319,6 +319,9 @@ export function MusicBar() {
             <IconQueue size={22} />
           </button>
           <Volume />
+          <button type="button" className="micon mbar__close" onClick={() => toast.show('Music stopped', undefined, { label: 'Undo', onSelect: player.close() })} aria-label="Stop and close the player" title="Stop and close the player">
+            <IconClose size={20} />
+          </button>
         </div>
         {state.error && (
           <div className="mbar__error" role="alert">

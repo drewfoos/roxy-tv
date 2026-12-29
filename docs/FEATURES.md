@@ -371,6 +371,7 @@ checked by hand.
   begin, the next volume a press after the last page, keys for all of it. The pages ahead
   are loaded before they are turned to. A place the server did not take is kept in the
   browser and told later.
+- The music's bar can be closed on every page: the music stops, and Undo brings the queue back.
 - Manga, how it looks: volumes stand as books on a shelf, their backs cut from their covers
   and as thick as they have pages; one comes out and turns its cover under the mouse (or at
   a first tap), and a pressed cover becomes the page it opens on. Banners are drawn in ink

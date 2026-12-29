@@ -58,6 +58,9 @@ func (a *ArtStore) Path(hash string) string {
 	return filepath.Join(a.dir, hash[:2], hash)
 }
 
+// CopyPath is where the copy of a picture at one of the server's widths is.
+func CopyPath(path string, width int) string { return fmt.Sprintf("%s.w%d.jpg", path, width) }
+
 // Has reports whether the picture with this hash is in the store. An empty file is not a
 // picture (a power cut can leave one where a picture was being written): it was "in the
 // store" for good, and the song showed no cover.
