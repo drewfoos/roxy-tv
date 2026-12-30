@@ -97,7 +97,11 @@ let fetched: string[]
 const settle = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve()
 }
-const wait = () => new Promise((r) => setTimeout(r, 5))
+/** Until the song made ready to follow is decoded and in memory (5 ms was too little for it on a busy machine). */
+const ready = async (engine: Engine, kind = 'buffer') => {
+  await vi.waitFor(() => expect((engine as unknown as { next: { kind: string } | null }).next?.kind, 'made ready from memory, for a join to the sample').toBe(kind), { timeout: 3000, interval: 2 })
+  await settle()
+}
 const sounding = () => FakeContext.last!.nodes.filter((n) => !n.stopped)
 
 beforeEach(() => {
@@ -166,10 +170,7 @@ describe('the song made ready to follow', () => {
     await settle() // the fetch of b is under way
     engine.setNext(null) // let go (the queue changed), which stops that fetch
     engine.setNext(track('b')) // and asked for again
-    await wait()
-    await settle()
-    const next = (engine as unknown as { next: { kind: string } | null }).next
-    expect(next?.kind, 'made ready from memory, for a join to the sample').toBe('buffer')
+    await ready(engine)
   })
 
   it('is not held on to after everything was let go', async () => {
@@ -177,8 +178,7 @@ describe('the song made ready to follow', () => {
     const engine = new Engine()
     engine.load(track('a'), true)
     engine.setNext(track('b'))
-    await wait()
-    await settle()
+    await ready(engine)
     expect(engine.memory().songs).toBeGreaterThan(0)
     engine.clear()
     expect(engine.memory().songs).toBe(0)
@@ -195,8 +195,7 @@ describe('a pause that lands in the moment a song ends', () => {
     engine.on((e) => events.push(e))
     engine.load(track('a'), true)
     engine.setNext(track('b', nextOver))
-    await wait()
-    await settle()
+    await ready(engine, nextOver.exact === false ? 'element' : 'buffer')
     const el = FakeAudio.made.find((a) => a.src.endsWith('/s/a'))!
     // The browser has the element paused and ended already; its two events are still to come.
     el.paused = true

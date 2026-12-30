@@ -76,6 +76,11 @@ it('gives a tall logo little more height than a wide one, so the name stays put'
   const [, w, h] = /aspect-ratio: (\d+) \/ (\d+)/.exec(box) ?? []
   // A wide logo (Bunny Girl Senpai's) is about 4.6 to 1.
   expect(4.6 / (Number(w) / Number(h))).toBeLessThan(1.6)
+  // And they are large (Drew: "too small"): the box grows with the window and has half of the
+  // card's columns, at every width from here on (it had three of twelve from 1024 px).
+  expect(box).toMatch(/--logo-h: clamp\([^)]*vw/)
+  const after = css.slice(start)
+  expect(after.match(/\.hero__head \{ grid-column: [^;]+/g)).toEqual(['.hero__head { grid-column: 1 / span 6'])
 })
 
 // A press anywhere on the card goes to the title; Play, the list button and the name stay
