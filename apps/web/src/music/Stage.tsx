@@ -30,7 +30,7 @@ export function stageSongs(songs: MusicTrack[], current: MusicTrack | null): Mus
  * are), the one looked at named beside it. It goes to the song that plays when that changes.
  * `onLook` is told which song is looked at: the page takes its colours.
  */
-export function Stage({ songs, title, onLook, children }: { songs: MusicTrack[]; title: string; onLook: (t: MusicTrack) => void; children?: ReactNode }) {
+export function Stage({ songs, title, onLook, children, below }: { songs: MusicTrack[]; title: string; onLook: (t: MusicTrack) => void; children?: ReactNode; /** What stands under its buttons. */ below?: ReactNode }) {
   const current = useCurrentTrack()
   const playing = usePlaying()
   const list = useMemo(() => stageSongs(songs, current), [songs, current])
@@ -86,6 +86,7 @@ export function Stage({ songs, title, onLook, children }: { songs: MusicTrack[];
             <MoreButton label={'More for ' + t.title} open={!!menu.at} onClick={menu.toggle} />
             {menu.at && <SongsMenu at={menu.at} onClose={menu.close} tracks={async () => [t]} single={t} />}
           </div>
+          {below}
         </div>
         <Crate tracks={list} at={at} onAt={go} onPlay={play} playingId={isPlaying ? t.id : null} label={title} />
         {list.length > 1 && (

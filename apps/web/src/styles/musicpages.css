@@ -41,6 +41,24 @@
 .mtop .music__search:hover { background: rgba(255, 255, 255, 0.15); }
 .mtop .music__search input::placeholder { color: rgba(255, 255, 255, 0.6); }
 
+/* Under the app's own bar the tabs are no second bar: a pill in the middle of the page, with
+   room above it, that floats clear of the bar when the page is scrolled. */
+@media (min-width: 601px) {
+  .mtop { top: calc(var(--topbar-h) + 14px); justify-content: center; margin-top: 30px; margin-bottom: 22px; padding-top: 0; padding-bottom: 0; pointer-events: none; }
+  .mtop > * { pointer-events: auto; }
+  .mtop::before { display: none; }
+  .mtop .mtabs, .mtop .music__search { background: color-mix(in oklab, color-mix(in oklab, var(--one), #fff 16%), transparent 45%); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 10px 30px rgba(0, 0, 0, 0.32); }
+  .mtop .music__search:hover { background: color-mix(in oklab, color-mix(in oklab, var(--one), #fff 24%), transparent 40%); }
+  .mtop .music__search:focus-within { box-shadow: 0 0 0 2px var(--accent), 0 10px 30px rgba(0, 0, 0, 0.32); }
+}
+@media (min-width: 1101px) {
+  /* (The empty side is as wide as the search, so that the pill is in the middle of the page.) */
+  .mtop { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .mtop .mtabs { grid-column: 2; }
+  .mtop .music__search { grid-column: 3; justify-self: end; margin-left: 0; width: min(100%, 320px); }
+  .mtop .mfound { grid-column: 1 / 3; }
+}
+
 /* ---------- a record ---------- */
 .mvinyl { position: absolute; inset: 2%; border-radius: 50%; pointer-events: none; }
 .mvinyl__disc { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; animation: mturn 3.6s linear infinite paused;
@@ -97,8 +115,13 @@
 .mstage__step { grid-column: 2; justify-self: center; display: flex; align-items: center; gap: 14px; margin-top: 4px; margin-right: calc(var(--crate) * 0.2); color: var(--facts); font-size: 14px; font-variant-numeric: tabular-nums; }
 .mstage__step b { color: #fff; }
 .mstage__step .micon:disabled { opacity: 0.25; }
-.music__first .music__actions { gap: 8px 26px; }
-.music__first .music__count b { color: #fff; font-size: 17px; font-weight: 800; }
+/* What the library holds, and Wrapped's card in its season: under the stage's buttons, a line of theirs. */
+.mcounts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 22px; }
+.mcounts .music__count { color: var(--facts); }
+.mcounts b { color: #fff; font-weight: 800; }
+.mstage .wr-wrap { width: min(100%, 340px); margin: 20px 0 0; text-align: left; }
+.music .music__first { flex-direction: column; align-items: flex-start; gap: 0; }
+.music__first .wr-wrap { margin-top: 20px; }
 
 /* ---------- tiles ---------- */
 /* The cover's own light under the tile that is pointed at. (Its picture is named only there: it is not fetched before.) */
@@ -191,6 +214,12 @@
 .mshowall { margin-top: 18px; }
 .mbelow { margin-top: 48px; }
 
+@media (min-width: 601px) and (max-width: 1240px) {
+  /* The four of them on one line beside the crate. */
+  .mstage__do { flex-wrap: nowrap; gap: 6px; }
+  .mstage__do .btn { flex: none; height: 44px; padding: 0 14px; font-size: 13px; white-space: nowrap; }
+  .mstage__do .btn--brand { min-width: 0; }
+}
 @media (max-width: 1100px) {
   .mtop { flex-wrap: wrap; gap: 10px; }
   .mtop .mtabs { max-width: 100%; }
@@ -208,6 +237,8 @@
   .mstage__title--long { font-size: clamp(22px, 6vw, 36px); }
   .mstage__by { margin-top: 8px; }
   .mstage__do { justify-content: center; margin-top: 18px; gap: 8px; }
+  .mcounts { justify-content: center; margin-top: 18px; }
+  .mstage .wr-wrap { width: 100%; }
   .music .mgenres { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .music .mgenre { padding: 12px 14px; }
   .music .mgenre__name { font-size: 16px; }

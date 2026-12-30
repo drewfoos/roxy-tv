@@ -457,50 +457,58 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
       See all
     </button>
   )
+  // What there is, and Wrapped's card in its season.
+  const about = (
+    <>
+      <div className="mcounts">
+        <span className="music__count">
+          <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
+        </span>
+        <span className="music__count">
+          <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
+        </span>
+        <span className="music__count">
+          <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
+        </span>
+      </div>
+      {wrapShown && (
+        <div className="wr-wrap">
+          <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
+            <span>
+              <small>ROXY WRAPPED</small>
+              <b>Your {wrapYear} in music</b>
+            </span>
+            <span aria-hidden="true">✦</span>
+          </Link>
+          <button
+            type="button"
+            className="wr-close"
+            data-testid="wrapped-close"
+            aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
+            title="Hide until next year"
+            onClick={() => {
+              closeWrapped(profileId, wrapYear)
+              setWrapClosedFor(`${profileId}:${wrapYear}`)
+            }}
+          >
+            <IconClose />
+          </button>
+        </div>
+      )}
+    </>
+  )
   return (
     <>
-      <Stage songs={staged} title={heard?.length ? 'Jump back in' : 'New in your library'} onLook={setLook}>
-        <ShuffleAll grey />
-      </Stage>
-      {/* What there is, and Wrapped's card in its season: at its right on a wide window, over it on a narrow one. */}
-      <div className="music__pad music__first">
-        <div className="music__actions">
-          {!staged.length && <ShuffleAll />}
-          <span className="music__count">
-            <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
-          </span>
-          <span className="music__count">
-            <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
-          </span>
-          <span className="music__count">
-            <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
-          </span>
+      {staged.length > 0 ? (
+        <Stage songs={staged} title={heard?.length ? 'Jump back in' : 'New in your library'} onLook={setLook} below={about}>
+          <ShuffleAll grey />
+        </Stage>
+      ) : (
+        <div className="music__pad music__first">
+          <ShuffleAll />
+          {about}
         </div>
-        {wrapShown && (
-          <div className="wr-wrap">
-            <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
-              <span>
-                <small>ROXY WRAPPED</small>
-                <b>Your {wrapYear} in music</b>
-              </span>
-              <span aria-hidden="true">✦</span>
-            </Link>
-            <button
-              type="button"
-              className="wr-close"
-              data-testid="wrapped-close"
-              aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
-              title="Hide until next year"
-              onClick={() => {
-                closeWrapped(profileId, wrapYear)
-                setWrapClosedFor(`${profileId}:${wrapYear}`)
-              }}
-            >
-              <IconClose />
-            </button>
-          </div>
-        )}
-      </div>
+      )}
       {mixes.loading && !mixes.data ? (
         <Row title="Made for you" squares>
           {Array.from({ length: HOME_ROW }, (_, i) => (

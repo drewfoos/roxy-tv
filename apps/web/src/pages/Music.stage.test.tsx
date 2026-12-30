@@ -76,6 +76,8 @@ describe("Home's crate of records", () => {
     expect($('.mstage').getAttribute('aria-label')).toBe('Jump back in')
     expect($('.mstage__title').textContent).toBe('Song 1')
     expect($('.mstage__facts').textContent).toContain('played 3 times')
+    // What the library holds stands with the buttons (a line of its own further down was far from everything).
+    expect($('.mstage__words .mcounts').textContent).toBe('5 songs3 artists1 album')
     const play = vi.spyOn(player, 'playTracks').mockImplementation(() => {})
     await click($$('.mrec__hit')[2])
     expect($('.mstage__title').textContent).toBe('Song 3')

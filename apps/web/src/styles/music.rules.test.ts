@@ -49,4 +49,12 @@ describe('the music stylesheet', () => {
     const phone = css.slice(css.lastIndexOf('@media (max-width: 600px)'))
     expect(phone).toMatch(/body:has\(\.bnav\) \.mnow\s*\{\s*bottom:\s*calc\(var\(--bnav-h, 56px\)/)
   })
+
+  // Drew 2026-12-30: the tabs, a bar right under the app's bar, looked like a second menu.
+  it("keeps the library's tabs clear of the app's bar, at rest and scrolled", () => {
+    const pages = readFileSync(join(__dirname, 'musicpages.css'), 'utf8')
+    const wide = pages.slice(pages.indexOf('@media (min-width: 601px)'))
+    expect(wide).toMatch(/\.mtop \{ top: calc\(var\(--topbar-h\) \+ \d+px\);[^}]*margin-top: \d+px/)
+    expect(wide).toMatch(/\.mtop::before \{ display: none/)
+  })
 })
