@@ -150,6 +150,19 @@ export interface MusicGenre {
   trackCount: number
   /** Listed albums with a song of it. */
   albumCount: number
+  /** A few of its songs' pictures (four at most), for a tile. */
+  art?: string[]
+}
+
+/** A run of songs the server made for the profile: today's (another day it holds others). */
+export interface MusicMix {
+  id: string
+  kind: 'repeat' | 'rewind' | 'unheard' | 'artist' | 'genre' | 'decade'
+  name: string
+  /** What is in it, in a line. */
+  note: string
+  trackCount: number
+  art: string[]
 }
 
 export interface MusicCounts {
@@ -470,6 +483,9 @@ export const music = {
    * is asked for.
    */
   radio: (of: RadioOf, limit = RADIO_LENGTH) => get<{ tracks: MusicTrack[]; seed: number }>('/v1/music/radio' + q({ ...of, limit })),
+  /** Runs of songs made for the profile, the same ones all day. */
+  mixes: () => get<{ mixes: MusicMix[] }>('/v1/music/mixes').then((r) => r.mixes ?? []),
+  mix: (id: string) => get<{ mix: MusicMix; tracks: MusicTrack[] }>('/v1/music/mixes/' + encodeURIComponent(id)),
   /** Every genre the songs name, by name. */
   genres: () => get<{ genres: MusicGenre[] }>('/v1/music/genres').then((r) => r.genres),
   /** An album's page (with a page of songs at most; one that came full is read on). */

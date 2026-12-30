@@ -35,6 +35,7 @@ const Music = lazyPage(() => import("../pages/Music"), (m) => m.Music);
 const MusicArtist = lazyPage(() => import("../pages/Music"), (m) => m.MusicArtistPage);
 const MusicAlbum = lazyPage(() => import("../pages/Music"), (m) => m.MusicAlbumPage);
 const MusicPlaylist = lazyPage(() => import("../pages/Music"), (m) => m.MusicPlaylistPage);
+const MusicMix = lazyPage(() => import("../pages/Music"), (m) => m.MusicMixPage);
 const MusicSong = lazyPage(() => import("../pages/Music"), (m) => m.MusicSongPage);
 const Manga = lazyPage(() => import("../pages/Manga"), (m) => m.Manga);
 const MangaSeries = lazyPage(() => import("../pages/MangaSeries"), (m) => m.MangaSeriesView);
@@ -137,6 +138,7 @@ export default function App() {
         <Route path="/music/artist/:id" element={<MusicArtist />} />
         <Route path="/music/album/:id" element={<MusicAlbum />} />
         <Route path="/music/playlist/:id" element={<MusicPlaylist />} />
+        <Route path="/music/mix/:id" element={<MusicMix />} />
         <Route path="/music/song/:id" element={<MusicSong />} />
         <Route path="/music/wrapped" element={<MusicWrapped />} />
         {/* A page at the music source: its ref is a question, never a part of the path (a ref may hold a dot). */}

@@ -1,6 +1,6 @@
 // What the music pages and the player bar are built from: covers, the song list, the
 // tiles for songs, albums, artists and playlists, and the favourite mark.
-import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useDrawnWidth } from '../hooks/useDrawnWidth'
 import { clock, music, onRowsSeen, qualityLabel, qualityMark, tick, type FavoriteKind, type MusicAlbum, type MusicArtist, type MusicPlaylist, type MusicTrack } from '../api/music'
@@ -231,6 +231,8 @@ export interface TrackListProps {
   rowKey?: (track: MusicTrack, index: number) => string | number
   /** The album, artist or playlist whose own list this is: a row pressed here plays it. */
   from?: PlayedFrom
+  /** Draw only the first so many; a press still plays the whole list. */
+  show?: number
 }
 
 /** The day a song came into the library, as a short date ("Nov 24, 2026"); nothing for a date that cannot be read. */
@@ -259,7 +261,7 @@ export function playingRow(tracks: MusicTrack[], state: PlayerState, from?: Play
  * artists and its album are links; the heart and the menu (the ⋮, or the right mouse
  * button anywhere on the row) act on that one song.
  */
-export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey, from }: TrackListProps) {
+export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCover = false, hideArtist, plays = false, header = false, onMove, rowMenu, rowKey, from, show }: TrackListProps) {
   // What a list goes by, and nothing else of the player (not its volume, not its time).
   const playing = usePlaying()
   const currentRow = usePlayerPart((s) => playingRow(tracks, s, from))
@@ -296,7 +298,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
           <span />
         </div>
       )}
-      {tracks.map((t, i) => {
+      {(show ? tracks.slice(0, show) : tracks).map((t, i) => {
         const current = i === currentRow
         const newDisc = numbers === 'track' && discs > 1 && (i === 0 || (tracks[i - 1].disc ?? 0) !== (t.disc ?? 0))
         const open = menuIndex === i
@@ -378,15 +380,21 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
 
 // ---- tiles ----
 
+/** A cover as the light under its tile (the stylesheet draws it under the pointer only, so it is fetched only there). */
+const lightOf = (art: string | undefined): CSSProperties | undefined => {
+  const url = music.artUrl(art, 160)
+  return url ? ({ '--art': `url("${url}")` } as CSSProperties) : undefined
+}
+
 /** A song as a square tile: a press plays `list` from it. `badge`: a mark over its picture's corner. */
-export function TrackTile({ track, list, index, badge }: { track: MusicTrack; list: MusicTrack[]; index: number; badge?: ReactNode }) {
+export function TrackTile({ track, list, index, badge, className = '' }: { track: MusicTrack; list: MusicTrack[]; index: number; badge?: ReactNode; className?: string }) {
   const currentId = useCurrentTrackId()
   const playing = usePlaying()
   const current = currentId === track.id
   const menu = useMenu()
   return (
-    <div className={'mtile' + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
-      <div className="mtile__art">
+    <div className={'mtile' + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '') + (className ? ' ' + className : '')} onContextMenu={menu.context}>
+      <div className="mtile__art" style={lightOf(track.art)}>
         <button type="button" className="mtile__hit" onClick={() => (current ? player.toggle() : player.playTracks(list, index, { shuffle: false }))} aria-label={(current && playing ? 'Pause ' : 'Play ') + track.title}>
           <Cover art={track.art} size={240} />
         </button>
@@ -432,13 +440,13 @@ function useTilePlay(load: () => Promise<MusicTrack[]>, from: PlayedFrom) {
  * the brand colour. (It only said so for songs: an album playing looked like any other
  * album, and its button started it again from the top.)
  */
-function PageTile({ to, name, sub, cover, load, round = false, label, from }: { to: string; name: string; sub: ReactNode; cover: ReactNode; load: () => Promise<MusicTrack[]>; round?: boolean; label: string; from: PlayedFrom }) {
+export function PageTile({ to, name, sub, cover, load, round = false, label, from, art }: { /** The cover whose light is under it. */ art?: string; to: string; name: string; sub: ReactNode; cover: ReactNode; load: () => Promise<MusicTrack[]>; round?: boolean; label: string; from: PlayedFrom }) {
   const { busy, play } = useTilePlay(load, from)
   const { current, playing } = usePlayingFrom(from)
   const menu = useMenu()
   return (
     <div className={'mtile' + (round ? ' mtile--artist' : '') + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
-      <div className="mtile__art">
+      <div className="mtile__art" style={lightOf(art)}>
         <Link to={to} className="mtile__hit" aria-label={name}>
           {cover}
         </Link>
@@ -466,6 +474,7 @@ export function AlbumTile({ album, sub }: { album: MusicAlbum; sub?: ReactNode }
       to={'/music/album/' + album.id}
       name={album.title}
       label={album.title}
+      art={album.art}
       cover={<Cover art={album.art} size={240} kind="album" />}
       load={albumTracks(album.id)}
       from={{ kind: 'album', id: album.id }}
@@ -481,6 +490,7 @@ export function ArtistTile({ artist }: { artist: MusicArtist }) {
       to={'/music/artist/' + artist.id}
       name={artist.name}
       label={artist.name}
+      art={artist.art}
       cover={<Cover art={artist.art} size={240} round kind="artist" />}
       load={artistTracks(artist.id)}
       from={{ kind: 'artist', id: artist.id }}
@@ -495,6 +505,7 @@ export function PlaylistTile({ playlist }: { playlist: MusicPlaylist }) {
       to={'/music/playlist/' + playlist.id}
       name={playlist.name}
       label={playlist.name}
+      art={playlist.art[0]}
       cover={<PlaylistCover art={playlist.art} size={240} />}
       load={playlistTracks(playlist.id)}
       from={{ kind: 'playlist', id: playlist.id }}

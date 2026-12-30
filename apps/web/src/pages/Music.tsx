@@ -1,9 +1,9 @@
 // The Music pages: the library (home, songs, artists, albums, playlists, liked), an
 // artist, an album, a playlist. Songs come first: most libraries are single songs, so a
 // song is listed by itself and an album appears once two of its songs are there.
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
-import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicHome, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
+import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicArtist, type MusicGenre, type MusicHome, type MusicMix, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
 import { ConfirmButton } from '../components/Form'
 import { useAsync, usePoll, type AsyncState } from '../hooks/useAsync'
@@ -15,7 +15,7 @@ import { Row } from '../components/Cards'
 import { LoadError, Said } from '../components/Connection'
 import { ReadAs } from '../components/ReadAs'
 import { NOT_SAVED_MS, whyNotSaved } from '../app/saving'
-import { IconAdd, IconAlbum, IconClose, IconHeart, IconMusicNote, IconPause, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
+import { IconAdd, IconAlbum, IconClose, IconGrid, IconHeart, IconList, IconMusicNote, IconPause, IconPlay, IconPlaylist, IconSearch, IconShuffle } from '../components/Icons'
 import { playlistsChanged, usePlaylistsVersion } from '../music/changes'
 import { MoreButton, NameDialog, SongsMenu, useMenu } from '../music/Menus'
 import { AlbumTile, ArtistTile, Cover, Empty, HeartButton, ListSkeleton, PlaylistCover, PlaylistTile, TileSkeleton, TrackList, TrackTile } from '../music/Parts'
@@ -24,7 +24,13 @@ import { player, restorePlayer, type PlayedFrom } from '../music/player'
 import { usePlayingFrom } from '../music/usePlayer'
 import { toast } from '../music/toast'
 import { tabStripKeys } from '../music/tabs'
+import { ArtWall, picturesOf, WALL_LEAST } from '../music/ArtWall'
+import { CoverWall, genrePictures, GenreTile, MixCover, MixTile, RankTile } from '../music/MixTiles'
+import { Stage, StageSkeleton, useCurrentTrack } from '../music/Stage'
+import { useTint } from '../music/tint'
+import { Sleeve } from '../music/Vinyl'
 import '../styles/music.css'
+import '../styles/musicpages.css'
 import { closeWrapped, wrappedClosed, wrappedInSeason, wrappedYearOf } from '../music/wrapped'
 
 // Music Discover (songs the library does not have, from the music source the owner set
@@ -80,13 +86,38 @@ function Gone({ what }: { what: string }) {
 /** How often an empty library that is being read is asked about again. */
 const SCAN_POLL_MS = 3000
 
-/** How many tiles the home's rows of albums and artists hold. */
+/** How many tiles the home's rows of albums and artists hold, and its row of genres. */
 const HOME_ROW = 24
-function Page({ children }: { children: ReactNode }) {
+const HOME_GENRES = 12
+
+/** The genres, the one with the most songs first. */
+const genresByCount = (list: MusicGenre[] | null) => [...(list ?? [])].sort((a, b) => b.trackCount - a.trackCount || a.name.localeCompare(b.name))
+
+/** Says which cover the page is lit by, for as long as whoever says it is there. */
+const PageLight = createContext<(art: string | undefined) => void>(() => {})
+function useLight(art: string | undefined) {
+  const light = useContext(PageLight)
+  useEffect(() => {
+    light(art)
+    return () => light(undefined)
+  }, [light, art])
+}
+
+/**
+ * A music page. It takes its colours from a cover (`art`, or what a part of it says with
+ * useLight): the light at its top, and the bright one on what is pressed or on.
+ */
+function Page({ children, art }: { children: ReactNode; art?: string }) {
+  const [said, setSaid] = useState<string | undefined>()
+  const tint = useTint(said ?? art)
+  const style = tint ? ({ '--one': tint.one, '--two': tint.two, '--live': tint.live } as CSSProperties) : undefined
   return (
-    <div className="page page--tab page--phone page--fill">
+    <div className={'page page--tab page--phone page--fill page--music' + (tint ? ' page--lit' : '')} style={style}>
       <TopBar phone="tab" />
-      <div className="music">{children}</div>
+      <div className="mair" aria-hidden="true" />
+      <div className="music">
+        <PageLight.Provider value={setSaid}>{children}</PageLight.Provider>
+      </div>
       <Footer />
     </div>
   )
@@ -165,55 +196,60 @@ export function Music() {
       for (const own of ['sort', 'dir', 'genre']) p.delete(own)
     })
 
+  // Lit by the song that plays, else by the last one that did (Home: by the one looked at, HomeTab).
+  const current = useCurrentTrack()
+  const search = !empty && (
+    <label className="music__search">
+      <IconSearch size={20} />
+      <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search songs, artists, albums" aria-label="Search music" />
+      {typed && (
+        <button type="button" onClick={() => setTyped('')} aria-label="Clear the search">
+          <IconClose size={18} />
+        </button>
+      )}
+    </label>
+  )
   return (
-    <Page>
-      <div className="music__head music__pad">
-        <h1>Music</h1>
-        <span className="music__spacer" />
-        {!empty && (
-          <label className="music__search">
-            <IconSearch size={20} />
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search songs, artists, albums" aria-label="Search music" />
-            {typed && (
-              <button type="button" onClick={() => setTyped('')} aria-label="Clear the search">
-                <IconClose size={18} />
-              </button>
-            )}
-          </label>
-        )}
-      </div>
+    <Page art={current?.art ?? home.data?.recentlyPlayed?.[0]?.art}>
+      <h1 className="music__h1">Music</h1>
       {empty ? (
         <NoMusic scanning={!!home.data?.scanning} />
       ) : query ? (
         <>
           {/* Where the tabs are, and as tall: what is found does not jump up under the heading as the first letter is typed. */}
-          <div className="mfound music__pad">
-            <span>
-              Results for <b>“{query}”</b>
-            </span>
-            <button type="button" className="link link-brand" onClick={() => setTyped('')}>
-              Back to the library
-            </button>
+          <div className="mtop music__pad">
+            <div className="mfound">
+              <span>
+                Results for <b>“{query}”</b>
+              </span>
+              <button type="button" className="link link-brand" onClick={() => setTyped('')}>
+                Back to the library
+              </button>
+            </div>
+            {search}
           </div>
           <SearchResults query={query} />
         </>
       ) : (
         <>
-          <div className="mtabs music__pad" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(tabs[i].id))}>
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                role="tab"
-                id={'music-tab-' + t.id}
-                aria-controls="music-tabpanel"
-                aria-selected={tab === t.id}
-                tabIndex={tab === t.id ? 0 : -1}
-                className={tab === t.id ? 'on' : ''}
-                onClick={() => openTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="mtop music__pad">
+            <div className="mtabs" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(tabs[i].id))}>
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  id={'music-tab-' + t.id}
+                  aria-controls="music-tabpanel"
+                  aria-selected={tab === t.id}
+                  tabIndex={tab === t.id ? 0 : -1}
+                  className={tab === t.id ? 'on' : ''}
+                  onClick={() => openTab(t.id)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {search}
           </div>
           <div className="music__tab" key={tab} role="tabpanel" id="music-tabpanel" aria-labelledby={'music-tab-' + tab}>
             {tab === 'home' && <HomeTab home={home} />}
@@ -349,7 +385,7 @@ function TabButton({ tab, children }: { tab: Tab; children: ReactNode }) {
   )
 }
 
-function ShuffleAll({ label = 'Shuffle all' }: { label?: string }) {
+function ShuffleAll({ label = 'Shuffle all', grey = false }: { label?: string; grey?: boolean }) {
   const [busy, setBusy] = useState(false)
   const go = async () => {
     setBusy(true)
@@ -366,7 +402,7 @@ function ShuffleAll({ label = 'Shuffle all' }: { label?: string }) {
     }
   }
   return (
-    <button className="btn btn--brand" onClick={go} disabled={busy} aria-busy={busy}>
+    <button className={'btn ' + (grey ? 'btn--grey' : 'btn--brand')} onClick={go} disabled={busy} aria-busy={busy}>
       <IconShuffle size={20} /> {label}
     </button>
   )
@@ -387,20 +423,32 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   // artists with the most songs.
   const albums = useAsync('music-explore', () => music.albums({ sort: 'random', seed: visitSeed, limit: HOME_ROW }))
   const artists = useAsync('music-top-artists', () => music.artists({ sort: 'tracks', limit: HOME_ROW }))
+  const mixes = useAsync('music-mixes', () => music.mixes())
+  const genres = useAsync('music-genres', () => music.genres())
+  const byCount = useMemo(() => genresByCount(genres.data).slice(0, HOME_GENRES), [genres.data])
+  const pictures = useMemo(() => genrePictures(byCount), [byCount])
+  // The stage: what was listened to, or (nothing yet) the songs that came in last.
+  const heard = home.data?.recentlyPlayed
+  const came = home.data?.recentlyAdded
+  const staged = useMemo(() => (heard?.length ? heard : (came ?? []).flatMap((e) => (e.track ? [e.track] : []))), [heard, came])
+  const [look, setLook] = useState<MusicTrack | null>(null)
+  useLight(look?.art)
   const explore = albums.data?.albums ?? []
   const top = artists.data?.artists ?? []
   if (home.loading && !home.data)
     return (
-      <div className="music__pad">
-        <TileSkeleton count={12} />
-      </div>
+      <>
+        <StageSkeleton />
+        <div className="music__pad">
+          <TileSkeleton count={12} />
+        </div>
+      </>
     )
   if (home.error && !home.data) return <LoadError error={home.error} onRetry={() => home.reload()} />
   const d = home.data
   if (!d) return null
   const added = d.recentlyAdded ?? []
-  const recent = d.recentlyPlayed ?? []
-  const most = d.mostPlayed ?? []
+  const most = (d.mostPlayed ?? []).slice(0, 10)
   const playlists = lists.data?.playlists ?? []
   // A press on a lone song among "recently added" plays the lone songs from there on.
   const addedSongs = added.flatMap((e) => (e.track ? [e.track] : []))
@@ -411,15 +459,21 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   )
   return (
     <>
-      {/* The page's buttons, and Wrapped's card in its season: at their right on a wide window, over them on a narrow one. */}
+      <Stage songs={staged} title={heard?.length ? 'Jump back in' : 'New in your library'} onLook={setLook}>
+        <ShuffleAll grey />
+      </Stage>
+      {/* What there is, and Wrapped's card in its season: at its right on a wide window, over it on a narrow one. */}
       <div className="music__pad music__first">
         <div className="music__actions">
-          <ShuffleAll />
-          <button className="btn btn--grey" onClick={() => setParams({ tab: 'liked' }, { replace: true })}>
-            Liked songs
-          </button>
+          {!staged.length && <ShuffleAll />}
           <span className="music__count">
-            {plural(d.counts.tracks, 'song')} · {plural(d.counts.artists, 'artist')} · {plural(d.counts.albums, 'album')}
+            <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
+          </span>
+          <span className="music__count">
+            <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
+          </span>
+          <span className="music__count">
+            <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
           </span>
         </div>
         {wrapShown && (
@@ -447,12 +501,24 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
           </div>
         )}
       </div>
-      {recent.length > 0 && (
-        <Row title="Jump back in" squares>
-          {recent.map((t, i) => (
-            <TrackTile key={t.id} track={t} list={recent} index={i} />
+      {mixes.loading && !mixes.data ? (
+        <Row title="Made for you" squares>
+          {Array.from({ length: HOME_ROW }, (_, i) => (
+            <div key={i} className="mtile" aria-hidden="true">
+              <div className="mtile__art bone" style={{ aspectRatio: '1 / 1' }} />
+              <div className="bone bone--line" style={{ width: '70%', marginTop: 12 }} />
+              <div className="bone bone--line" style={{ width: '50%', marginTop: 8 }} />
+            </div>
           ))}
         </Row>
+      ) : (
+        !!mixes.data?.length && (
+          <Row title="Made for you" squares>
+            {mixes.data.map((m) => (
+              <MixTile key={m.id} mix={m} />
+            ))}
+          </Row>
+        )
       )}
       {added.length > 0 && (
         <Row title="Recently added" squares more={more('songs', 'added')}>
@@ -463,6 +529,13 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
               <TrackTile key={e.track.id} track={e.track} list={addedSongs} index={addedSongs.indexOf(e.track)} />
             ) : null,
           )}
+        </Row>
+      )}
+      {most.length > 0 && (
+        <Row title="Your most played" squares more={more('songs', 'plays')}>
+          {most.map((t, i) => (
+            <RankTile key={t.id} track={t} list={most} index={i} />
+          ))}
         </Row>
       )}
       {playlists.length > 0 && (
@@ -486,13 +559,12 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
           ))}
         </Row>
       )}
-      {most.length > 0 && (
-        <section className="msection music__pad">
-          <div className="msection__head">
-            <h2>Most played</h2>
-          </div>
-          <TrackList tracks={most.slice(0, 10)} plays header />
-        </section>
+      {byCount.length > 0 && (
+        <Row title="Genres" thumbs more={more('genres')}>
+          {byCount.map((g, i) => (
+            <GenreTile key={g.name} genre={g} art={pictures[i]} to={genreLink(g.name)} />
+          ))}
+        </Row>
       )}
     </>
   )
@@ -563,11 +635,19 @@ function PlayButtons({ tracks, count, children, from }: { tracks: MusicTrack[]; 
   )
 }
 
+/** How this browser shows the songs: as a list, or as a wall of their covers. */
+const SONGS_VIEW = 'roxy.songs'
+
 function SongsTab() {
   const order = useOrder(SORTS, 'title')
   const { sort, dir } = order
   const songs = useAsync(`music-songs:${sort}:${dir ?? ''}`, () => allTracks({ sort, dir }), [sort, dir])
   const tracks = songs.data ?? []
+  const [wall, setWall] = useState(() => localStorage.getItem(SONGS_VIEW) === 'wall')
+  const look = (to: boolean) => {
+    setWall(to)
+    localStorage.setItem(SONGS_VIEW, to ? 'wall' : 'list')
+  }
   const loading = songs.loading && !songs.data
   const failed = !!songs.error && !songs.data
   // The bar with the order's controls stays while the order asked for loads: taken away
@@ -576,9 +656,17 @@ function SongsTab() {
     <div className="music__pad">
       <PlayButtons tracks={tracks} count={loading || failed ? undefined : plural(tracks.length, 'song')}>
         <span className="music__spacer" />
+        <div className="mview" role="group" aria-label="Show the songs as">
+          <button type="button" className={wall ? '' : 'mview--on'} onClick={() => look(false)} aria-pressed={!wall} aria-label="A list" title="List">
+            <IconList size={20} />
+          </button>
+          <button type="button" className={wall ? 'mview--on' : ''} onClick={() => look(true)} aria-pressed={wall} aria-label="A wall of covers" title="Covers">
+            <IconGrid size={18} />
+          </button>
+        </div>
         <OrderControls sorts={SORTS} order={order} what="songs" />
       </PlayButtons>
-      {loading ? <ListSkeleton /> : failed ? <LoadError error={songs.error} onRetry={() => songs.reload()} /> : <TrackList tracks={tracks} plays={sort === 'plays'} header />}
+      {loading ? <ListSkeleton /> : failed ? <LoadError error={songs.error} onRetry={() => songs.reload()} /> : wall ? <CoverWall tracks={tracks} /> : <TrackList tracks={tracks} plays={sort === 'plays'} header />}
     </div>
   )
 }
@@ -674,12 +762,17 @@ function GenresTab() {
     else next.delete('genre')
     setParams(next)
   }
-  return picked ? <GenreView name={picked} onBack={() => set(null)} /> : <GenreList onPick={set} />
+  return picked ? <GenreView name={picked} onBack={() => set(null)} /> : <GenreList />
 }
 
-function GenreList({ onPick }: { onPick: (name: string) => void }) {
+/** How many genres are tiles; the ones of fewer songs after them are names (a tag most libraries have a hundred of). */
+const GENRE_TILES = 24
+
+function GenreList() {
   const genres = useAsync('music-genres', () => music.genres())
-  const list = useMemo(() => [...(genres.data ?? [])].sort((a, b) => b.trackCount - a.trackCount || a.name.localeCompare(b.name)), [genres.data])
+  const list = useMemo(() => genresByCount(genres.data), [genres.data])
+  const tiles = list.slice(0, GENRE_TILES)
+  const pictures = useMemo(() => genrePictures(list.slice(0, GENRE_TILES)), [list])
   if (genres.loading && !genres.data)
     return (
       <div className="music__pad">
@@ -699,13 +792,19 @@ function GenreList({ onPick }: { onPick: (name: string) => void }) {
         <span className="music__count">{plural(list.length, 'genre')}</span>
       </div>
       <div className="mgenres">
-        {list.map((g) => (
-          <button key={g.name} type="button" className="mgenre" onClick={() => onPick(g.name)}>
-            <span className="mgenre__name">{g.name}</span>
-            <span className="mgenre__count">{plural(g.trackCount, 'song')}</span>
-          </button>
+        {tiles.map((g, i) => (
+          <GenreTile key={g.name} genre={g} art={pictures[i]} to={genreLink(g.name)} />
         ))}
       </div>
+      {list.length > GENRE_TILES && (
+        <div className="mgenres__more">
+          {list.slice(GENRE_TILES).map((g) => (
+            <Link key={g.name} to={genreLink(g.name)} className="mchip">
+              {g.name} <span>{g.trackCount.toLocaleString()}</span>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -716,6 +815,7 @@ function GenreView({ name, onBack }: { name: string; onBack: () => void }) {
     return { tracks, albums }
   }, [name])
   const d = page.data
+  useLight(d?.tracks.find((t) => t.art)?.art)
   const head = (
     <div className="mgenrehead">
       <button type="button" className="link link-brand" onClick={onBack}>
@@ -767,6 +867,7 @@ function GenreView({ name, onBack }: { name: string; onBack: () => void }) {
 function PlaylistsTab() {
   const changes = usePlaylistsVersion()
   const lists = useAsync('music-playlists', () => music.playlists(), [changes])
+  const mixes = useAsync('music-mixes', () => music.mixes())
   const [naming, setNaming] = useState(false)
   const nav = useNavigate()
   if (lists.loading && !lists.data)
@@ -801,6 +902,19 @@ function PlaylistsTab() {
           Make one here, or from the three dots on any song, album or the queue: “Add to playlist”.
         </Empty>
       )}
+      {!!mixes.data?.length && (
+        <section className="mbelow">
+          <div className="msection__head">
+            <h2>Made for you</h2>
+            <span className="music__count">New every day</span>
+          </div>
+          <div className="mgrid">
+            {mixes.data.map((m) => (
+              <MixTile key={m.id} mix={m} />
+            ))}
+          </div>
+        </section>
+      )}
       {naming && (
         <NameDialog
           title="New playlist"
@@ -834,10 +948,31 @@ function LikedTab() {
       </Empty>
     )
   return (
-    <div className="music__pad">
-      <PlayButtons tracks={tracks} count={plural(tracks.length, 'song')} />
-      <TrackList tracks={tracks} header />
-    </div>
+    <LikedSongs tracks={tracks} />
+  )
+}
+
+function LikedSongs({ tracks }: { tracks: MusicTrack[] }) {
+  const pictures = picturesOf(tracks)
+  useLight(pictures[0])
+  const total = tracks.reduce((ms, t) => ms + t.durationMs, 0)
+  return (
+    <>
+      <div className="mhero mhero--tab music__pad">
+        <MixCover mix={{ id: 'liked', kind: 'repeat', name: '', note: '', trackCount: tracks.length, art: pictures.slice(0, 3) }} className="mhero__art mhero__art--liked" />
+        <div className="mhero__text">
+          <div className="mhero__kind">Yours</div>
+          <h2 className="mhero__title">Liked songs</h2>
+          <div className="mhero__facts">
+            {plural(tracks.length, 'song')}, {total >= 3_600_000 ? longDuration(total) : clock(total)}
+          </div>
+          <PlayButtons tracks={tracks} />
+        </div>
+      </div>
+      <div className="music__pad">
+        <TrackList tracks={tracks} header />
+      </div>
+    </>
   )
 }
 
@@ -958,10 +1093,29 @@ export function MusicArtistPage() {
         {page.data ? <Gone what="artist" /> : <LoadError error={page.error} onRetry={() => page.reload()} title="This artist could not be opened" />}
       </Page>
     )
-  const a = d.artist
+  return <ArtistPage key={d.artist.id} artist={d.artist} albums={d.albums} tracks={tracks} />
+}
+
+/** How many of an artist's songs are on the page before "Show all". */
+const ARTIST_SONGS = 10
+
+function ArtistPage({ artist: a, albums, tracks }: { artist: MusicArtist; albums: MusicAlbum[]; tracks: MusicTrack[] }) {
+  const from: PlayedFrom = { kind: 'artist', id: a.id }
+  const [all, setAll] = useState(false)
+  // Their own covers: the albums', then the songs' (a guest's song has another's cover).
+  const pictures = useMemo(() => picturesOf([...albums, ...tracks.filter((t) => t.artistId === a.id), ...tracks]), [albums, tracks, a.id])
+  const plays = tracks.reduce((n, t) => n + t.playCount, 0)
+  const near = useAsync('music-near:' + a.id, () => music.radio({ artist: a.id }), [a.id])
+  // Other people's songs, one each: who to go to from here.
+  const others = useMemo(() => {
+    const seen = new Set<string>()
+    return (near.data?.tracks ?? []).filter((t) => t.artistId !== a.id && !(t.artists ?? []).some((x) => x.id === a.id) && !seen.has(t.artistId) && seen.add(t.artistId)).slice(0, 14)
+  }, [near.data, a.id])
+  const long = tracks.length > ARTIST_SONGS + 5
   return (
-    <Page>
-      <div className="mhero music__pad">
+    <Page art={a.art ?? pictures[0]}>
+      <div className={'mhero mhero--artist music__pad' + (pictures.length >= WALL_LEAST ? ' mhero--wall' : '')}>
+        {pictures.length >= WALL_LEAST && <ArtWall pictures={pictures} />}
         <Cover art={a.art} size={232} round kind="artist" className="mhero__art mhero__art--round" />
         <div className="mhero__text">
           <div className="mhero__kind">Artist</div>
@@ -969,31 +1123,109 @@ export function MusicArtistPage() {
           <div className="mhero__facts">
             {plural(a.trackCount, 'song')}
             {a.albumCount > 0 && ` · ${plural(a.albumCount, 'album')}`}
+            {plays > 0 && ` · ${plural(plays, 'play')}`}
           </div>
-          <PlayButtons tracks={tracks} from={{ kind: 'artist', id: a.id }}>
+          <PlayButtons tracks={tracks} from={from}>
             <HeartButton kind="artist" id={a.id} loaded={a.favorite} size={24} />
-            <PageMenu tracks={tracks} label={a.name} from={{ kind: 'artist', id: a.id }} />
+            <PageMenu tracks={tracks} label={a.name} from={from} />
           </PlayButtons>
         </div>
       </div>
-      {d.albums.length > 0 && (
+      <section className="msection music__pad">
+        <div className="msection__head">
+          <h2>{long && !all ? 'Top songs' : 'Songs'}</h2>
+        </div>
+        <TrackList tracks={tracks} header from={from} show={long && !all ? ARTIST_SONGS : undefined} />
+        {long && !all && (
+          <button type="button" className="btn btn--grey mshowall" onClick={() => setAll(true)}>
+            Show all {tracks.length.toLocaleString()} songs
+          </button>
+        )}
+      </section>
+      {albums.length > 0 && (
         <Row title="Albums" squares>
-          {d.albums.map((al) => (
+          {albums.map((al) => (
             <AlbumTile key={al.id} album={al} sub={albumLine(al)} />
           ))}
         </Row>
       )}
-      <section className="msection music__pad">
-        <div className="msection__head">
-          <h2>Songs</h2>
-        </div>
-        <TrackList tracks={tracks} header from={{ kind: 'artist', id: a.id }} />
-      </section>
+      {others.length > 2 && (
+        <Row title="Goes well with" squares>
+          {others.map((t, i) => (
+            <TrackTile key={t.id} track={t} list={others} index={i} />
+          ))}
+        </Row>
+      )}
     </Page>
   )
 }
 
 const albumLine = (al: MusicAlbum) => [al.year || null, plural(al.trackCount, 'song')].filter(Boolean).join(' · ')
+
+/** The page's cover with its record out, turning while the page is what plays. */
+function PlayingSleeve({ art, from, children }: { art?: string; from: PlayedFrom; children: ReactNode }) {
+  const { playing } = usePlayingFrom(from)
+  return (
+    <Sleeve art={art} playing={playing} className="mhero__art">
+      {children}
+    </Sleeve>
+  )
+}
+
+/** /music/mix/:id: one of the runs of songs made for the profile today. */
+export function MusicMixPage() {
+  const { id = '' } = useParams()
+  const page = useAsync('music-mix:' + id, () => orGone(music.mix(id)), [id])
+  const d = page.data?.found ?? null
+  if (page.loading && !d)
+    return (
+      <Page>
+        <div className="music__pad">
+          <ListSkeleton />
+        </div>
+      </Page>
+    )
+  if (!d)
+    return (
+      <Page>
+        {page.data ? (
+          <Empty icon={<IconMusicNote size={44} />} title="This mix is not made today" action={<Link className="btn btn--brand" to="/music">See today’s mixes</Link>}>
+            Mixes follow what you listen to, and are made anew every day.
+          </Empty>
+        ) : (
+          <LoadError error={page.error} onRetry={() => page.reload()} title="This mix could not be opened" />
+        )}
+      </Page>
+    )
+  return <MixPage mix={d.mix} tracks={d.tracks} />
+}
+
+function MixPage({ mix, tracks }: { mix: MusicMix; tracks: MusicTrack[] }) {
+  const from: PlayedFrom = { kind: 'mix', id: mix.id }
+  const total = tracks.reduce((ms, t) => ms + t.durationMs, 0)
+  return (
+    <Page art={mix.art[0]}>
+      <div className="mpage">
+        <div className="mhero music__pad">
+          <MixCover mix={{ ...mix, name: '' }} className="mhero__art" />
+          <div className="mhero__text">
+            <div className="mhero__kind">Made for you today</div>
+            <h1 className="mhero__title">{mix.name}</h1>
+            <div className="mhero__facts">
+              {mix.note} · {plural(tracks.length, 'song')}, {total >= 3_600_000 ? longDuration(total) : clock(total)}
+            </div>
+            <PlayButtons tracks={tracks} from={from}>
+              <PageMenu tracks={tracks} label={mix.name} from={from} />
+            </PlayButtons>
+          </div>
+        </div>
+        <div className="mpage__main music__pad">
+          <TrackList tracks={tracks} header from={from} />
+        </div>
+      </div>
+    </Page>
+  )
+}
 
 /** /music/album/:id: the album's songs in their order. */
 export function MusicAlbumPage() {
@@ -1017,10 +1249,12 @@ export function MusicAlbumPage() {
   const al = d.album
   const total = d.tracks.reduce((ms, t) => ms + t.durationMs, 0)
   return (
-    <Page>
+    <Page art={al.art}>
       <div className="mpage">
-        <div className="mhero music__pad">
-          <Cover art={al.art} size={232} kind="album" className="mhero__art" />
+        <div className="mhero mhero--record music__pad">
+          <PlayingSleeve art={al.art} from={{ kind: 'album', id: al.id }}>
+            <Cover art={al.art} size={300} kind="album" />
+          </PlayingSleeve>
           <div className="mhero__text">
             <div className="mhero__kind">{d.tracks.length === 1 ? 'Single' : 'Album'}</div>
             <h1 className="mhero__title">{al.title}</h1>
@@ -1234,7 +1468,7 @@ export function MusicPlaylistPage() {
     )
   }
   return (
-    <Page>
+    <Page art={p.art[0]}>
       <div className="mpage">
         <div className="mhero music__pad">
           <PlaylistCover art={p.art} size={232} className="mhero__art" />

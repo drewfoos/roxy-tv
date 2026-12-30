@@ -43,7 +43,7 @@ export interface PlayerState {
  * songs is not "the album playing": pressed there, the album's tile starts the album.
  */
 export interface PlayedFrom {
-  kind: 'album' | 'artist' | 'playlist'
+  kind: 'album' | 'artist' | 'playlist' | 'mix'
   id: string
 }
 export const samePlace = (a: PlayedFrom | null | undefined, b: PlayedFrom | null | undefined) => !!a && !!b && a.kind === b.kind && a.id === b.id
@@ -1205,7 +1205,7 @@ function readSaved(): Saved | null {
 
 function readFrom(v: unknown): PlayedFrom | undefined {
   const f = v as Partial<PlayedFrom> | null | undefined
-  return f && typeof f.id === 'string' && f.id && (f.kind === 'album' || f.kind === 'artist' || f.kind === 'playlist') ? { kind: f.kind, id: f.id } : undefined
+  return f && typeof f.id === 'string' && f.id && (f.kind === 'album' || f.kind === 'artist' || f.kind === 'playlist' || f.kind === 'mix') ? { kind: f.kind, id: f.id } : undefined
 }
 
 let restoredFor: string | null = null

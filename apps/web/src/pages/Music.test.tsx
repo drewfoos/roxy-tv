@@ -245,7 +245,7 @@ describe('the music home', () => {
   it('shows the profile\'s playlists in a row of their own, and every tab', async () => {
     await open('/music')
     const titles = $$('.row__title').map((t) => t.textContent)
-    expect(titles).toEqual(['Jump back in', 'Recently added', 'Your playlists'])
+    expect(titles).toEqual(['Recently added', 'Your most played', 'Your playlists'])
     const mine = $$('.row').find((r) => r.querySelector('.row__title')!.textContent === 'Your playlists')!
     expect(mine.querySelector('a.mtile__name')!.getAttribute('href')).toBe('/music/playlist/pl1')
     expect(mine.querySelector('.mtile__sub')!.textContent).toBe('4 songs')
@@ -282,7 +282,8 @@ describe('the music home', () => {
   it('leaves the playlists row out when there are none', async () => {
     server.playlists = []
     await open('/music')
-    expect($$('.row__title').map((t) => t.textContent)).toEqual(['Jump back in', 'Recently added'])
+    expect($$('.row__title').map((t) => t.textContent)).toEqual(['Recently added', 'Your most played'])
+    expect($('.mstage')!.getAttribute('aria-label')).toBe('Jump back in')
   })
 })
 
@@ -332,7 +333,7 @@ describe('the playlists tab', () => {
     // The line takes the tabs' place (and their height, music.css): what is found does not jump up under the heading.
     const line = $('.mfound')!
     expect(line.textContent).toContain('Results for “zzz”')
-    expect($('.music__head')!.nextElementSibling).toBe(line)
+    expect($('.mtop')!.firstElementChild).toBe(line)
     await click(line.querySelector('button'))
     // The search follows the box a moment behind it.
     await act(async () => { await new Promise((r) => setTimeout(r, 320)) })
