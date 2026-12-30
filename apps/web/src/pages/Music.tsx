@@ -31,7 +31,6 @@ import { useTint } from '../music/tint'
 import { Sleeve } from '../music/Vinyl'
 import '../styles/music.css'
 import '../styles/musicpages.css'
-import { closeWrapped, wrappedClosed, wrappedInSeason, wrappedYearOf } from '../music/wrapped'
 
 // Music Discover (songs the library does not have, from the music source the owner set
 // up) is loaded when its tab is first opened, or a search is made: most visits need neither.
@@ -410,12 +409,6 @@ function ShuffleAll({ label = 'Shuffle all', grey = false }: { label?: string; g
 
 function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   const [, setParams] = useSearchParams()
-  // Roxy Wrapped's card: in its season only, and put away for the year by its X (per profile).
-  const profileId = useSession()?.profileId
-  const today = new Date()
-  const wrapYear = wrappedYearOf(today)
-  const [wrapClosedFor, setWrapClosedFor] = useState<string | null>(null)
-  const wrapShown = wrappedInSeason(today) && wrapClosedFor !== `${profileId}:${wrapYear}` && !wrappedClosed(profileId, wrapYear)
   const changes = usePlaylistsVersion()
   const lists = useAsync('music-playlists', () => music.playlists(), [changes])
   // Asked of the server as what the rows show, not picked here out of every album and
@@ -457,45 +450,19 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
       See all
     </button>
   )
-  // What there is, and Wrapped's card in its season.
+  // What the library holds.
   const about = (
-    <>
-      <div className="mcounts">
-        <span className="music__count">
-          <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
-        </span>
-        <span className="music__count">
-          <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
-        </span>
-        <span className="music__count">
-          <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
-        </span>
-      </div>
-      {wrapShown && (
-        <div className="wr-wrap">
-          <Link to="/music/wrapped" className="wr-card" data-testid="wrapped-card">
-            <span>
-              <small>ROXY WRAPPED</small>
-              <b>Your {wrapYear} in music</b>
-            </span>
-            <span aria-hidden="true">✦</span>
-          </Link>
-          <button
-            type="button"
-            className="wr-close"
-            data-testid="wrapped-close"
-            aria-label={`Hide Roxy Wrapped for ${wrapYear}`}
-            title="Hide until next year"
-            onClick={() => {
-              closeWrapped(profileId, wrapYear)
-              setWrapClosedFor(`${profileId}:${wrapYear}`)
-            }}
-          >
-            <IconClose />
-          </button>
-        </div>
-      )}
-    </>
+    <div className="mcounts">
+      <span className="music__count">
+        <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
+      </span>
+      <span className="music__count">
+        <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
+      </span>
+      <span className="music__count">
+        <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
+      </span>
+    </div>
   )
   return (
     <>

@@ -50,11 +50,11 @@ describe('the music stylesheet', () => {
     expect(phone).toMatch(/body:has\(\.bnav\) \.mnow\s*\{\s*bottom:\s*calc\(var\(--bnav-h, 56px\)/)
   })
 
-  // Drew 2026-12-30: the tabs, a bar right under the app's bar, looked like a second menu.
-  it("keeps the library's tabs clear of the app's bar, at rest and scrolled", () => {
+  // Drew 2026-12-30: the tabs, a bar right under the app's bar, looked like a second menu;
+  // and they are not to stay when the page is scrolled.
+  it("keeps the library's tabs clear of the app's bar, and lets them go with the page", () => {
     const pages = readFileSync(join(__dirname, 'musicpages.css'), 'utf8')
-    const wide = pages.slice(pages.indexOf('@media (min-width: 601px)'))
-    expect(wide).toMatch(/\.mtop \{ top: calc\(var\(--topbar-h\) \+ \d+px\);[^}]*margin-top: \d+px/)
-    expect(wide).toMatch(/\.mtop::before \{ display: none/)
+    expect(pages).toMatch(/\n\.mtop \{ position: relative;[^}]*margin-top: calc\(var\(--lead\)/)
+    expect(pages.match(/\.mtop[^{]*\{[^}]*sticky/)).toBeNull()
   })
 })
