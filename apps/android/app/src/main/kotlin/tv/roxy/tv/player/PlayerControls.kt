@@ -297,6 +297,8 @@ fun PlayerControls(
     spinning: Boolean = false,
     /** The remote goes to the seek bar though Skip or the next episode's card is there (see PlayerSession.showBar). */
     onBar: Boolean = false,
+    /** A finger looks for a place on the phone's bar: what stands over the bar makes way for the preview. */
+    sliding: androidx.compose.runtime.MutableState<Boolean> = remember { mutableStateOf(false) },
 ) {
     // In the page's 16:9 box everything is scaled down: smaller discs and icons, no clock,
     // tighter popups that stay inside the box.
@@ -355,32 +357,32 @@ fun PlayerControls(
     val skipFocused = remember { booleanArrayOf(false) }
     val skipLeftFocused = remember { booleanArrayOf(false) }
     if (!tvSkipUp && skipFocused[0]) { skipFocused[0] = false; skipLeftFocused[0] = true }
-    if (tv) {
-        // What it said last, for while it fades out.
-        val lastSkip = remember { mutableStateOf<MediaSegment?>(null) }
-        if (skipSeg != null) lastSkip.value = skipSeg
-        val up by animateDpAsState(if (visible) TvOverBar else TvCorner, tween(180), label = "skip")
-        AnimatedVisibility(
-            visible = skipSeg != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200)),
-            // Over the controls' shade, which is drawn after it (it came out grey, as if behind
-            // the bar); under an open menu.
-            modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f),
-        ) {
-            lastSkip.value?.let { seg ->
-                SkipButton(
-                    // The video goes on after the opening and nothing else: the controls came up
-                    // over its first seconds with every skip.
-                    seg.label, onClick = { actions.seekTo(seg.endSec); if (visible) onInteraction() }, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
-                    going = skipSeg == null,
-                    modifier = Modifier.fillMaxSize().awayIf(scrubbing).padding(end = TvCorner).padding(bottom = up)
-                        // Skip has the remote from the moment it is there: with nothing else up, Left and
-                        // Right are the bar's all the same.
-                        .onPreviewKeyEvent { ev -> (!visible && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)).also { if (it && ev.type == KeyEventType.KeyDown) actions.showBar() } },
-                )
-            }
+    // What it said last, for while it fades out.
+    val lastSkip = remember { mutableStateOf<MediaSegment?>(null) }
+    if (skipSeg != null) lastSkip.value = skipSeg
+    val skipAt = if (tv) animateDpAsState(if (visible) TvOverBar else TvCorner, tween(180), label = "skip") else phoneCornerUp(compact, controls = visible)
+    AnimatedVisibility(
+        visible = skipSeg != null, enter = fadeIn(tween(250)), exit = fadeOut(tween(200)),
+        // Over the controls' shade, which is drawn after it (it came out grey, as if behind
+        // the bar); under an open menu.
+        modifier = Modifier.fillMaxSize().zIndex(if (sheet == Sheet.None) 1f else 0f),
+    ) {
+        lastSkip.value?.let { seg ->
+            // The video goes on after the opening and nothing else: the controls came up
+            // over its first seconds with every skip.
+            val skip = { actions.seekTo(seg.endSec); if (visible) onInteraction() }
+            if (tv) SkipButton(
+                seg.label, onClick = skip, large = true, focusRequester = skipFocus, tag = "tv-skip", endOfRow = true, onFocusChange = { skipFocused[0] = it },
+                going = skipSeg == null,
+                modifier = Modifier.fillMaxSize().awayIf(scrubbing).padding(end = TvCorner).padding(bottom = skipAt.value)
+                    // Skip has the remote from the moment it is there: with nothing else up, Left and
+                    // Right are the bar's all the same.
+                    .onPreviewKeyEvent { ev -> (!visible && (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)).also { if (it && ev.type == KeyEventType.KeyDown) actions.showBar() } },
+            ) else SkipButton(
+                seg.label, onClick = skip, compact = compact, tag = "skip", going = skipSeg == null,
+                modifier = Modifier.fillMaxSize().awayIf(sliding.value).padding(end = phoneCorner(compact), bottom = skipAt.value),
+            )
         }
-    } else skipSeg?.let { seg ->
-        SkipButton(seg.label, onClick = { actions.seekTo(seg.endSec); onInteraction() }, compact = compact, modifier = Modifier.fillMaxSize().padding(end = if (compact) 10.dp else 32.dp, bottom = phoneBarClear(compact)))
     }
     // The episode moved on with its chapters listed: an empty list, with nothing on it to press.
     LaunchedEffect(sheet, state.chapters.isEmpty()) { if (sheet == Sheet.Chapters && state.chapters.isEmpty()) onSheet(Sheet.None) }
@@ -463,7 +465,6 @@ fun PlayerControls(
         // Centre transport: the phone page's bare -10 / pause / +10. The TV has none
         // (Crunchyroll's player keeps everything in the bottom row). While a finger slides on
         // the bar they step aside for the preview, which stands where they are.
-        val sliding = remember { mutableStateOf(false) }
         if (sheet == Sheet.None && cr) {
             Row(modifier = Modifier.align(Alignment.Center).graphicsLayer { alpha = if (sliding.value) 0f else 1f }.testTag("transport"), horizontalArrangement = Arrangement.spacedBy(if (compact) 36.dp else 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(Icons.Filled.Replay10, "Back 10 seconds", size = if (compact) 48.dp else 60.dp, iconSize = if (compact) 32.dp else if (cr) 36.dp else 30.dp, disc = !cr, onClick = { actions.seekBy(-10); onInteraction() }, onFocus = onInteraction)
@@ -786,6 +787,8 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
     LaunchedEffect(held) { while (held) { onFocus(); kotlinx.coroutines.delay(1500) } }
     val said = androidx.compose.runtime.rememberUpdatedState(onSliding)
     LaunchedEffect(dragging) { said.value(dragging) }
+    // (The bar can go from under the finger: the picture docked, a panel over it.)
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { said.value(false) } }
 
     // The playhead is read where the bar is drawn (a tick draws it again, composes nothing);
     // a scrub's place is read here, for the preview's picture and time.
@@ -921,8 +924,19 @@ private val PhoneTimes = 26.dp
 /** How tall the phone's bar is to a finger. In the page's small player there is less room for it. */
 private fun phoneBarHeight(compact: Boolean) = if (compact) 32.dp else 48.dp
 
-/** How far up what stands over the end of the phone's bar begins (Skip, the next episode's card): clear of the bar and the times, whether they show or not. */
+/** How far up Skip and the next episode's card stand on the phone while its bar is there: just clear of the bar and the times. */
 internal fun phoneBarClear(compact: Boolean) = phoneBarHeight(compact) + PhoneTimes + (if (compact) 4.dp else PhoneBarBottom + 6.dp)
+
+/**
+ * Without the bar they stand in the corner, this far from the picture's side and foot, as on
+ * the TV ([TvCorner]). They stood over the bar's place whether it was there or not, which left
+ * them a quarter of the way up the picture over nothing.
+ */
+internal fun phoneCorner(compact: Boolean) = if (compact) 10.dp else PhoneBarSide
+
+/** How far up they stand now: in the corner, or over the bar while the [controls] are there, going from one to the other with them. */
+@Composable
+internal fun phoneCornerUp(compact: Boolean, controls: Boolean): androidx.compose.runtime.State<Dp> = animateDpAsState(if (controls) phoneBarClear(compact) else phoneCorner(compact), tween(180), label = "corner")
 
 /** A finger that comes back to within this of where it began has changed its mind. */
 private const val SLID_NOWHERE_S = 1.0

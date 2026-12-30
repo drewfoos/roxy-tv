@@ -86,16 +86,18 @@ private fun words(card: NextCard): String = when (val s = card.secondsLeft) { nu
  * Netflix's end-of-episode card on the phone, bottom-right over the video: the next
  * episode's thumb and name, "Next episode in 8 s", then Play now and Watch credits. Shows
  * when the outro starts (or in the last 15 s without a marker) and stays until it fires or
- * is dismissed. The television's is [TvNextEpisode]. While a place is looked for on the bar
- * it is [away], and its countdown stands.
+ * is dismissed. It stands in the corner, and over the bar while the [controls] are there, as
+ * Skip does. The television's is [TvNextEpisode]. While a place is looked for on the bar
+ * it is [away].
  */
 @Composable
-fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, away: Boolean = false) {
+fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit, compact: Boolean = false, away: Boolean = false, controls: Boolean = false) {
+    val up = phoneCornerUp(compact, controls)
     // In the page's 16:9 box the card is one slim row: countdown and name, Play, dismiss.
     if (compact) {
-        Box(modifier = Modifier.fillMaxSize().awayIf(away).padding(end = 10.dp, bottom = phoneBarClear(compact = true)), contentAlignment = Alignment.BottomEnd) {
+        Box(modifier = Modifier.fillMaxSize().awayIf(away).padding(end = phoneCorner(compact), bottom = up.value), contentAlignment = Alignment.BottomEnd) {
             Row(
-                modifier = Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
+                modifier = Modifier.testTag("next-card").widthIn(max = 300.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f, fill = false)) {
@@ -114,7 +116,7 @@ fun NextEpisodeCard(card: NextCard, onPlayNow: () -> Unit, onDismiss: () -> Unit
         }
         return
     }
-    Box(modifier = Modifier.fillMaxSize().awayIf(away).padding(end = 32.dp, bottom = phoneBarClear(compact = false)), contentAlignment = Alignment.BottomEnd) {
+    Box(modifier = Modifier.fillMaxSize().awayIf(away).padding(end = phoneCorner(compact), bottom = up.value), contentAlignment = Alignment.BottomEnd) {
         Column(
             modifier = Modifier.testTag("next-card").width(340.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xF2141418)).border(BorderStroke(1.dp, Color(0x33FFFFFF)), RoundedCornerShape(8.dp)).padding(12.dp),
         ) {

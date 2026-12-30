@@ -73,4 +73,49 @@ class PlayerScreenPhoneTest {
         s.session.openSheet(Sheet.None); s.pass(300)
         assertTrue("the card is there again", s.shows("next-card"))
     }
+
+    // The card came over the controls' buttons. They make way for it, as on the TV, and a tap has both: the card over the bar.
+    @Test fun theControlsMakeWayForTheCard() {
+        val s = screen(PlayerSettings(nextCard = true)).phone(start = 1340)
+        assertTrue(s.until(20_000) { (s.session.nextCard != null).also { if (!it) s.session.showControls() } })
+        s.pass(400)
+        assertFalse("the controls went", s.session.controlsVisible)
+        val alone = checkNotNull(s.node("next-card")).boundsInRoot
+        s.tap(s.at(0.1f, 0.5f)); s.pass(400)
+        assertTrue("a tap has them back", s.session.controlsVisible)
+        val over = checkNotNull(s.node("next-card")).boundsInRoot
+        assertTrue("the card went up for them: $alone, $over", over.bottom < alone.bottom)
+        assertTrue("clear of the bar", over.bottom <= checkNotNull(s.node("seek-bar")).boundsInRoot.top)
+    }
+
+    // Not from under a finger: the bar gone, its slide went nowhere.
+    @Test fun aFingerOnTheBarKeepsItWhenTheCardComes() {
+        val s = screen(PlayerSettings(nextCard = true)).phone(start = 1340)
+        s.session.showControls(); s.pass(200)
+        val bar = checkNotNull(s.node("seek-bar")).boundsInRoot
+        s.finger(MotionEvent.ACTION_DOWN, Offset(bar.width * 0.8f, bar.center.y))
+        for (x in listOf(0.7f, 0.6f)) { s.finger(MotionEvent.ACTION_MOVE, Offset(bar.width * x, bar.center.y)); s.pass(50) }
+        assertTrue(s.shows("seek-preview"))
+        assertTrue(s.until(20_000) { s.session.nextCard != null })
+        s.pass(300)
+        assertTrue("the bar is under the finger still", s.session.controlsVisible && s.shows("seek-preview"))
+        assertTrue(s.session.sliding.value)
+        s.finger(MotionEvent.ACTION_UP, Offset(bar.width * 0.6f, bar.center.y)); s.pass(500)
+        assertFalse(s.session.sliding.value)
+        assertTrue("it went back by as much as the finger did", s.session.position.positionSec < 1200.0)
+    }
+
+    // The bar went while a finger slid on it: Skip and the card, which make way for the slide, would have stayed away.
+    @Test fun aSlideEndsWithItsBar() {
+        val s = screen().phone(start = 300)
+        s.session.showControls(); s.pass(200)
+        val bar = checkNotNull(s.node("seek-bar")).boundsInRoot
+        s.finger(MotionEvent.ACTION_DOWN, Offset(bar.width * 0.3f, bar.center.y))
+        for (x in listOf(0.4f, 0.5f)) { s.finger(MotionEvent.ACTION_MOVE, Offset(bar.width * x, bar.center.y)); s.pass(50) }
+        assertTrue(s.session.sliding.value)
+        s.session.hideControls(); s.pass(300)
+        assertFalse(s.shows("seek-bar"))
+        assertFalse(s.session.sliding.value)
+        s.finger(MotionEvent.ACTION_UP, Offset(bar.width * 0.5f, bar.center.y))
+    }
 }

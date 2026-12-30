@@ -550,6 +550,8 @@ class PlayerSession(
 
     private var endWaitJob: Job? = null
     var nextCard by mutableStateOf<NextCard?>(null); private set
+    /** A finger looks for a place on the phone's bar. */
+    internal val sliding = mutableStateOf(false)
     private var nextCardDismissed = false
     /** Where the segment begins whose Skip the viewer put away (see [putSkipAway]), while the video is inside it. */
     private var skipPutAway: Double? = null
@@ -2311,13 +2313,14 @@ class PlayerSession(
     /**
      * Put the card up; with autoplay the countdown runs (pausing while the video is paused)
      * and then plays: [NEXT_COUNTDOWN_S], or what is left of the video where that is less (its
-     * last moments were cut off by a count that did not look). On the TV it has the screen to
-     * itself: the controls make way for it.
+     * last moments were cut off by a count that did not look). It has the screen to itself: the
+     * controls make way for it (it lay on their buttons), but not from under a finger on the
+     * phone's bar. A tap there has both, the card over the bar.
      */
     private fun showNextCard(req: PlayRequest, leftSec: Double) {
         val count = kotlin.math.ceil(leftSec).toInt().coerceIn(1, NEXT_COUNTDOWN_S)
         nextCard = cardOf(req, if (autoplay) count else null).copy(of = count)
-        if (onTv && sheet == Sheet.None && !scrubbing) hideControls()
+        if (sheet == Sheet.None && !scrubbing && !sliding.value) hideControls()
         if (!autoplay) return
         countdownJob?.cancel()
         countdownJob = scope.launch {

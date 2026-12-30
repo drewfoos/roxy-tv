@@ -173,6 +173,7 @@ fun PlayerSurface(
             trickplay = session.trickplay,
             onLeaving = { session.hideControls(); session.host.leaving() },
             onBar = session.onBar,
+            sliding = session.sliding,
         )
         val scrubbing by remember(session) { derivedStateOf { session.position.scrubSec != null } }
         if (session.ui.fullscreen == null) TvNextEpisode(
@@ -188,8 +189,9 @@ fun PlayerSurface(
                 card = card,
                 onPlayNow = { session.playNext() },
                 onDismiss = { session.dismissNextCard() },
-                away = scrubbing,
+                away = scrubbing || session.sliding.value,
                 compact = session.ui.fullscreen == false,
+                controls = session.controlsVisible,
             )
         }
         session.osd?.let { text ->
