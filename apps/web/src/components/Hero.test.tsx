@@ -66,6 +66,18 @@ it('draws the wide art at its own shape, not as wide as the page', () => {
   expect(wide).toMatch(/\.hero__grid \{[^}]*calc\(var\(--hero-pad\) \+ 8px \+ var\(--hero-gap\)/)
 })
 
+// Titles' logos are of every shape: in a tall box a square one began far over a wide one,
+// and the name jumped up and down as the slides turned (Drew, 2026-12-30).
+it('gives a tall logo little more height than a wide one, so the name stays put', () => {
+  const css = readFileSync('src/styles/app.css', 'utf8')
+  const start = css.indexOf('@media (min-width: 800px) {\n  .hero {')
+  const wide = css.slice(start, css.indexOf('\n}', start))
+  const box = /\.hero__head > a \{([^}]*)\}/.exec(wide)?.[1] ?? ''
+  const [, w, h] = /aspect-ratio: (\d+) \/ (\d+)/.exec(box) ?? []
+  // A wide logo (Bunny Girl Senpai's) is about 4.6 to 1.
+  expect(4.6 / (Number(w) / Number(h))).toBeLessThan(1.6)
+})
+
 // A press anywhere on the card goes to the title; Play, the list button and the name stay
 // what they are, over it.
 it('the whole card goes to the title, under its buttons', async () => {
