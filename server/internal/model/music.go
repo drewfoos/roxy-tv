@@ -43,6 +43,8 @@ type MusicGenre struct {
 	Name       string `json:"name"`
 	TrackCount int    `json:"trackCount"`
 	AlbumCount int    `json:"albumCount"` // listed albums with a song of it
+	// Art is a few of its songs' pictures (four at most, those of most songs first), for a tile.
+	Art []string `json:"art,omitempty"`
 }
 
 // MusicAlbum is an album: what the tracks that name it add up to.

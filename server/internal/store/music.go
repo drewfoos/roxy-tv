@@ -1846,17 +1846,18 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 		songs    int
 		spelled  map[string]int  // how many songs spell it so
 		onAlbums map[string]bool // the albums that have a song of it
+		covers   map[string]int  // its songs' pictures, and how many songs have each
 	}
 	byKey := map[string]*genre{}
 	if err := each(ctx, s.db, func(rows row) error {
-		var key, name, album string
+		var key, name, album, art string
 		var n int
-		if err := rows.Scan(&key, &name, &album, &n); err != nil {
+		if err := rows.Scan(&key, &name, &album, &art, &n); err != nil {
 			return err
 		}
 		g := byKey[key]
 		if g == nil {
-			g = &genre{key: key, spelled: map[string]int{}, onAlbums: map[string]bool{}}
+			g = &genre{key: key, spelled: map[string]int{}, onAlbums: map[string]bool{}, covers: map[string]int{}}
 			byKey[key] = g
 		}
 		g.songs += n
@@ -1864,9 +1865,14 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 		if album != "" {
 			g.onAlbums[album] = true
 		}
+		// (One picture an album: its songs mostly have the same one.)
+		if art != "" {
+			g.covers[art] += n
+		}
 		return nil
-	}, `SELECT g.genre_key, g.genre, COALESCE(t.album_id, ''), COUNT(*)
+	}, `SELECT g.genre_key, g.genre, COALESCE(t.album_id, ''), COALESCE(NULLIF(MAX(t.art), ''), MAX(al.art), ''), COUNT(*)
 		FROM music_tracks t CROSS JOIN music_track_genres g ON g.track_id = t.id
+		LEFT JOIN music_albums al ON al.id = t.album_id
 		WHERE t.missing_since IS NULL GROUP BY g.genre_key, g.genre, t.album_id`); err != nil {
 		return nil, err
 	}
@@ -1899,6 +1905,7 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 				n.AlbumCount++
 			}
 		}
+		n.Art = mostOf(g.covers, genreCovers)
 		all = append(all, n)
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -1916,6 +1923,24 @@ func (s *Store) musicGenres(ctx context.Context) (*musicGenreList, error) {
 	s.genres = now
 	s.genreMu.Unlock()
 	return now, nil
+}
+
+// genreCovers is how many pictures a genre names.
+const genreCovers = 4
+
+// mostOf is the n names with the highest counts, the highest first (equals by name).
+func mostOf(counts map[string]int, n int) []string {
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	return names[:min(n, len(names))]
 }
 
 // asciiLower is a name as the database's NOCASE order reads it: A to Z as a to z, every

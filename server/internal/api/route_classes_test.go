@@ -268,6 +268,8 @@ POST   /v1/music/import/takeout                user
 DELETE /v1/music/import                        user
 GET    /v1/music/import                        user
 POST   /v1/music/playing                       user
+GET    /v1/music/mixes/{id}                    user
+GET    /v1/music/mixes                         user
 GET    /v1/music/playlists/{id}/download       user
 PUT    /v1/music/playlists/{id}/order          user
 POST   /v1/music/playlists/{id}/remove         user

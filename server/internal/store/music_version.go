@@ -197,6 +197,29 @@ func (s *Store) MusicRadioRows(ctx context.Context) ([]MusicRadioRow, error) {
 	return out, nil
 }
 
+// MusicPlayed is how often a profile listened to a song, and when last.
+type MusicPlayed struct {
+	Plays  int
+	LastAt time.Time
+}
+
+// MusicPlayedBy is every song a profile listened to.
+func (s *Store) MusicPlayedBy(ctx context.Context, scope string) (map[string]MusicPlayed, error) {
+	out := map[string]MusicPlayed{}
+	if err := each(ctx, s.db, func(r row) error {
+		var id string
+		var p MusicPlayed
+		if err := r.Scan(&id, &p.Plays, timeOf(&p.LastAt)); err != nil {
+			return err
+		}
+		out[id] = p
+		return nil
+	}, `SELECT ref_id, play_count, COALESCE(last_played_at, '') FROM music_user_data WHERE scope_id = ? AND kind = 'track' AND play_count > 0`, scope); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MusicPlay is one listen of the log: when, and which song.
 type MusicPlay struct {
 	At      time.Time

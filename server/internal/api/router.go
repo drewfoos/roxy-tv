@@ -370,6 +370,8 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Get("/music/albums/{id}/download", s.musicAlbumDownload)
 			r.Get("/music/genres", s.musicGenres)
 			r.Get("/music/radio", s.musicRadio)
+			r.Get("/music/mixes", s.musicMixes)
+			r.Get("/music/mixes/{id}", s.musicMix)
 			r.Get("/music/art/{hash}", s.musicArt)
 			r.Post("/music/favorites/{kind}/{id}", s.sayMarks(s.musicFavorite))
 			r.Delete("/music/favorites/{kind}/{id}", s.sayMarks(s.musicFavorite))

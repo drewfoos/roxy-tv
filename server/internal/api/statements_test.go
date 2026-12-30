@@ -50,6 +50,7 @@ func TestStatementsPerRequest(t *testing.T) {
 		{"GET", "/v1/music/albums/" + albums.Albums[0].ID, nil, 7},
 		{"GET", "/v1/music/artists/" + albums.Albums[0].ArtistID, nil, 10},
 		{"GET", "/v1/music/genres", nil, 1},
+		{"GET", "/v1/music/mixes", nil, 5},
 		{"GET", "/v1/music/playlists", nil, 1},
 		{"GET", "/v1/music/tracks/" + id["Apple"], nil, 3},
 		{"GET", "/v1/music/search?q=apple", nil, 9},

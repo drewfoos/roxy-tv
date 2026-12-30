@@ -69,6 +69,9 @@ type Service struct {
 	radioPool    []RadioSong // every song as a radio sees it (radio.go), for radioVersion of the library
 	radioVersion int64
 
+	mixMu sync.Mutex
+	mixes map[string]dayMixes // the mixes made today, by profile (mixes.go)
+
 	// Lyrics, when set, finds the lyrics of songs that have none of their own (lrclib.go).
 	Lyrics *LyricsFinder
 

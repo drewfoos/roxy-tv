@@ -77,6 +77,9 @@ func TestMusicGenres(t *testing.T) {
 		Genres []model.MusicGenre `json:"genres"`
 	}
 	w.get("/v1/music/genres", w.aliceTok, 200, &out)
+	for i := range out.Genres {
+		out.Genres[i].Art = nil // (TestMusicGenresHavePictures)
+	}
 	// "Rock" and "rock" are one genre, under the spelling that sorts first; an album counts
 	// for a genre when it is a listed album and one of its songs has the genre.
 	want := []model.MusicGenre{{Name: "Indie", TrackCount: 1, AlbumCount: 1}, {Name: "Pop", TrackCount: 3, AlbumCount: 1}, {Name: "Rock", TrackCount: 3, AlbumCount: 1}}

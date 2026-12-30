@@ -159,8 +159,10 @@ be in a playlist more than once; removing and ordering go by `entryId`, never by
 | GET | `/v1/music/artists` | `{total, artists, version, shape}`: the artists who lead at least one song. `guests=1` adds those who only appear on others' songs. `sort`: `name` (default), `plays`, `recent`, `tracks`, `albums`, `favorited`, `random`. `q`, `genre` (credited on a song of it), `favorite=1`, `limit`, `offset`. |
 | GET | `/v1/music/artists/{id}` | `{artist, tracks, albums}`: the songs the artist is credited on (most played first, then last played, then by title) and their albums, newest first. One who leads no song and only is an album's artist ("Various Artists") has their albums listed, those of one song too. A page of each at most: when `tracks` came full, `/v1/music/tracks?artist=<id>&sort=plays` reads on. |
 | GET | `/v1/music/albums` | `{total, albums, version, shape}`. `sort`: `title` (default), `added`, `year`, `artist`, `plays`, `recent`, `duration`, `tracks`, `favorited`, `random`. `q`, `artist`, `genre` (has a song of it), `yearFrom`, `yearTo`, `favorite=1`, `singles=1` (also albums only one song of which is there), `limit`, `offset`. |
-| GET | `/v1/music/genres` | `{genres, version, shape}`, by name: every genre the songs that are there name. `version` and `shape` are the state of the library the list is of: in a large library that is still changing (a scan, a measuring pass) the list can be some seconds behind, and then says an earlier state than the other lists do, so that a client that keeps it asks again. |
+| GET | `/v1/music/genres` | `{genres, version, shape}`, by name: every genre the songs that are there name (`{name, trackCount, albumCount, art}`; `art` is up to four of its songs' pictures, absent when they have none). `version` and `shape` are the state of the library the list is of: in a large library that is still changing (a scan, a measuring pass) the list can be some seconds behind, and then says an earlier state than the other lists do, so that a client that keeps it asks again. |
 | GET | `/v1/music/radio` | `{tracks, seed}`: songs that go with one thing, named by exactly one of `track=<id>`, `artist=<id>`, `album=<id>` (none or two is 400; one that is not there 404). `limit` (default 50, at most 200), `seed`. See "Radio". |
+| GET | `/v1/music/mixes` | `{mixes: [{id, kind, name, note, trackCount, art}]}`: runs of songs made for the profile. See "Mixes". Empty in a library too small to make one from. |
+| GET | `/v1/music/mixes/{id}` | `{mix, tracks}`: one of them with its songs in their order; 404 when today has no such mix. |
 | GET | `/v1/music/albums/{id}` | `{album, tracks}` in disc and track order (a page of songs at most; `/v1/music/tracks?album=<id>&sort=album` reads on) |
 | GET | `/v1/music/search?q=` | `{artists, albums, tracks, corrected}`, a few of each, best first: words in any order, a letter wrong, half a word, a song's words with its artist's ("counting star one republic"); of songs that fit alike, the ones the profile plays most. `corrected` is the query as it was read when a word had to be read otherwise than it was typed ("countin starz" → "counting stars"), else `""`: say "Showing results for …". The first 200 bytes and 12 words are looked for. (The lists' own `q` finds only what has every word as it is typed, of 8 words.) |
 | GET | `/v1/music/tracks/{id}/lyrics` | `{source, synced, lines: [{ms, text}]}`; 404 when the song has none. At most 5000 lines and 256 KB of words, a line at most 32 times (what is past that is left out). Synced lines are in time order (`ms` is when a line starts); unsynced lines all have `ms` 0. |
@@ -181,6 +183,15 @@ seed one is drawn; the answer names it (`seed`) for the next page. A seed is a n
 at most 53 bits, which every client can hold as a JSON number: a larger one is cut to
 that, and the answer says the seed that was used. It is not a shuffle to gamble on: it
 is made from the ids.
+
+**Mixes.** Up to 50 songs each, made from the library's own tags and the profile's own
+listens (no service outside the house is asked): `repeat` (played most in the last 30
+days), `rewind` (played at least three times and not for 60 days), `unheard`, and one to
+four each of `artist`, `genre` and `decade`, around what the profile plays most. A kind
+with fewer than eight songs is left out. They are the same all day (the server's day), so
+a tile and the page behind it hold the same songs; `id` holds from day to day
+(`artist-<artist id>`), its songs do not. `name` and `note` are English. `art` is up to
+three pictures, ones no mix before it in the list shows where there are such.
 
 **Years.** `yearFrom` and `yearTo` bound the year (either or both). A song or an album
 with no year is in no range.
