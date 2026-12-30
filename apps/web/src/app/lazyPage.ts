@@ -1,6 +1,6 @@
 // Pages loaded when first opened, so the first script is the pages people land on and
 // not the player, the account pages and Discover as well.
-import { createElement, lazy, type ComponentType, type LazyExoticComponent } from 'react'
+import { createElement, lazy, useState, type ComponentType, type LazyExoticComponent } from 'react'
 
 /**
  * A page's script could not be loaded. The usual cause is a server updated while this tab
@@ -88,9 +88,14 @@ export function lazyPage<M>(load: () => Promise<M>, pick: (m: M) => Page): Page 
   // One import per page however often it is asked for: a failed one is asked again.
   let pending: Promise<{ default: Page }> | null = null
   let current: LazyExoticComponent<Page>
+  // The page itself once its script is here. React's lazy() waits a moment also for a script
+  // that has long been read, which showed the spinner, and React keeps a spinner it has shown
+  // for 300 ms: the first opening of every page took that long with everything at hand.
+  let here: Page | null = null
+  const take = (m: M) => (here = pick(m))
   const once = () =>
     (pending ??= loadPage(load)
-      .then((m) => ({ default: pick(m) }))
+      .then((m) => ({ default: take(m) }))
       .catch((e) => {
         pending = null
         failed.add(renew)
@@ -103,8 +108,20 @@ export function lazyPage<M>(load: () => Promise<M>, pick: (m: M) => Page): Page 
   // Ahead of time, the script alone: a failure there must not reload a page in use. One
   // that loads shows this build's scripts are there, so the next update's missing script
   // gets its one reload again (the mark otherwise stayed for as long as the tab did).
-  loaders.push(() => load().then(flag.clear, () => undefined))
-  return (props: object) => createElement(current, props)
+  loaders.push(() =>
+    load().then(
+      (m) => {
+        flag.clear()
+        take(m)
+      },
+      () => undefined,
+    ),
+  )
+  return function LazyPage(props: object) {
+    // Which of the two it is stays as it was when the page opened: another one is another page to React.
+    const [page] = useState(() => here)
+    return createElement(page ?? current, props)
+  }
 }
 
 /**

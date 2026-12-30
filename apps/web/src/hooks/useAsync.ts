@@ -26,8 +26,8 @@ export interface AsyncState<T> {
 const CACHE_MAX = 120
 const cache = new Map<string, unknown>() // insertion order = least recently used first
 const fetchedAt = new Map<string, number>()
-/** What is being asked for now by those who take a kept answer (freshMs): the menu and the phone's tabs asked the same thing side by side. */
-const flying = new Map<string, { epoch: number; asked: Promise<unknown> }>()
+/** What is being asked for now by those who take a kept answer (freshMs), or ahead of its page (prefetch): the menu and the phone's tabs asked the same thing side by side. */
+const flying = new Map<string, { epoch: number; asked: Promise<unknown>; /** asked for before its page was opened (prefetch) */ ahead?: boolean }>()
 
 /**
  * The cache belongs to one login and profile. `epoch` counts clears: a request records it
@@ -75,6 +75,25 @@ function cachePut(key: string, value: unknown) {
  * `freshMs`: a cached result younger than this is shown without asking again (Discover's
  * TMDB rows are ~100 KB and change slowly); 0 = always refresh in the background.
  */
+/**
+ * Asks for what a page will want before it is opened (a link pointed at, the tabs beside the
+ * open one), under the page's own key: the page then opens with it. Nothing is asked again
+ * that is kept or on its way, and a failure is nobody's: the page asks for itself.
+ */
+export function prefetch<T>(key: string, fn: () => Promise<T>): Promise<void> {
+  if (cache.has(key) || flying.has(key)) return Promise.resolve()
+  const mine = { epoch, asked: fn() as Promise<unknown>, ahead: true }
+  flying.set(key, mine)
+  return mine.asked
+    .then((d) => {
+      if (mine.epoch === epoch && !cache.has(key)) cachePut(key, d)
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (flying.get(key) === mine) flying.delete(key)
+    })
+}
+
 /** What a component last loaded, and for which key and cache generation (see useAsync). */
 interface Held<T> {
   key: string | null
@@ -110,7 +129,7 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
   const failed = useRef(false)
 
   const run = useCallback(
-    (silent = false, share = false): Promise<void> => {
+    (silent = false, share = false, first = false): Promise<void> => {
       if (key == null) return Promise.resolve()
       const my = ++gen.current
       const myEpoch = epoch
@@ -122,8 +141,9 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
       // thrown from here it would leave the load it overtook dropped, with nothing shown.
       let asked: Promise<T>
       try {
-        const out = share ? flying.get(key) : undefined
-        if (out && out.epoch === epoch) asked = out.asked as Promise<T>
+        // (A page's first load also joins what was asked ahead for it; a refresh asks anew.)
+        const out = flying.get(key)
+        if (out && out.epoch === epoch && (share || (first && out.ahead))) asked = out.asked as Promise<T>
         else {
           asked = fnRef.current()
           if (share) {
@@ -195,7 +215,7 @@ export function useAsync<T>(key: string | null, fn: () => Promise<T>, deps: unkn
       if (!(freshMs > 0 && Date.now() - (fetchedAt.get(key) ?? 0) < freshMs)) run(true, freshMs > 0)
     } else {
       setHeld({ key, epoch, data: null, error: null, loading: true, fresh: false })
-      run(false, freshMs > 0)
+      run(false, freshMs > 0, true)
     }
   }, [key, run, freshMs])
 

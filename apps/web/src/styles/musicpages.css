@@ -17,7 +17,7 @@
  * to what it heads (--under). (Sized for a laptop everywhere, a wide window had its tabs on
  * its covers and small headings lost among large tiles.)
  */
-.page--music { --lead: 34px; --sec: 48px; --under: 16px; --h: 22px; }
+.page--music { --row-h: calc(var(--square-min) + 130px); --lead: 34px; --sec: 48px; --under: 16px; --h: 22px; }
 @media (min-width: 1720px) { .page--music { --lead: 44px; --sec: 60px; --under: 20px; --h: 26px; } }
 @media (min-width: 2200px) { .page--music { --lead: 60px; --sec: 80px; --under: 26px; --h: 32px; } }
 @media (max-width: 799px) { .page--music { --lead: 20px; --sec: 36px; --under: 12px; --h: 19px; } }
@@ -46,29 +46,30 @@
 .page--music .music .music__bar { margin-bottom: var(--under); }
 
 /* ---------- the tabs ---------- */
-/* A pill in the middle of the page, clear of the app's bar (right under it, it was a second
-   menu), going away with the page as it is scrolled. */
-.mtop { position: relative; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin-top: calc(var(--lead) * 0.75); margin-bottom: var(--lead); }
+/* A pill over what it opens, the search at the row's other end: under Home's stage, and first
+   on every other tab. Clear of the app's bar (right under it, it was a second menu), and
+   going away with the page as it is scrolled. All eight fit from
+   600 px on; on a phone they are a strip moved sideways, the last one in sight cut by the edge. */
+.mtop { position: relative; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: calc(var(--lead) * 0.75); margin-bottom: var(--lead); }
 .mtop .mtabs { margin: 0; padding: 4px; gap: 2px; min-width: 0; max-width: 100%; border-radius: 999px; background: rgba(255, 255, 255, 0.1); box-shadow: none; }
-.mtop .mtabs button { padding: 9px 17px; border-radius: 999px; font-size: 14px; letter-spacing: 0; text-transform: none; color: rgba(255, 255, 255, 0.76); transition: color 160ms, background-color 160ms; }
+.mtop .mtabs button { flex: none; padding: 9px clamp(10px, 1.35vw, 17px); border-radius: 999px; font-size: 14px; letter-spacing: 0; text-transform: none; color: rgba(255, 255, 255, 0.76); transition: color 160ms, background-color 160ms; }
 .mtop .mtabs button::after { display: none; }
 .mtop .mtabs button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
 .mtop .mtabs button.on, .mtop .mtabs button.on:hover { color: var(--ink); background: #fff; }
 .mtop .mfound { flex: 1; min-width: 0; height: 46px; margin: 0; box-shadow: none; }
-.mtop .music__search { flex: 1 1 200px; width: auto; background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.7); }
+.mtop .music__search { flex: 1 1 180px; max-width: 320px; background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.7); }
 .mtop .music__search:hover { background: rgba(255, 255, 255, 0.16); }
 .mtop .music__search input::placeholder { color: rgba(255, 255, 255, 0.62); }
-@media (min-width: 1101px) {
-  /* (The empty side is as wide as the search, so that the pill is in the middle of the page.) */
-  .mtop { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
-  .mtop .mtabs { grid-column: 2; }
-  .mtop .music__search { grid-column: 3; justify-self: end; width: min(100%, 320px); }
-  .mtop .mfound { grid-column: 1 / 3; }
-}
+/* (Home's stage has its own room at its top; the tabs stand closer to it than a section does.) */
+.mstage { margin-top: calc(var(--lead) * 0.75); }
+.mstage + .mtop, .music__first + .mtop { margin-top: calc(var(--sec) * -0.25); }
+.mrest { grid-column: 1 / -1; }
+@media (max-width: 960px) { .mtop .music__search { flex-basis: 100%; max-width: none; } }
+@media (max-width: 680px) { .mtop .mtabs { gap: 0; } .mtop .mtabs button { padding: 9px 8px; } }
 @media (min-width: 2200px) {
   .mtop .mtabs { padding: 5px; }
   .mtop .mtabs button { padding: 12px 24px; font-size: 16px; }
-  .mtop .music__search { width: min(100%, 420px); height: 50px; border-radius: 25px; }
+  .mtop .music__search { max-width: 420px; height: 50px; border-radius: 25px; }
   .mtop .music__search input { font-size: 16px; }
 }
 
@@ -132,7 +133,7 @@
 .mcounts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: clamp(20px, calc(var(--stage, 100vw) * 0.012), 34px); }
 .mcounts .music__count { color: var(--facts); font-size: inherit; }
 .mcounts b { color: #fff; font-weight: 800; }
-.music__first { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: var(--sec); }
+.music__first { margin-top: calc(var(--lead) * 0.9); display: flex; flex-direction: column; align-items: flex-start; margin-bottom: var(--sec); }
 
 /* ---------- tiles ---------- */
 /* The cover's own light under the tile that is pointed at. (Its picture is named only there: it is not fetched before.) */

@@ -142,3 +142,22 @@ describe('a page loaded when first opened', () => {
     vi.unstubAllGlobals()
   })
 })
+
+// React's lazy() waits a moment also for a script long read, and keeps the spinner that shows for 300 ms.
+describe('a page whose script has been read ahead', () => {
+  it('opens at once, without the spinner', async () => {
+    vi.stubGlobal('requestIdleCallback', (run: () => void) => run())
+    const Page = lazyPage(async () => ({ Page: () => <p>the page</p> }), (m) => m.Page)
+    preloadPages()
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    const box = document.createElement('div')
+    const root = createRoot(box)
+    const waited = vi.fn(() => null)
+    const Spinner = () => waited()
+    await act(async () => root.render(<Suspense fallback={<Spinner />}><Page /></Suspense>))
+    expect(box.textContent).toBe('the page')
+    expect(waited).not.toHaveBeenCalled()
+    act(() => root.unmount())
+    vi.unstubAllGlobals()
+  })
+})

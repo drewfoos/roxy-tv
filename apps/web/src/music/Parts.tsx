@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useDrawnWidth } from '../hooks/useDrawnWidth'
+import { useGrowing } from '../hooks/useGrowing'
+import { useAhead } from './ahead'
 import { clock, music, onRowsSeen, qualityLabel, qualityMark, tick, type FavoriteKind, type MusicAlbum, type MusicArtist, type MusicPlaylist, type MusicTrack } from '../api/music'
 import { session } from '../api/session'
 import { IconAlbum, IconDrag, IconHeart, IconHeartOutline, IconMusicNote, IconPause, IconPerson, IconPlay, IconPlaylist } from '../components/Icons'
@@ -280,6 +282,9 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
   useEffect(() => {
     if (menu && menuIndex < 0) setMenu(null)
   }, [menu, menuIndex])
+  // (A list whose rows are moved by hand is drawn whole: a row is carried past any of them.)
+  const drawn = show ? tracks.slice(0, show) : tracks
+  const grow = useGrowing(tracks, onMove ? 0 : drawn.length, 40)
   return (
     <div className={cls} role="list" ref={reorder.listRef}>
       {header && (
@@ -298,7 +303,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
           <span />
         </div>
       )}
-      {(show ? tracks.slice(0, show) : tracks).map((t, i) => {
+      {(onMove ? drawn : drawn.slice(0, grow.shown)).map((t, i) => {
         const current = i === currentRow
         const newDisc = numbers === 'track' && discs > 1 && (i === 0 || (tracks[i - 1].disc ?? 0) !== (t.disc ?? 0))
         const open = menuIndex === i
@@ -373,6 +378,7 @@ export function TrackList({ tracks, numbers = 'index', hideAlbum = false, hideCo
           </Fragment>
         )
       })}
+      {grow.rest}
       {menu && menuTrack && <SongsMenu at={menu.at} onClose={() => setMenu(null)} tracks={async () => [menuTrack]} single={menuTrack} extra={rowMenu?.(menuTrack, menuIndex)} />}
     </div>
   )
@@ -444,8 +450,9 @@ export function PageTile({ to, name, sub, cover, load, round = false, label, fro
   const { busy, play } = useTilePlay(load, from)
   const { current, playing } = usePlayingFrom(from)
   const menu = useMenu()
+  const ahead = useAhead(from)
   return (
-    <div className={'mtile' + (round ? ' mtile--artist' : '') + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
+    <div {...ahead} className={'mtile' + (round ? ' mtile--artist' : '') + (current ? ' mtile--current' : '') + (menu.at ? ' mtile--open' : '')} onContextMenu={menu.context}>
       <div className="mtile__art" style={lightOf(art)}>
         <Link to={to} className="mtile__hit" aria-label={name}>
           {cover}

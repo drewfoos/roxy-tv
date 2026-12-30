@@ -1,12 +1,14 @@
 // The Music pages: the library (home, songs, artists, albums, playlists, liked), an
 // artist, an album, a playlist. Songs come first: most libraries are single songs, so a
 // song is listed by itself and an album appears once two of its songs are there.
-import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
+import { createContext, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { clock, longDuration, music, type AlbumSort, type ArtistSort, type MusicAlbum, type MusicArtist, type MusicGenre, type MusicHome, type MusicMix, type MusicTrack, type PlaylistEntry, type SortDir, type TrackSort, type TracksQuery } from '../api/music'
 import { ApiError } from '../api/client'
 import { ConfirmButton } from '../components/Form'
 import { useAsync, usePoll, type AsyncState } from '../hooks/useAsync'
+import { Later, useGrowing } from '../hooks/useGrowing'
+import { orGone, readAhead, readTab } from '../music/ahead'
 import { useSession } from '../app/useSession'
 import { lazyPage } from '../app/lazyPage'
 import { TopBar } from '../components/TopBar'
@@ -56,22 +58,6 @@ const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString
 // refresh of the list behind it would shuffle the tiles under the pointer. The server
 // draws the pick (sort=random), and the same seed is the same pick.
 export const visitSeed = Math.floor(Math.random() * 2 ** 31)
-
-/**
- * A read whose "not there" (the server's 404) is an answer, `{ found: null }`, and not a
- * failure. A page that was shown once is kept and read again when it is come back to; a
- * failure keeps what is kept on screen (right, for a server that is away), and "it is gone"
- * was treated as one: an album or playlist deleted meanwhile went on being shown.
- */
-function orGone<T>(read: Promise<T>): Promise<{ found: T | null }> {
-  return read.then(
-    (found) => ({ found }),
-    (e) => {
-      if (e instanceof ApiError && e.status === 404) return { found: null }
-      throw e
-    },
-  )
-}
 
 /** What a page shows for something that is not in the library (any more). */
 function Gone({ what }: { what: string }) {
@@ -185,6 +171,17 @@ export function Music() {
     const to = tabStripScroll(bar.scrollLeft, bar.clientWidth, on.offsetLeft, on.offsetWidth)
     if (to !== bar.scrollLeft) bar.scrollLeft = to
   }, [tab, empty, query])
+  // The stage goes and comes with Home (and a search takes its place): what is opened is
+  // looked at from its top, not from where the one before it was left.
+  const shownAs = useRef(tab + (query ? '?' : ''))
+  useLayoutEffect(() => {
+    const as = tab + (query ? '?' : '')
+    if (as !== shownAs.current && window.scrollY > 0) window.scrollTo(0, 0)
+    shownAs.current = as
+  }, [tab, query])
+  // Once the page stands and nothing else is to be done, what the other tabs show is read.
+  const ready = !!home.data && !empty
+  useEffect(() => (ready ? readAhead(tabs.map((t) => t.id)) : undefined), [ready, tabs])
   // A tab opens as itself: the order, the direction and the genre chosen in another are
   // that tab's (carried along, the artists were asked for in the songs' order, and
   // "Genres" led back into the genre left open).
@@ -213,63 +210,67 @@ export function Music() {
       <h1 className="music__h1">Music</h1>
       {empty ? (
         <NoMusic scanning={!!home.data?.scanning} />
-      ) : query ? (
-        <>
-          {/* Where the tabs are, and as tall: what is found does not jump up under the heading as the first letter is typed. */}
-          <div className="mtop music__pad">
-            <div className="mfound">
-              <span>
-                Results for <b>“{query}”</b>
-              </span>
-              <button type="button" className="link link-brand" onClick={() => setTyped('')}>
-                Back to the library
-              </button>
-            </div>
-            {search}
-          </div>
-          <SearchResults query={query} />
-        </>
       ) : (
         <>
+          {/* Home opens with its stage, and the tabs stand under it; every other tab starts with them. */}
+          {!query && tab === 'home' && <HomeStage home={home} />}
           <div className="mtop music__pad">
-            <div className="mtabs" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(tabs[i].id))}>
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  role="tab"
-                  id={'music-tab-' + t.id}
-                  aria-controls="music-tabpanel"
-                  aria-selected={tab === t.id}
-                  tabIndex={tab === t.id ? 0 : -1}
-                  className={tab === t.id ? 'on' : ''}
-                  onClick={() => openTab(t.id)}
-                >
-                  {t.label}
+            {query ? (
+              // Where the tabs are, and as tall.
+              <div className="mfound">
+                <span>
+                  Results for <b>“{query}”</b>
+                </span>
+                <button type="button" className="link link-brand" onClick={() => setTyped('')}>
+                  Back to the library
                 </button>
-              ))}
-            </div>
+              </div>
+            ) : (
+              <div className="mtabs" role="tablist" aria-label="The library" ref={strip} onKeyDown={(e) => tabStripKeys(e, (i) => openTab(tabs[i].id))}>
+                {tabs.map((t) => (
+                  <button
+                    key={t.id}
+                    role="tab"
+                    id={'music-tab-' + t.id}
+                    aria-controls="music-tabpanel"
+                    aria-selected={tab === t.id}
+                    tabIndex={tab === t.id ? 0 : -1}
+                    className={tab === t.id ? 'on' : ''}
+                    onClick={() => openTab(t.id)}
+                    onPointerEnter={() => readTab(t.id)}
+                    onFocus={() => readTab(t.id)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {search}
           </div>
-          <div className="music__tab" key={tab} role="tabpanel" id="music-tabpanel" aria-labelledby={'music-tab-' + tab}>
-            {tab === 'home' && <HomeTab home={home} />}
-            {tab === 'discover' && (
-              <Suspense
-                fallback={
-                  <div className="music__pad">
-                    <TileSkeleton count={12} />
-                  </div>
-                }
-              >
-                <DiscoverTab />
-              </Suspense>
-            )}
-            {tab === 'songs' && <SongsTab />}
-            {tab === 'artists' && <ArtistsTab />}
-            {tab === 'albums' && <AlbumsTab />}
-            {tab === 'genres' && <GenresTab />}
-            {tab === 'playlists' && <PlaylistsTab />}
-            {tab === 'liked' && <LikedTab />}
-          </div>
+          {query ? (
+            <SearchResults query={query} />
+          ) : (
+            <div className="music__tab" key={tab} role="tabpanel" id="music-tabpanel" aria-labelledby={'music-tab-' + tab}>
+              {tab === 'home' && <HomeTab home={home} />}
+              {tab === 'discover' && (
+                <Suspense
+                  fallback={
+                    <div className="music__pad">
+                      <TileSkeleton count={12} />
+                    </div>
+                  }
+                >
+                  <DiscoverTab />
+                </Suspense>
+              )}
+              {tab === 'songs' && <SongsTab />}
+              {tab === 'artists' && <ArtistsTab />}
+              {tab === 'albums' && <AlbumsTab />}
+              {tab === 'genres' && <GenresTab />}
+              {tab === 'playlists' && <PlaylistsTab />}
+              {tab === 'liked' && <LikedTab />}
+            </div>
+          )}
         </>
       )}
     </Page>
@@ -407,6 +408,42 @@ function ShuffleAll({ label = 'Shuffle all', grey = false }: { label?: string; g
   )
 }
 
+/** What Home opens with, over the tabs: the crate of what was listened to, and what the library holds. */
+function HomeStage({ home }: { home: AsyncState<MusicHome> }) {
+  // The songs last listened to, or (nothing yet) the ones that came in last.
+  const heard = home.data?.recentlyPlayed
+  const came = home.data?.recentlyAdded
+  const staged = useMemo(() => (heard?.length ? heard : (came ?? []).flatMap((e) => (e.track ? [e.track] : []))), [heard, came])
+  const [look, setLook] = useState<MusicTrack | null>(null)
+  useLight(look?.art)
+  const d = home.data
+  if (home.loading && !d) return <StageSkeleton />
+  if (!d) return null
+  const about = (
+    <div className="mcounts">
+      <span className="music__count">
+        <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
+      </span>
+      <span className="music__count">
+        <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
+      </span>
+      <span className="music__count">
+        <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
+      </span>
+    </div>
+  )
+  return staged.length > 0 ? (
+    <Stage songs={staged} title={heard?.length ? 'Jump back in' : 'New in your library'} onLook={setLook} below={about}>
+      <ShuffleAll grey />
+    </Stage>
+  ) : (
+    <div className="music__pad music__first">
+      <ShuffleAll />
+      {about}
+    </div>
+  )
+}
+
 function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   const [, setParams] = useSearchParams()
   const changes = usePlaylistsVersion()
@@ -420,22 +457,13 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
   const genres = useAsync('music-genres', () => music.genres())
   const byCount = useMemo(() => genresByCount(genres.data).slice(0, HOME_GENRES), [genres.data])
   const pictures = useMemo(() => genrePictures(byCount), [byCount])
-  // The stage: what was listened to, or (nothing yet) the songs that came in last.
-  const heard = home.data?.recentlyPlayed
-  const came = home.data?.recentlyAdded
-  const staged = useMemo(() => (heard?.length ? heard : (came ?? []).flatMap((e) => (e.track ? [e.track] : []))), [heard, came])
-  const [look, setLook] = useState<MusicTrack | null>(null)
-  useLight(look?.art)
   const explore = albums.data?.albums ?? []
   const top = artists.data?.artists ?? []
   if (home.loading && !home.data)
     return (
-      <>
-        <StageSkeleton />
-        <div className="music__pad">
-          <TileSkeleton count={12} />
-        </div>
-      </>
+      <div className="music__pad">
+        <TileSkeleton count={12} />
+      </div>
     )
   if (home.error && !home.data) return <LoadError error={home.error} onRetry={() => home.reload()} />
   const d = home.data
@@ -450,32 +478,8 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
       See all
     </button>
   )
-  // What the library holds.
-  const about = (
-    <div className="mcounts">
-      <span className="music__count">
-        <b>{d.counts.tracks.toLocaleString()}</b> {d.counts.tracks === 1 ? 'song' : 'songs'}
-      </span>
-      <span className="music__count">
-        <b>{d.counts.artists.toLocaleString()}</b> {d.counts.artists === 1 ? 'artist' : 'artists'}
-      </span>
-      <span className="music__count">
-        <b>{d.counts.albums.toLocaleString()}</b> {d.counts.albums === 1 ? 'album' : 'albums'}
-      </span>
-    </div>
-  )
   return (
     <>
-      {staged.length > 0 ? (
-        <Stage songs={staged} title={heard?.length ? 'Jump back in' : 'New in your library'} onLook={setLook} below={about}>
-          <ShuffleAll grey />
-        </Stage>
-      ) : (
-        <div className="music__pad music__first">
-          <ShuffleAll />
-          {about}
-        </div>
-      )}
       {mixes.loading && !mixes.data ? (
         <Row title="Made for you" squares>
           {Array.from({ length: HOME_ROW }, (_, i) => (
@@ -496,50 +500,62 @@ function HomeTab({ home }: { home: AsyncState<MusicHome> }) {
         )
       )}
       {added.length > 0 && (
-        <Row title="Recently added" squares more={more('songs', 'added')}>
-          {added.map((e) =>
-            e.album ? (
-              <AlbumTile key={'a' + e.album.id} album={e.album} />
-            ) : e.track ? (
-              <TrackTile key={e.track.id} track={e.track} list={addedSongs} index={addedSongs.indexOf(e.track)} />
-            ) : null,
-          )}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Recently added" squares more={more('songs', 'added')}>
+            {added.map((e) =>
+              e.album ? (
+                <AlbumTile key={'a' + e.album.id} album={e.album} />
+              ) : e.track ? (
+                <TrackTile key={e.track.id} track={e.track} list={addedSongs} index={addedSongs.indexOf(e.track)} />
+              ) : null,
+            )}
+          </Row>
+        </Later>
       )}
       {most.length > 0 && (
-        <Row title="Your most played" squares more={more('songs', 'plays')}>
-          {most.map((t, i) => (
-            <RankTile key={t.id} track={t} list={most} index={i} />
-          ))}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Your most played" squares more={more('songs', 'plays')}>
+            {most.map((t, i) => (
+              <RankTile key={t.id} track={t} list={most} index={i} />
+            ))}
+          </Row>
+        </Later>
       )}
       {playlists.length > 0 && (
-        <Row title="Your playlists" squares more={more('playlists')}>
-          {playlists.map((p) => (
-            <PlaylistTile key={p.id} playlist={p} />
-          ))}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Your playlists" squares more={more('playlists')}>
+            {playlists.map((p) => (
+              <PlaylistTile key={p.id} playlist={p} />
+            ))}
+          </Row>
+        </Later>
       )}
       {explore.length > 0 && (
-        <Row title="Explore your albums" squares more={more('albums')}>
-          {explore.map((a) => (
-            <AlbumTile key={a.id} album={a} />
-          ))}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Explore your albums" squares more={more('albums')}>
+            {explore.map((a) => (
+              <AlbumTile key={a.id} album={a} />
+            ))}
+          </Row>
+        </Later>
       )}
       {top.length > 0 && (
-        <Row title="Top artists" squares more={more('artists')}>
-          {top.map((a) => (
-            <ArtistTile key={a.id} artist={a} />
-          ))}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Top artists" squares more={more('artists')}>
+            {top.map((a) => (
+              <ArtistTile key={a.id} artist={a} />
+            ))}
+          </Row>
+        </Later>
       )}
       {byCount.length > 0 && (
-        <Row title="Genres" thumbs more={more('genres')}>
-          {byCount.map((g, i) => (
-            <GenreTile key={g.name} genre={g} art={pictures[i]} to={genreLink(g.name)} />
-          ))}
-        </Row>
+        <Later height="var(--row-h)">
+          <Row title="Genres" thumbs more={more('genres')}>
+            {byCount.map((g, i) => (
+              <GenreTile key={g.name} genre={g} art={pictures[i]} to={genreLink(g.name)} />
+            ))}
+          </Row>
+        </Later>
       )}
     </>
   )
@@ -653,6 +669,7 @@ function ArtistsTab() {
   const loading = artists.loading && !artists.data
   const failed = !!artists.error && !artists.data
   const list = artists.data ?? []
+  const grow = useGrowing(artists.data, list.length, 48)
   return (
     <div className="music__pad">
       <div className="music__bar">
@@ -666,9 +683,10 @@ function ArtistsTab() {
         <LoadError error={artists.error} onRetry={() => artists.reload()} />
       ) : (
         <div className="mgrid">
-          {list.map((a) => (
+          {list.slice(0, grow.shown).map((a) => (
             <ArtistTile key={a.id} artist={a} />
           ))}
+          {grow.rest}
         </div>
       )}
     </div>
@@ -682,6 +700,7 @@ function AlbumsTab() {
   const loading = albums.loading && !albums.data
   const failed = !!albums.error && !albums.data
   const list = albums.data ?? []
+  const grow = useGrowing(albums.data, list.length, 48)
   if (!loading && !failed && !list.length)
     return (
       <Empty icon={<IconAlbum size={44} />} title="No albums yet" action={<TabButton tab="songs">See the songs</TabButton>}>
@@ -701,9 +720,10 @@ function AlbumsTab() {
         <LoadError error={albums.error} onRetry={() => albums.reload()} />
       ) : (
         <div className="mgrid">
-          {list.map((a) => (
+          {list.slice(0, grow.shown).map((a) => (
             <AlbumTile key={a.id} album={a} />
           ))}
+          {grow.rest}
         </div>
       )}
     </div>

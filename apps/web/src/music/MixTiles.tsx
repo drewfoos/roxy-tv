@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { music, type MusicGenre, type MusicMix, type MusicTrack } from '../api/music'
+import { useGrowing } from '../hooks/useGrowing'
 import { SongsMenu } from './Menus'
 import { Cover, PageTile, TrackTile } from './Parts'
 import { player } from './player'
@@ -93,10 +94,11 @@ export function RankTile({ track, list, index }: { track: MusicTrack; list: Musi
 export function CoverWall({ tracks }: { tracks: MusicTrack[] }) {
   const current = useCurrentTrackId()
   const playing = usePlaying()
+  const grow = useGrowing(tracks, tracks.length, 120)
   const [menu, setMenu] = useState<{ track: MusicTrack; at: { x: number; y: number } } | null>(null)
   return (
     <div className="mbricks">
-      {tracks.map((t, i) => (
+      {tracks.slice(0, grow.shown).map((t, i) => (
         <button
           key={t.id}
           type="button"
@@ -115,6 +117,7 @@ export function CoverWall({ tracks }: { tracks: MusicTrack[] }) {
           </span>
         </button>
       ))}
+      {grow.rest}
       {menu && <SongsMenu at={menu.at} onClose={() => setMenu(null)} tracks={async () => [menu.track]} single={menu.track} />}
     </div>
   )

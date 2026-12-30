@@ -197,3 +197,36 @@ describe("an artist's page", () => {
     expect($$('.mwall').length).toBe(1)
   })
 })
+
+// Drew 2026-12-30: "I'd like to see the version with tabs below the hero".
+describe("the library's tabs", () => {
+  const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+  it("stand under Home's stage and over its rows, and come first on every other tab", async () => {
+    await open('/music')
+    const tabs = document.querySelector('.mtop')!
+    expect(before(document.querySelector('.mstage')!, tabs)).toBe(true)
+    expect(before(tabs, document.querySelector('.row')!)).toBe(true)
+    const songs = Array.from(document.querySelectorAll<HTMLElement>('.mtabs button')).find((b) => b.textContent === 'Songs')!
+    songs.focus()
+    await act(async () => songs.click())
+    expect(document.querySelector('.mstage')).toBeNull()
+    // The same tabs, moved: the keyboard is still on the one pressed.
+    expect(document.querySelector('.mtop')).toBe(tabs)
+    expect(document.activeElement).toBe(songs)
+  })
+
+  it('keep the search box, and what is typed in it, when the stage makes way for what is found', async () => {
+    await open('/music')
+    answers['/v1/music/search'] = { artists: [], albums: [], tracks: songs(2) }
+    const input = document.querySelector<HTMLInputElement>('.music__search input')!
+    input.focus()
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'spark')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    expect(document.querySelector('.mstage')).toBeNull()
+    expect(document.querySelector('.mfound')!.textContent).toContain('spark')
+    expect(document.activeElement).toBe(input)
+  })
+})
