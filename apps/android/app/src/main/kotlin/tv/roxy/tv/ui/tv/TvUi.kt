@@ -411,6 +411,14 @@ fun MinutesBadge(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * A caption's box at the text size the TV is set to (its accessibility settings): of a name's
+ * two lines the second fell out of a box that kept its height, and Browse read "The Fra…",
+ * "50 First …". Never lower than drawn: small text leaves the cards their size.
+ */
+@Composable
+internal fun captionBox(height: Dp): Dp = height * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+
 /** A 2:3 poster with the dark caption box under it (home rows, browse, search). */
 @Composable
 fun PosterCard(
@@ -423,7 +431,7 @@ fun PosterCard(
     TvCard(onClick = onClick, modifier = modifier, onFocused = { pages?.ahead?.rest(pages.of(item)); onFocused?.invoke() }, onLongClick = onLongClick) {
         Column(modifier = Modifier.width(width)) {
             RoxyImage(api.imageUrl(item, "poster", widthPx(width)), item.title, modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-            Column(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().height(captionBox(captionHeight)).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
                 CaptionTitle(item.title, lines = if (note != null) 1 else 2, fontSize = 14.sp, lineHeight = 18.sp)
                 if (note != null) Text(note, color = TvSubtle, fontSize = 12.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -440,7 +448,7 @@ fun UrlPosterCard(title: String, url: String?, width: Dp, captionHeight: Dp, onC
                 RoxyImage(tv.roxy.tv.api.tmdbSized(url, widthPx(width)), title, modifier = Modifier.fillMaxSize())
                 if (note != null) Text(note.uppercase(), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).background(Color(0xCC000000), RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 2.dp))
             }
-            Box(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(captionBox(captionHeight)).background(RoxyColors.surface).padding(horizontal = 8.dp, vertical = 8.dp)) {
                 CaptionTitle(title, lines = 2, fontSize = 14.sp, lineHeight = 18.sp)
             }
         }
@@ -492,7 +500,7 @@ fun ThumbCard(
                     if (progress != null && progress < 1f) ProgressBar(progress, modifier = Modifier.align(Alignment.BottomCenter))
                 }
             }
-            Column(modifier = Modifier.fillMaxWidth().height(captionHeight).background(RoxyColors.surface).padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().height(captionBox(captionHeight)).background(RoxyColors.surface).padding(horizontal = 12.dp, vertical = 10.dp)) {
                 CaptionTitle(cardTitle(item), lines = titleLines, fontSize = 16.sp, lineHeight = 20.sp)
                 if (secondLine != null) {
                     if (lineUnderTitle) Spacer(Modifier.height(4.dp)) else Spacer(Modifier.weight(1f))

@@ -423,6 +423,16 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        drawAsTv(newBase)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (onAnotherTv()) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // MediaCodecList and display queries take a few hundred ms on a TV's SoC: not on the main thread.

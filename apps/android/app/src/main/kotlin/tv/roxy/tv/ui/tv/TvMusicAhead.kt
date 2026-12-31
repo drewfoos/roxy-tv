@@ -51,7 +51,7 @@ internal suspend fun readTvMusicHomeAhead(app: RoxyApp) {
         if (ShelfCache.owner != owner || ShelfCache.home != null) return
         ShelfCache.home = System.currentTimeMillis() to home
         // The covers of the rows it opens with.
-        coversReady(app, homeRows(home).take(2).flatMap { row -> row.tiles.take(CARDS_ACROSS).flatMap { tileCovers(it, row.form, cardWidth(row.form)) } }, Density(app.resources.displayMetrics.density))
+        coversReady(app, homeRows(home).take(2).flatMap { row -> row.tiles.take(CARDS_ACROSS).flatMap { tileCovers(it, row.form, cardWidth(row.form)) } }, Density(tv.roxy.tv.tvDensity(app)))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

@@ -402,7 +402,7 @@ private fun FilmRow(
         Text(title, color = RoxyColors.onBackground, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.padding(start = FilmSide, bottom = 6.dp))
         if (waiting) {
             val pulse = rememberSkeletonPulse()
-            Row(modifier = Modifier.padding(start = FilmSide, top = TvDims.FocusBorder).height(TvDims.PosterCardWidth * 1.5f + TvDims.PosterCaption + TvDims.FocusBorder).testTag("film-row-pending"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.padding(start = FilmSide, top = TvDims.FocusBorder).height(TvDims.PosterCardWidth * 1.5f + captionBox(TvDims.PosterCaption) + TvDims.FocusBorder).testTag("film-row-pending"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(6) { SkeletonBlock(pulse, Modifier.width(TvDims.PosterCardWidth).aspectRatio(2f / 3f), radius = 2.dp) }
             }
             return@Column

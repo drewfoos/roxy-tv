@@ -77,7 +77,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     val pages by lazy {
         tv.roxy.tv.ui.Pages(
             api, items, scope,
-            draw = if (isTelevision(this)) tv.roxy.tv.ui.tv.TvPagePictures(api) { androidx.compose.ui.unit.Density(resources.displayMetrics.density) }
+            draw = if (isTelevision(this)) tv.roxy.tv.ui.tv.TvPagePictures(api) { androidx.compose.ui.unit.Density(tvDensity(this)) }
             else tv.roxy.tv.ui.phone.PhonePagePictures(api, { resources.displayMetrics }, kept = { keptSongs.extras?.cover(it) }),
             toDisk = picturesAhead::toDisk, toMemory = picturesAhead::toMemory,
             profile = { prefs.session.value.profileId },

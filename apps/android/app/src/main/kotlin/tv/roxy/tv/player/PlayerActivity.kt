@@ -19,6 +19,7 @@ import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.data.Languages
 import tv.roxy.tv.data.PlayerSettings
+import tv.roxy.tv.drawAsTv
 import tv.roxy.tv.ui.PlayRequest
 
 private val uuidRegex = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -181,6 +182,12 @@ class PlayerActivity : ComponentActivity() {
 
     /** A rebuild's lookup of the item it was showing (see [restartPlan]); a new request cancels it. */
     private var restartJob: kotlinx.coroutines.Job? = null
+
+    // (On another TV halfway through it plays on as it is: made anew, it would begin again.)
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        drawAsTv(newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
