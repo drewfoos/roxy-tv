@@ -207,6 +207,14 @@ class MpvPlayer(
          * (2026-12-26). The listener asks for the conversion again from where it is.
          */
         fun onConversionPictureBack() {}
+
+        /**
+         * A track of the file was turned on (another subtitle, another sound, the picture come
+         * back), and mpv reads the file again from the keyframe before where it is: all it had
+         * read ahead, of every track, is dropped (demux.c, initiate_refresh_seek). The film may
+         * stand for that moment on any line, as after a seek.
+         */
+        fun onReadsAgain() {}
     }
 
     var listener: Listener? = null
@@ -1168,6 +1176,8 @@ class MpvPlayer(
         if ((int("current-tracks/sub/id") ?: 0) == sid.coerceAtLeast(0)) return
         val asking = said.askedTrack("sub", sid)
         if (sid <= 0) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", sid)
+        // (Turned off, or from a file of its own, it costs nothing of what was read ahead.)
+        if (sid > 0 && !addedSubs.containsKey(sid)) listener?.onReadsAgain()
         trackAsked("sub", asking)
     }
 
@@ -1191,6 +1201,7 @@ class MpvPlayer(
         if (destroyed) return
         val asking = said.askedTrack("audio", id)
         if (id <= 0) mpv.setPropertyString("aid", "no") else mpv.setPropertyInt("aid", id)
+        if (id > 0) listener?.onReadsAgain()
         trackAsked("audio", asking)
         // Another track: its own way out (nothing known of it beforehand), and a watch of
         // its own, since a passthrough that begins here can fail to start like any other.
@@ -1644,6 +1655,7 @@ class MpvPlayer(
         if (pictureAway && !closed) {
             pictureAway = false
             mpv.setPropertyString("vid", "auto")
+            listener?.onReadsAgain()
             // A conversion's picture does not come back by that (see [Listener.onConversionPictureBack]).
             // One that waited for this surface is loaded below, with its picture.
             if (lastTranscoded && lastUrl != null && pendingUrl == null) listener?.onConversionPictureBack()

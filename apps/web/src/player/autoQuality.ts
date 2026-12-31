@@ -232,12 +232,16 @@ export class SlowLink {
 
   reset(): void {
     this.stalls = []
-    this.notLooking()
+    this.notLooking(false)
   }
 
-  /** Not a moment that says anything of the line (paused, just sought or opened): what was being timed starts again. */
-  notLooking(): void {
-    this.starving = false
+  /**
+   * Not a moment that says anything of the line (paused, just sought or opened): what was being
+   * timed starts again. [stands]: the film waits for data. A wait that began now is that moment's
+   * doing however long it takes, and is not counted when looking goes on.
+   */
+  notLooking(stands: boolean): void {
+    this.starving = stands
     this.slowSince = null
   }
 

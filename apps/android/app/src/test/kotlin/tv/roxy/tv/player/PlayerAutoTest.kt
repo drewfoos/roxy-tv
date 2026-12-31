@@ -36,6 +36,8 @@ class PlayerAutoTest {
         const val READS_AHEAD = 60.0
         const val READS_BESIDE = 3.0
         const val OPENS_AHEAD = 20.0
+        /** A file read again from where it is begins at the keyframe before it: they are up to ten seconds apart. */
+        const val KEY_BEFORE = 5.0
         /** The server makes a conversion so many times faster than it plays. */
         const val MADE_AT = 4.0
         const val FILE_KBPS = 6500
@@ -50,6 +52,9 @@ class PlayerAutoTest {
         private var asideUpTo = 0.0
         private var aside: String? = null
         private var idle = false
+        private var readAgain = 0
+        /** Seconds of the film that are read once more before anything new comes (see [KEY_BEFORE]). */
+        private var again = 0.0
         var spinner = 0
         var jumps = 0
         val notes = linkedSetOf<String>()
@@ -62,6 +67,8 @@ class PlayerAutoTest {
         }
 
         fun forget() { spinner = 0; jumps = 0; notes.clear() }
+        /** This one is done with; another begins in the same test. */
+        fun ends() { w.close(); line = null }
         val here: Double get() = upTo - (w.mpv.place ?: upTo)
 
         fun over(kbps: Int, seconds: Int) = repeat(seconds * 2) { half(kbps) }
@@ -72,24 +79,27 @@ class PlayerAutoTest {
             if (f !== front) {
                 // (One that was opened beside is here as far as it had come.)
                 upTo = if (f?.here == true) asideUpTo else f?.at ?: 0.0
-                front = f; idle = false
+                front = f; idle = false; again = 0.0; readAgain = w.mpv.readAgain
             }
             if (beside?.url != aside) { aside = beside?.url; if (beside != null) asideUpTo = beside.from }
             val at = w.mpv.place ?: f?.at ?: 0.0
+            // What was read ahead was dropped, and it is asked for anew: nothing comes for a moment.
+            val askedAnew = w.mpv.readAgain != readAgain
+            if (askedAnew) { readAgain = w.mpv.readAgain; upTo = at; again = KEY_BEFORE }
             if (upTo < at || upTo > at + READS_AHEAD + 5) upTo = at // (it was sent somewhere else)
             val want = if (beside != null) READS_BESIDE else READS_AHEAD
             idle = if (idle) upTo - at > want - 5 && upTo - at > want * .8 else upTo - at >= want - 0.01
-            val reads = f != null && !idle && w.mpv.current != null
+            val reads = f != null && !idle && w.mpv.current != null && !askedAnew
             val asideReads = beside != null && asideUpTo - beside.from < OPENS_AHEAD - 0.01
             val share = kbps.toDouble() / maxOf(1, (if (reads) 1 else 0) + (if (asideReads) 1 else 0))
             fun come(url: String): Double = (share / takes(url)).coerceAtMost(if ("/transcode?" in url) MADE_AT else 1000.0) * 0.5
             var bytes = 0.0
-            if (reads) { val s = come(f!!.url).coerceAtMost(want - (upTo - at)).coerceAtLeast(0.0); upTo += s; bytes += s * takes(f.url) * 125 }
+            if (reads) { val s = come(f!!.url).coerceAtMost(want - (upTo - at) + again).coerceAtLeast(0.0); upTo += (s - again).coerceAtLeast(0.0); again = (again - s).coerceAtLeast(0.0); bytes += s * takes(f.url) * 125 }
             if (asideReads) { val s = come(beside!!.url).coerceAtMost(OPENS_AHEAD - (asideUpTo - beside.from)); asideUpTo += s; bytes += s * takes(beside.url) * 125 }
             brought += bytes.toLong()
             if (f != null && w.mpv.opening && kbps > 0) w.mpv.opened()
             if (f != null && w.mpv.open && !w.mpv.picture && upTo - at >= 0.5) w.mpv.picture()
-            w.lib.say("demuxer-cache-idle", !reads)
+            w.lib.say("demuxer-cache-idle", !reads && !askedAnew)
             w.lib.say("cache-speed", (bytes * 2).toLong())
             if (beside != null) w.lib.aheadHas(asideUpTo - beside.from)
             if (w.mpv.stalled && upTo - at >= 1.0) w.mpv.stall(false)
@@ -182,6 +192,81 @@ class PlayerAutoTest {
         l.unseen()
         l.nextEpisode(7_000)
         assertEquals("and the next one knows", "1080 light", l.plays)
+    }
+
+    /** The viewer turns to another track, and back, [times] times; each is looked at for [seconds]. */
+    private fun Line.backAndForth(kbps: Int, times: Int, seconds: Int, turn: PlayerActions.(Int) -> Unit) = repeat(times) { n ->
+        w.session.actions.turn(if (n % 2 == 0) 2 else 1); w.answered()
+        over(kbps, seconds)
+    }
+
+    // mpv drops all it has read ahead when a track of the file is turned on, and reads it again:
+    // on most lines the film stands for that moment. Two of those in five minutes were taken for
+    // a slow line, and the file went to 1080p light on the home network.
+    @Test fun anotherSubtitleOrSoundIsNotASlowLine() {
+        for ((what, turn) in listOf<Pair<String, PlayerActions.(Int) -> Unit>>("subtitles" to { selectSubtitle(it) }, "sound" to { selectAudio(it) }))
+            for ((kbps, seconds) in listOf(90_000 to 2, 90_000 to 12, 15_000 to 7, 8_500 to 30)) {
+                val l = watch(kbps, 60, way = "home wifi")
+                val before = l.w.mpv.readAgain
+                l.backAndForth(kbps, 8, seconds, turn)
+                val why = "$what, every $seconds s at $kbps kb/s"
+                l.over(kbps, 30)
+                assertEquals(why, "the file", l.plays)
+                assertEquals(why, "Auto: now 1080p", l.menu)
+                assertEquals(why, 1, l.opened)
+                assertEquals(why, emptySet<String>(), l.notes)
+                assertTrue("$why: it was read again (${l.w.mpv.readAgain - before})", l.w.mpv.readAgain >= before + 7)
+                assertFalse("$why: ${l.w.kept("home wifi")}", l.w.kept("home wifi")!!.sure)
+                l.ends()
+            }
+    }
+
+    // The player made small and large again while it plays: its picture is given up and had back.
+    @Test fun thePictureHadBackIsNotASlowLine() {
+        val l = watch(15_000, 60, way = "home wifi")
+        repeat(4) {
+            l.w.session.player.surfaceDestroyed(l.w.holder); l.w.settle(); l.w.session.player.surfaceCreated(l.w.holder)
+            l.over(15_000, 7)
+        }
+        assertTrue("it was read again (${l.w.mpv.readAgain})", l.w.mpv.readAgain >= 4)
+        assertEquals("the file", l.plays)
+        assertEquals(emptySet<String>(), l.notes)
+    }
+
+    // However long it takes: the server's disk sleeps, the line is only just fast enough.
+    @Test fun aLongWaitAfterASeekIsNotASlowLine() {
+        val l = watch(90_000, 30, way = "home wifi")
+        for (to in listOf(900.0, 400.0, 1100.0, 600.0)) {
+            l.w.session.actions.seekTo(to); l.w.answered()
+            l.over(0, 7)
+            l.over(90_000, 20)
+        }
+        assertEquals("the file", l.plays)
+        assertEquals(emptySet<String>(), l.notes)
+        // Where the film played and then stood, it is.
+        repeat(2) { l.over(0, 70); l.over(90_000, 10) }
+        assertEquals(setOf("Slow connection: playing at 1080p light"), l.notes.filter { "Slow" in it }.toSet())
+    }
+
+    @Test fun aLineThatIsSlowIsSeenToBeWhateverTracksAreTurnedTo() {
+        for (turn in listOf<PlayerActions.(Int) -> Unit>({ selectSubtitle(it) }, { selectAudio(it) })) {
+            val l = watch(30_000, 20, way = "home wifi")
+            l.over(3_000, 2)
+            l.backAndForth(3_000, 2, 3, turn)
+            l.over(3_000, 60)
+            assertEquals("1080 light", l.plays)
+            assertEquals(setOf("Slow connection: playing at 1080p light"), l.notes)
+            l.ends()
+        }
+    }
+
+    // What is tried is judged by the film not running short meanwhile: that it was read again is no such thing.
+    @Test fun anotherSubtitleWhileSomethingIsTriedLetsGoOfItAndItIsTriedAgain() {
+        val l = watch(30_000, 5).tried(30_000)
+        l.w.session.actions.selectSubtitle(2); l.w.answered()
+        l.over(30_000, 60)
+        assertEquals("the file", l.plays)
+        assertEquals(emptySet<String>(), l.notes)
     }
 
     @Test fun itGoesDownToWhatTheLineCarriesSaysSoAndComesBack() {
@@ -415,10 +500,12 @@ class PlayerAutoTest {
                 for (step in 0 until 10) {
                     if (l.w.shown > 1_150) break
                     val kbps = lines[r.nextInt(lines.size)]
-                    val what = r.nextInt(6)
-                    told += "$kbps ${if (what == 0) "paused " else if (what == 1) "back " else ""}(${l.plays})"
+                    val what = r.nextInt(8)
+                    told += "$kbps ${listOf("paused ", "back ", "subtitles ", "sound ").getOrElse(what) { "" }}(${l.plays})"
                     if (what == 0) l.w.session.actions.togglePause()
                     if (what == 1) l.w.session.actions.seekBy(-10)
+                    if (what == 2) l.w.session.actions.selectSubtitle(r.nextInt(3))
+                    if (what == 3) l.w.session.actions.selectAudio(1 + r.nextInt(2))
                     l.w.settle(); if (what == 1) l.w.quiet()
                     l.jumps = 0
                     l.over(kbps, 5 + r.nextInt(35))

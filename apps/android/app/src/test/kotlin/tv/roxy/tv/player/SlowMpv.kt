@@ -24,6 +24,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   before it means the beginning: that is where the seek lands, whatever was asked for. Once
  *   the beginning was dropped (demuxer-max-back-bytes) such a seek does nothing.
  * - A picture given up (`vid=no`) does not come back in a conversion.
+ * - A track of the file that is turned on (`sid`, `aid`, `vid`; not off) has it read again from
+ *   where it is: whatever was read ahead, of every track, is dropped (demux.c, select_track and
+ *   initiate_refresh_seek). Not in a conversion, which cannot be gone back in.
  * - That it waits for its stream (`paused-for-cache`) is of one file: not there between two, and
  *   false once the next is open.
  * - A file whose `start` is not sought exactly (`hr-seek=no`) says that place until its first
@@ -70,6 +73,9 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
     private var failing = false
     /** Seconds held ahead of the picture, and behind it. */
     @Volatile var ahead = 30.0
+    /** How many times the file was read again from where it is, for a track that was turned on. */
+    @Volatile var readAgain = 0; private set
+    private val tracksOn = HashMap<String, Int>()
     /** How far before its `start` a file's keyframe lies: a file opened with `hr-seek=no` begins there. */
     @Volatile var keyframe = 0.0
     @Volatile var behind = 60.0
@@ -135,7 +141,14 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
             "pause" -> idle()
             "vid" -> if (open) { if (value == "no") black = true else if (file?.conversion == false) black = false }
         }
+        if (name in TRACKS) {
+            val on = trackOn(name)
+            // (A subtitle file beside the video is read by itself.)
+            val ofTheFile = lib.tracks.none { it["type"] == TRACKS[name] && it["id"] == on && it["external"] == true }
+            if (tracksOn.put(name, on) != on && on > 0 && ofTheFile && open && file?.conversion == false) { readAgain++; ahead = 0.0; cache() }
+        }
     }
+    private fun trackOn(name: String): Int = lib.tracks.firstOrNull { it["type"] == TRACKS[name] && it["selected"] == true }?.get("id") as? Int ?: 0
 
     // ---- what the test makes happen ----
 
@@ -170,6 +183,7 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         heldFrom = f.begins
         black = lib.now("vid") == "no"
         lib.openTracks()
+        for (name in TRACKS.keys) tracksOn[name] = trackOn(name)
         lib.say("time-pos", 0.0)
         if (!f.conversion) say("duration", length)
         say("seeking", true); say("paused-for-cache", false)
@@ -250,4 +264,6 @@ internal class SlowMpv(private val lib: MPVLib) : MPVLib.Core {
         lib.send(MpvEvent.MPV_EVENT_END_FILE)
         say("idle-active", true); idle()
     }
+
+    private companion object { val TRACKS = mapOf("sid" to "sub", "aid" to "audio", "vid" to "video") }
 }

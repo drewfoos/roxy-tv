@@ -39,11 +39,14 @@ internal class SlowLink(
     }
 
     /**
-     * Not a moment that says anything of the link (paused, a seek or a load just made, a
-     * reconnect, the server away): what was being timed starts again; the stalls counted stay.
+     * Not a moment that says anything of the link (paused, a seek or a load just made, another
+     * track, a reconnect, the server away): what was being timed starts again; the stalls counted
+     * stay. [starved]: mpv waits for data. A wait that began now is that moment's doing however
+     * long it takes, and is no stall when looking goes on: two changes of the subtitles whose
+     * waits were longer than the quiet after them sent a good line down to 1080p light.
      */
-    fun notLooking() {
-        starving = false
+    fun notLooking(starved: Boolean) {
+        starving = starved
         slowSince = null
     }
 

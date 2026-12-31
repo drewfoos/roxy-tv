@@ -218,7 +218,7 @@ class PlayerSession(
         private const val RELOAD_WAIT_MS = 20_000L
         private const val LOST_CONNECTION = "Lost connection to Roxy. Reconnecting…"
         private const val WAITING_FOR_SERVER = "Can't reach Roxy. Playback resumes when it's back (or press play to retry)."
-        /** After a load or a seek the stream fills up first: what it does then says nothing of the link. */
+        /** After a load, a seek or another track the stream fills up first: what it does then says nothing of the link. */
         private const val SETTLE_MS = 5_000L
         /** What the line carries is told from the last seconds: whether what is left of the stream is about to run out, and what it is gone down to. */
         private const val LATELY_MS = 3_000L
@@ -385,7 +385,7 @@ class PlayerSession(
     private val lines by lazy { LineMemory(app.getSharedPreferences("roxy-lines", Context.MODE_PRIVATE)) }
     /** The most that was noted of the line since it is measured, in kb/s. */
     private var lineNoted = 0
-    /** Until then (elapsedRealtime) the stream is filling up after a load or a seek (see SETTLE_MS). */
+    /** Until then (elapsedRealtime) the stream is filling up after a load, a seek or another track (see SETTLE_MS). */
     private var settlingUntil = 0L
     /** What the item's file needs of the link, bytes per second (its size over its length); 0 when not known. */
     private var fileBytesPerSec = 0L
@@ -820,6 +820,8 @@ class PlayerSession(
             }
 
             override fun onConversionPictureBack() = reopenConversionForItsPicture()
+
+            override fun onReadsAgain() { settlingUntil = SystemClock.elapsedRealtime() + SETTLE_MS }
 
             override fun onPassthroughFailed(atSec: Double): Boolean {
                 // Reopened as a reload of this item: done by the player behind the session's
@@ -2128,7 +2130,7 @@ class PlayerSession(
      */
     private fun watchLink() {
         val now = SystemClock.elapsedRealtime()
-        if (coming != null) { lineRate.rest(); slowLink.notLooking(); return } // (two streams on the line)
+        if (coming != null) { lineRate.rest(); slowLink.notLooking(player.starved()); return } // (two streams on the line)
         val looking = !fromDisk && sourceId != null && app.prefs.session.value.isLoggedIn && !serverAway &&
             life.phase == PlaybackLifecycle.Phase.Playing && !switching && !reconnecting && waitingAt == null &&
             !player.isPaused()
@@ -2136,7 +2138,7 @@ class PlayerSession(
         if (!looking || player.readerIdle()) lineRate.rest() else lineRate.look(now, receivedBytes())
         // What it carried is what Auto begins the next film with, whatever plays now.
         lineRate.best?.let { if (it > lineNoted * 1.1) { lineNoted = it; lines.note(lineWay(), it, short = false) } }
-        if (!looking || !autoQuality || local || now < settlingUntil) { slowLink.notLooking(); return }
+        if (!looking || !autoQuality || local || now < settlingUntil) { slowLink.notLooking(player.starved()); return }
         // What this stream needs: a conversion's rate as asked (and its sound), the file's own; at twice the speed twice that.
         val speed = player.speed().coerceAtLeast(0.1)
         val takes = if (transcoding) asked.streamKbps else (fileBytesPerSec * 8 / 1000).toInt()

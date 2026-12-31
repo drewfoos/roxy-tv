@@ -79,6 +79,7 @@ const watch = async (kbps: number, sec: number, o: Parameters<typeof episode>[1]
   await over(kbps, sec - 3)
 }
 const plays = () => (/transcode/.test(film().src) ? `${/height=(\d+)/.exec(film().src)![1]}${film().src.includes('light=true') ? ' light' : ''}` : 'the file')
+const slowSaid = () => [...seenAll.notes].filter((n) => /slow/i.test(n)).join()
 const menu = async () => {
   await press(host.querySelector('[aria-label="Settings"]'))
   const on = host.querySelector('.panel__list .panel__row--on')?.textContent
@@ -213,6 +214,26 @@ describe.each(['chrome', 'firefox'] as const)('Auto in %s', (browser) => {
     }
     expect(plays()).toBe('the file')
     expect(film().opened).toHaveLength(1)
+  })
+
+  // (Another sound is another stream: the server makes it first, and that can take longer than the quiet after it.)
+  it('does not take another sound for a slow line', async () => {
+    await watch(90_000, 20)
+    for (let i = 0; i < 6; i++) {
+      await pick('Audio and subtitles', i % 2 ? 'Japanese' : 'English')
+      await over(90_000, 0.5)
+      await over(0, 7)
+      await over(90_000, 12)
+      expect(plays(), `the sound, ${i + 1} times`).toBe('the file')
+    }
+    expect(film().opened.length, 'each was opened').toBeGreaterThan(5)
+    expect(slowSaid()).toBe('')
+    // Where the film played and then stood, it is.
+    for (let i = 0; i < 2; i++) {
+      await dead(2)
+      await over(90_000, 12)
+    }
+    expect(slowSaid()).toContain('Slow connection')
   })
 
   // (A stream that brings nothing for long is opened again: that is the line's doing as well.)

@@ -217,6 +217,24 @@ describe('a line too slow for what plays', () => {
     l.look(1000, false, null, 5)
     expect(l.look(301_001, true, null, 0)).toBe(false)
   })
+  // After a seek or another sound the film waits for what is read anew: longer than the quiet after it on some lines.
+  it('is not one it waits on since a moment that says nothing of the line', () => {
+    const l = new SlowLink()
+    const looks = (from: number, sec: number, stands: boolean) => {
+      let slow = false
+      for (let s = 0; s < sec; s += 0.5) slow = l.look(from + s * 1000, stands, null, stands ? 0 : 12) || slow
+      return slow
+    }
+    for (let n = 0; n < 5; n++) {
+      for (let s = 0; s < 5; s += 0.5) l.notLooking(s >= 0.5)
+      expect(looks(n * 20_000 + 5_000, 2, true), `the ${n}. time`).toBe(false)
+      expect(looks(n * 20_000 + 7_000, 8, false)).toBe(false)
+    }
+    // One that begins while the film plays is.
+    expect(looks(100_000, 2, true)).toBe(false)
+    expect(looks(102_000, 8, false)).toBe(false)
+    expect(looks(110_000, 0.5, true)).toBe(true)
+  })
   it('is one that brings less than the film needs, for twenty seconds, five where it is not even half', () => {
     const after = (pace: number, ahead: number) => {
       const l = new SlowLink()

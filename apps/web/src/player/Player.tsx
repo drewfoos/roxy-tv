@@ -1671,7 +1671,6 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     // (Opened again as it was: the stalls before still count.)
     const of = `${item.id} ${made.current?.id ?? 'file'}`
     if (of !== l.of) l.slow.reset()
-    else l.slow.notLooking()
     l.of = of
     l.full = -Infinity
     l.settled = now + LINE_SETTLE_MS
@@ -1683,9 +1682,12 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     if (!v || !source) return
     const now = performance.now()
     if (v !== l.el || v.src !== l.src) lineBegins(v, now)
+    // (Firefox says it has enough to play on while it stands and gathers more.)
+    const stands = v.readyState < 3 || v.currentTime === l.at
+    l.at = v.paused ? -1 : v.currentTime
     if (errorNow.current || opening.current !== null || asking.current || resumeWhenBack.current || v.readyState === 0 || v.seeking || v.ended) {
       l.pace.rest()
-      l.slow.notLooking()
+      l.slow.notLooking(stands)
       l.settled = now + LINE_SETTLE_MS
       return
     }
@@ -1696,7 +1698,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
     if (c) {
       // (Two streams on the line: neither says what it carries.)
       l.pace.rest()
-      l.slow.notLooking()
+      l.slow.notLooking(stands)
       c.look()
       if (c.tried && ahead < LEAST_AHEAD_SEC && !v.paused) {
         dropComing()
@@ -1713,10 +1715,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
         noteLine(kbps, false)
       }
     }
-    // (Firefox says it has enough to play on while it stands and gathers more.)
-    const stands = v.readyState < 3 || v.currentTime === l.at
-    l.at = v.paused ? -1 : v.currentTime
-    if (v.paused || now < l.settled) return l.slow.notLooking()
+    if (v.paused || now < l.settled) return l.slow.notLooking(stands)
     if (v.networkState === v.NETWORK_IDLE) l.full = now
     const pace = l.pace.now()
     const isAuto = wishRef.current.quality === 'auto'

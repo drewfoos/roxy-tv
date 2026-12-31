@@ -42,6 +42,20 @@ class SlowLinkTest {
 
     @Test fun oneLongStallIsOneStall() = assertFalse(SlowLink().looks(0, 40_000, starved = true))
 
+    // After a seek or a change of the subtitles mpv waits for what it reads anew: longer than the quiet after it on some lines.
+    @Test fun aWaitThatBeganInAQuietMomentIsNoStall() {
+        val link = SlowLink()
+        for (n in 0L..4L) {
+            for (ms in 0L until 5_000 step 500) link.notLooking(starved = ms >= 500)
+            assertFalse("the $n. time", link.looks(n * 20_000 + 5_000, 2_000, starved = true))
+            assertFalse(link.looks(n * 20_000 + 7_000, 8_000))
+        }
+        // One that begins while the film plays is.
+        assertFalse(link.looks(100_000, 2_000, starved = true))
+        assertFalse(link.looks(102_000, 8_000))
+        assertTrue(link.looks(110_000, 500, starved = true))
+    }
+
     @Test fun aLinkSlowerThanTheStreamForTwentySecondsIsTooSlow() {
         val link = SlowLink()
         assertFalse(link.looks(0, 19_000, speed = 5 * mb, need = 8 * mb))
@@ -71,7 +85,7 @@ class SlowLinkTest {
         assertFalse(link.looks(0, 15_000, speed = 5 * mb))
         assertFalse(link.looks(15_000, 1_000, speed = 20 * mb))
         assertFalse(link.looks(16_000, 15_000, speed = 5 * mb))
-        link.notLooking() // paused: the timing starts again
+        link.notLooking(starved = false) // paused: the timing starts again
         assertFalse(link.looks(31_000, 15_000, speed = 5 * mb))
     }
 
@@ -164,7 +178,7 @@ class SlowLinkTest {
         assertTrue("to what the line has room for", "SlowLink.stepDown(if (transcoding) asked else QualityOption.Original, sourceHeight, fileKbps, line?.let { (it / speed).toInt() })" in watch)
         assertTrue("without a break where the film has something left to play (PlayerChangeOverTest), else where it is", "if (!goesOver(Coming(to, words, down = true))) {" in watch && "restartTranscode(at)" in watch)
         assertTrue("said in the player", "val words = \"Slow connection: playing at \${to.label}\"" in watch && "flashOsd(words, 6000)" in watch)
-        assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused()\n" in watch && "now < settlingUntil) { slowLink.notLooking(); return }" in watch && "!serverAway" in watch && "autoQuality" in watch)
+        assertTrue("only while it plays, settled, from the server that answers", "!player.isPaused()\n" in watch && "now < settlingUntil) { slowLink.notLooking(player.starved()); return }" in watch && "!serverAway" in watch && "autoQuality" in watch)
         assertTrue("a pick in the menu is played as picked", "autoQuality = auto // picked by the viewer" in body("private fun changeQuality("))
         assertTrue("a new item measures afresh", "slowLink.reset()" in body("private fun prepareAndPlay("))
     }

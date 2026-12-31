@@ -312,7 +312,9 @@ as-is (MP4 `mov_text` becomes SRT), so it plays like direct play at a lower bitr
 - On a connection too slow for the stream the app goes, once, to the best quality that fits
   what it measured the connection to bring, not down the list one by one: after the second
   stall, or 20 s of falling behind (5 s where the connection carries not even half), or when
-  what is left of the stream will be gone in three seconds.
+  what is left of the stream will be gone in three seconds. A wait that begins with something
+  the viewer did is not a stall, however long it takes: a seek, another subtitle or another
+  sound (the player reads the file again for a track it had not read), the picture come back.
 - **Auto** is what the app and the web start with (the web steps down in Auto only, the app
   with any quality from its settings). Both go by the same rules, with the same tests
   (`player/autoQuality.ts`, `player/AutoQuality.kt`: change both), and nothing is downloaded
