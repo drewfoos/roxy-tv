@@ -210,9 +210,11 @@ class MpvPlayer(
 
         /**
          * A track of the file was turned on (another subtitle, another sound, the picture come
-         * back), and mpv reads the file again from the keyframe before where it is: all it had
+         * back), and mpv may read the file again from the keyframe before where it is: all it had
          * read ahead, of every track, is dropped (demux.c, initiate_refresh_seek). The film may
-         * stand for that moment on any line, as after a seek.
+         * stand for that moment on any line, as after a seek. Most changes of a subtitle or a
+         * sound read nothing again (demuxer-keep-tracks); soon after a skip mpv cannot be sure
+         * that it holds every line that is on screen, and then it does.
          */
         fun onReadsAgain() {}
     }
@@ -652,6 +654,13 @@ class MpvPlayer(
         // 1048576` (on mobile data a seek waits behind what the old connection still has on
         // its way: a phone check first). Clear each with `'""'`.
         for ((name, value) in readAheadOptions(options.lowRam, sysprop("debug.roxy.cachebytes"), sysprop("debug.roxy.cachesecs"))) opt(name, value)
+        // The other subtitles and sounds of a file are read with it anyway: their packets are
+        // kept (mpv/0025), and one that is turned on goes on with them. Without it mpv threw
+        // away all it had read ahead and read the file again from 11 s before the picture, which
+        // stood for about a second on a fast line and for 5 to 8 s on one of twice the file's
+        // rate. They take at most a quarter of what may be held ahead, and part of it.
+        // `adb shell setprop debug.roxy.keeptracks no` for the old way.
+        opt("demuxer-keep-tracks", sysprop("debug.roxy.keeptracks") ?: "yes")
         // mpv already turns on ffmpeg's HTTP reconnect; this covers resets and timeouts too.
         opt("stream-lavf-o", streamOptions(sysprop("debug.roxy.rcvbuf")))
         // HTTPS streams are verified against the system's trusted certificates (libmpv p16:
@@ -1176,7 +1185,7 @@ class MpvPlayer(
         if ((int("current-tracks/sub/id") ?: 0) == sid.coerceAtLeast(0)) return
         val asking = said.askedTrack("sub", sid)
         if (sid <= 0) mpv.setPropertyString("sid", "no") else mpv.setPropertyInt("sid", sid)
-        // (Turned off, or from a file of its own, it costs nothing of what was read ahead.)
+        // (Turned off, or from a file of its own, it never costs anything of what was read ahead.)
         if (sid > 0 && !addedSubs.containsKey(sid)) listener?.onReadsAgain()
         trackAsked("sub", asking)
     }

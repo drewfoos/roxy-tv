@@ -1,0 +1,979 @@
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -109,6 +109,7 @@ const struct m_sub_options demux_conf = {
+         {"demuxer-max-back-bytes", OPT_BYTE_SIZE(max_bytes_bw),
+             M_RANGE(0, M_MAX_MEM_BYTES)},
+         {"demuxer-donate-buffer", OPT_BOOL(donate_fw)},
++        {"demuxer-keep-tracks", OPT_BOOL(keep_tracks)},
+         {"force-seekable", OPT_BOOL(force_seekable)},
+         {"cache-secs", OPT_DOUBLE(min_secs_cache), M_RANGE(0, DBL_MAX)},
+         {"access-references", OPT_BOOL(access_references)},
+@@ -169,6 +170,7 @@ struct demux_internal {
+     struct stats_ctx *stats;
+ 
+     bool can_cache;             // not a slave demuxer; caching makes sense
++    bool keep_tracks;           // --demuxer-keep-tracks
+     bool can_record;            // stream recording is allowed
+ 
+     // The demuxer runs potentially in another thread, so we keep two demuxer
+@@ -263,6 +265,9 @@ struct demux_internal {
+     int num_ranges;
+ 
+     size_t total_bytes;         // total sum of packet data buffered
++    size_t kept_bytes;          // the same of what is kept aside (ds->kept_head),
++                                // which is not part of total_bytes
++    double kept_trimmed;        // the place that played at the last trim_all_kept()
+     // Range from which decoder is reading, and to which demuxer is appending.
+     // This is normally never NULL. This is always ranges[num_ranges - 1].
+     // This is can be NULL during initialization or deinitialization.
+@@ -384,6 +389,11 @@ struct demux_queue {
+     bool is_bof;            // started demuxing at beginning of file
+     bool is_eof;            // received true EOF here
+ 
++    // From here on every packet of the stream that matters is in this queue: one
++    // that is not may be on screen, or be heard, until then. -INFINITY: nothing
++    // is missing; INFINITY: not known. (Audio and subtitles only.)
++    double gap;
++
+     // Complete index, though it may skip some entries to reduce density.
+     struct index_entry *index;  // ring buffer
+     size_t index_size;          // size of index[] (0 or a power of 2)
+@@ -468,6 +478,17 @@ struct demux_stream {
+     // Static packet preroll count.
+     int back_preroll;
+ 
++    // --demuxer-keep-tracks: the packets of an audio or subtitle stream that is
++    // not selected, read by the way since the last low level seek and kept beside
++    // the queues, for when it is selected. Nothing else here knows of them: the
++    // queues, the ranges and the reader are those of the selected streams.
++    struct demux_packet *kept_head, *kept_tail;
++    size_t kept_bytes;
++    double kept_gap;        // as demux_queue.gap
++    double run_gap;         // the same for all that was read since the last low
++                            // level seek (demux_set_stream_gap)
++    bool kept_too_large;    // not kept until the next low level seek
++
+     // for closed captions (demuxer_feed_caption)
+     struct sh_stream *cc;
+     bool ignore_eof;        // ignore stream in underrun detection
+@@ -478,6 +499,8 @@ static void demuxer_sort_chapters(demuxer_t *demuxer);
+ static MP_THREAD_VOID demux_thread(void *pctx);
+ static void update_cache(struct demux_internal *in);
+ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp);
++static void append_packet(struct demux_stream *ds, struct demux_packet *dp);
++static void fix_packet_pos(struct demux_queue *queue, struct demux_packet *dp);
+ static struct demux_packet *advance_reader_head(struct demux_stream *ds);
+ static bool queue_seek(struct demux_internal *in, double seek_pts, int flags,
+                        bool clear_back_state);
+@@ -722,6 +745,45 @@ broken:
+     prune_metadata(range);
+ }
+ 
++// Whether nothing from before a packet of subtitles is on screen after it. Known
++// of Blu-ray subtitles, whose packets rarely say how long they stay: each has all
++// that is on screen, by what it has itself ("epoch start", "acquisition point") or
++// with pictures of the packets before it.
++static bool packet_starts_afresh(struct demux_stream *ds, struct demux_packet *dp)
++{
++    const char *codec = ds->sh->codec->codec;
++    return ds->type == STREAM_SUB && codec && !strcmp(codec, "hdmv_pgs_subtitle") &&
++           !dp->is_cached && dp->buffer && dp->len > 10 && dp->buffer[0] == 0x16 && dp->buffer[10] >> 6;
++}
++
++// Up to when a packet that is not there any more is missed: a line of subtitles
++// until it is over, sound until the next packet.
++static double packet_matters_until(struct demux_stream *ds,
++                                   struct demux_packet *dp)
++{
++    double ts = MP_PTS_OR_DEF(dp->pts, dp->dts);
++    if (ts == MP_NOPTS_VALUE)
++        return INFINITY;
++    if (dp->next && packet_starts_afresh(ds, dp->next)) {
++        double end = MP_PTS_OR_DEF(dp->next->pts, dp->next->dts);
++        if (end != MP_NOPTS_VALUE)
++            return end;
++    }
++    if (ds->type == STREAM_SUB)
++        return ts + (dp->duration > 0 ? dp->duration : DEMUX_SUB_UNKNOWN_SECS);
++    double next = dp->next ? MP_PTS_OR_DEF(dp->next->pts, dp->next->dts)
++                           : MP_NOPTS_VALUE;
++    return next == MP_NOPTS_VALUE ? ts + 1.0 : next;
++}
++
++// (demux_queue.gap) With this packet, everything from its time on is there.
++static void lower_gap(struct demux_stream *ds, double *gap, struct demux_packet *dp)
++{
++    double ts = MP_PTS_OR_DEF(dp->pts, dp->dts);
++    if (*gap > ts && ts != MP_NOPTS_VALUE && packet_starts_afresh(ds, dp))
++        *gap = ts;
++}
++
+ // Remove queue->head from the queue.
+ static void remove_head_packet(struct demux_queue *queue)
+ {
+@@ -738,6 +800,7 @@ static void remove_head_packet(struct demux_queue *queue)
+ 
+     uint64_t end_pos = dp->next ? dp->next->cum_pos : queue->tail_cum_pos;
+     queue->ds->in->total_bytes -= end_pos - dp->cum_pos;
++    queue->gap = MPMAX(queue->gap, packet_matters_until(queue->ds, dp));
+ 
+     if (queue->num_index && queue->index[queue->index0].pkt == dp) {
+         queue->index0 = (queue->index0 + 1) & QUEUE_INDEX_SIZE_MASK(queue);
+@@ -786,6 +849,161 @@ static void clear_queue(struct demux_queue *queue)
+ 
+     queue->is_eof = false;
+     queue->is_bof = false;
++    queue->gap = INFINITY;
++}
++
++// The time up to which kept packets are held behind the place that plays:
++// longer than a refresh seek would get, for subtitles.
++#define KEPT_SUB_SECS 30.0
++#define KEPT_AUDIO_SECS 12.0
++// What a selected subtitle track may hold beyond --demuxer-max-back-bytes for it.
++#define HELD_SUB_BYTES (4 * 1024 * 1024)
++
++static bool keeps_track(struct demux_stream *ds)
++{
++    struct demux_internal *in = ds->in;
++    return in->keep_tracks && in->seekable_cache && in->d_thread->keeps_tracks &&
++           !in->back_demuxing && !ds->kept_too_large && !ds->ignore_eof &&
++           (ds->type == STREAM_AUDIO || ds->type == STREAM_SUB) &&
++           !ds->sh->attached_picture && !ds->sh->absent;
++}
++
++static void drop_kept(struct demux_stream *ds)
++{
++    struct demux_internal *in = ds->in;
++    demux_packet_pool_prepend(in->packet_pool, ds->kept_head, ds->kept_tail);
++    ds->kept_head = ds->kept_tail = NULL;
++    in->kept_bytes -= ds->kept_bytes;
++    ds->kept_bytes = 0;
++    ds->kept_gap = INFINITY;
++}
++
++// The place that plays, or the one the decoders are at if that is before it:
++// nothing after it was used. NOPTS after a seek, until something was read.
++static double get_playing_pts(struct demux_internal *in)
++{
++    double pts = MP_ADD_PTS(in->last_playback_pts, -in->ts_offset);
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *ds = in->streams[n]->ds;
++        if (!ds->selected || !ds->eager)
++            continue;
++        if (ds->base_ts == MP_NOPTS_VALUE || pts == MP_NOPTS_VALUE)
++            return MP_NOPTS_VALUE;
++        pts = MPMIN(pts, ds->base_ts);
++    }
++    return pts;
++}
++
++// Let go of the kept packets of ds that are long over. (All of them are looked
++// at: a line that stays for minutes must not hold those after it.)
++static void trim_kept(struct demux_stream *ds, double playing)
++{
++    struct demux_internal *in = ds->in;
++    if (playing == MP_NOPTS_VALUE)
++        return;
++
++    double until = playing - (ds->type == STREAM_SUB ? KEPT_SUB_SECS
++                                                     : KEPT_AUDIO_SECS);
++    struct demux_packet *last = NULL;
++    for (struct demux_packet *dp = ds->kept_head, *next; dp; dp = next) {
++        next = dp->next;
++        double end = packet_matters_until(ds, dp);
++        if (end >= until) {
++            if (ds->type == STREAM_AUDIO)
++                break;
++            last = dp;
++            continue;
++        }
++        size_t bytes = demux_packet_estimate_total_size(dp);
++        if (last) {
++            last->next = next;
++        } else {
++            ds->kept_head = next;
++        }
++        if (ds->kept_tail == dp)
++            ds->kept_tail = last;
++        ds->kept_bytes -= bytes;
++        in->kept_bytes -= bytes;
++        ds->kept_gap = MPMAX(ds->kept_gap, end);
++        demux_packet_pool_push(in->packet_pool, dp);
++    }
++}
++
++static void trim_all_kept(struct demux_internal *in)
++{
++    // (Everything is looked at, so not for every packet.)
++    double playing = get_playing_pts(in);
++    if (playing != MP_NOPTS_VALUE && (in->kept_trimmed == MP_NOPTS_VALUE ||
++                                      fabs(playing - in->kept_trimmed) >= 5.0))
++    {
++        in->kept_trimmed = playing;
++        for (int n = 0; n < in->num_streams; n++)
++            trim_kept(in->streams[n]->ds, playing);
++    }
++
++    // They may take a quarter of what is read ahead; if that is not enough, the
++    // largest goes without.
++    while (in->kept_bytes > in->max_bytes / 4) {
++        struct demux_stream *largest = NULL;
++        for (int n = 0; n < in->num_streams; n++) {
++            struct demux_stream *ds = in->streams[n]->ds;
++            if (!largest || ds->kept_bytes > largest->kept_bytes)
++                largest = ds;
++        }
++        MP_VERBOSE(in, "stream %d: too large to be kept\n", largest->index);
++        drop_kept(largest);
++        largest->kept_too_large = true;
++    }
++}
++
++// A packet of a stream that is not selected.
++static void keep_packet(struct demux_stream *ds, struct demux_packet *dp)
++{
++    struct demux_internal *in = ds->in;
++
++    // The sound begins with a packet that can be decoded.
++    if (!ds->kept_head && ds->type == STREAM_AUDIO && !dp->keyframe) {
++        ds->kept_gap = MPMAX(ds->kept_gap, packet_matters_until(ds, dp));
++        demux_packet_pool_push(in->packet_pool, dp);
++        return;
++    }
++
++    size_t bytes = demux_packet_estimate_total_size(dp);
++    ds->kept_bytes += bytes;
++    in->kept_bytes += bytes;
++    if (ds->kept_tail) {
++        ds->kept_tail->next = dp;
++    } else {
++        ds->kept_head = dp;
++    }
++    ds->kept_tail = dp;
++    lower_gap(ds, &ds->kept_gap, dp);
++    trim_all_kept(in);
++}
++
++// A stream that is selected no more: what is in its queue is kept, if that goes
++// on without a break in what is read next.
++static void keep_queue(struct demux_stream *ds)
++{
++    struct demux_internal *in = ds->in;
++    struct demux_queue *queue = ds->queue;
++
++    drop_kept(ds);
++    if (!keeps_track(ds) || !queue || ds->refreshing || in->seeking)
++        return;
++
++    // Nothing was read yet: it is as if it had not been selected.
++    ds->kept_gap = in->after_seek ? ds->run_gap : queue->gap;
++    if (!queue->head)
++        return;
++
++    ds->kept_head = queue->head;
++    ds->kept_tail = queue->tail;
++    ds->kept_bytes = queue->tail_cum_pos - queue->head->cum_pos;
++    in->kept_bytes += ds->kept_bytes;
++    in->total_bytes -= ds->kept_bytes;
++    queue->head = queue->tail = NULL; // (the rest of it: clear_queue())
++    trim_kept(ds, get_playing_pts(in));
+ }
+ 
+ static void clear_cached_range(struct demux_internal *in,
+@@ -1043,9 +1261,15 @@ static void demux_add_sh_stream_locked(struct demux_internal *in,
+         .index = sh->index,
+         .global_correct_dts = true,
+         .global_correct_pos = true,
++        .kept_gap = INFINITY,
++        // (Known from the start on only if it is there before anything is read.)
++        .run_gap = in->low_level_seeks || !in->after_seek_to_start ? INFINITY
++                                                                  : -INFINITY,
+     };
+ 
+     struct demux_stream *ds = sh->ds;
++    if (in->after_seek)
++        ds->kept_gap = ds->run_gap;
+ 
+     if (!sh->codec->codec)
+         sh->codec->codec = "";
+@@ -2176,6 +2400,16 @@ static void record_packet(struct demux_internal *in, struct demux_packet *dp)
+         write_dump_packet(in, dp);
+ }
+ 
++// If libavformat splits packets, some packets will have pos unset, so
++// make up one based on the first packet => makes refresh seeks work.
++static void fix_packet_pos(struct demux_queue *queue, struct demux_packet *dp)
++{
++    if ((dp->pos < 0 || dp->pos == queue->last_pos_fixup) &&
++        !dp->keyframe && queue->last_pos_fixup >= 0)
++        dp->pos = queue->last_pos_fixup + 1;
++    queue->last_pos_fixup = dp->pos;
++}
++
+ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ {
+     struct demux_stream *ds = stream ? stream->ds : NULL;
+@@ -2193,6 +2427,15 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+     in->after_seek = false;
+     in->after_seek_to_start = false;
+ 
++    if (!ds->selected && keeps_track(ds)) {
++        if (in->seeking) {
++            demux_packet_pool_push(in->packet_pool, dp);
++        } else {
++            keep_packet(ds, dp);
++        }
++        return;
++    }
++
+     double ts = dp->dts == MP_NOPTS_VALUE ? dp->pts : dp->dts;
+     if (dp->segmented)
+         ts = MP_PTS_MIN(ts, dp->end);
+@@ -2204,14 +2447,8 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ 
+     bool drop = !ds->selected || in->seeking || ds->sh->attached_picture;
+ 
+-    if (!drop) {
+-        // If libavformat splits packets, some packets will have pos unset, so
+-        // make up one based on the first packet => makes refresh seeks work.
+-        if ((dp->pos < 0 || dp->pos == queue->last_pos_fixup) &&
+-            !dp->keyframe && queue->last_pos_fixup >= 0)
+-            dp->pos = queue->last_pos_fixup + 1;
+-        queue->last_pos_fixup = dp->pos;
+-    }
++    if (!drop)
++        fix_packet_pos(queue, dp);
+ 
+     if (!drop && ds->refreshing) {
+         // Resume reading once the old position was reached (i.e. we start
+@@ -2244,6 +2481,19 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+         }
+     }
+ 
++    append_packet(ds, dp);
++}
++
++// Put a packet at the end of the queue.
++static void append_packet(struct demux_stream *ds, struct demux_packet *dp)
++{
++    struct demux_internal *in = ds->in;
++    struct sh_stream *stream = ds->sh;
++    struct demux_queue *queue = ds->queue;
++    double ts = dp->dts == MP_NOPTS_VALUE ? dp->pts : dp->dts;
++    if (dp->segmented)
++        ts = MP_PTS_MIN(ts, dp->end);
++
+     queue->correct_pos &= dp->pos >= 0 && dp->pos > queue->last_pos;
+     queue->correct_dts &= dp->dts != MP_NOPTS_VALUE && dp->dts > queue->last_dts;
+     queue->last_pos = dp->pos;
+@@ -2271,6 +2521,7 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+         // first packet in stream
+         queue->head = queue->tail = dp;
+     }
++    lower_gap(ds, &queue->gap, dp);
+ 
+     if (!ds->ignore_eof) {
+         // obviously not true anymore
+@@ -2407,12 +2658,14 @@ static bool read_packet(struct demux_internal *in)
+ 
+     MP_TRACE(in, "bytes=%zd, read_more=%d prefetch_more=%d, refresh_more=%d\n",
+              (size_t)total_fw_bytes, read_more, prefetch_more, refresh_more);
+-    if (total_fw_bytes >= in->max_bytes) {
++    // (What is kept aside counts for how far to read ahead, but must never keep
++    // a selected stream from the packets it needs now.)
++    if (total_fw_bytes + in->kept_bytes >= in->max_bytes && !read_more) {
+         // if we hit the limit just by prefetching, simply stop prefetching
+-        if (!read_more) {
+-            in->hyst_active = in->hyst_secs > 0 || in->hyst_bytes > 0;
+-            return false;
+-        }
++        in->hyst_active = in->hyst_secs > 0 || in->hyst_bytes > 0;
++        return false;
++    }
++    if (total_fw_bytes >= in->max_bytes) {
+         if (!in->warned_queue_overflow) {
+             in->warned_queue_overflow = true;
+             MP_WARN(in, "Too many packets in the demuxer packet queues:\n");
+@@ -2496,10 +2749,23 @@ static bool read_packet(struct demux_internal *in)
+     return true;
+ }
+ 
++// Whether the first line of a selected subtitle track is on screen, or was a
++// moment ago: turned off and on again, the track needs it (keep_queue()).
++static bool is_line_held(struct demux_queue *queue, double playing)
++{
++    struct demux_stream *ds = queue->ds;
++    return playing != MP_NOPTS_VALUE && ds->type == STREAM_SUB && ds->selected &&
++           ds->queue == queue && keeps_track(ds) &&
++           queue->tail_cum_pos - queue->head->cum_pos < HELD_SUB_BYTES &&
++           packet_matters_until(ds, queue->head) >= playing - KEPT_SUB_SECS;
++}
++
+ static void prune_old_packets(struct demux_internal *in)
+ {
+     mp_assert(in->current_range == in->ranges[in->num_ranges - 1]);
+ 
++    double playing = in->keep_tracks ? get_playing_pts(in) : MP_NOPTS_VALUE;
++
+     // It's not clear what the ideal way to prune old packets is. For now, we
+     // prune the oldest packet runs, as long as the total cache amount is too
+     // big.
+@@ -2512,8 +2778,10 @@ static void prune_old_packets(struct demux_internal *in)
+         uint64_t max_avail = in->max_bytes_bw;
+         // Backward cache (if enabled at all) can use unused forward cache.
+         // Still leave 1 byte free, so the read_packet logic doesn't get stuck.
+-        if (max_avail && in->max_bytes > (fw_bytes + 1) && in->d_user->opts->donate_fw)
+-            max_avail += in->max_bytes - (fw_bytes + 1);
++        // (What is kept of other tracks took its part of that.)
++        uint64_t used = fw_bytes + in->kept_bytes + 1;
++        if (max_avail && in->max_bytes > used && in->d_user->opts->donate_fw)
++            max_avail += in->max_bytes - used;
+         if (in->total_bytes - fw_bytes <= max_avail)
+             break;
+ 
+@@ -2526,7 +2794,9 @@ static void prune_old_packets(struct demux_internal *in)
+             struct demux_queue *queue = range->streams[n];
+             struct demux_stream *ds = queue->ds;
+ 
+-            if (queue->head && queue->head != ds->reader_head) {
++            if (queue->head && queue->head != ds->reader_head &&
++                !is_line_held(queue, playing))
++            {
+                 struct demux_packet *dp = queue->head;
+                 double ts = queue->seek_start;
+                 // If the ts is NOPTS, the queue has no retainable packets, so
+@@ -2649,8 +2919,14 @@ static void execute_seek(struct demux_internal *in)
+         !(flags & (SEEK_FORWARD | SEEK_FACTOR)) &&
+         pts <= in->d_thread->start_time;
+ 
+-    for (int n = 0; n < in->num_streams; n++)
+-        in->streams[n]->ds->queue->last_pos_fixup = -1;
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *ds = in->streams[n]->ds;
++        ds->queue->last_pos_fixup = -1;
++        drop_kept(ds);
++        ds->kept_too_large = false;
++        ds->run_gap = INFINITY; // until demux_set_stream_gap()
++    }
++    in->kept_trimmed = MP_NOPTS_VALUE;
+ 
+     if (in->recorder)
+         mp_recorder_mark_discontinuity(in->recorder);
+@@ -2679,6 +2955,7 @@ static void update_opts(struct demuxer *demuxer)
+     in->hyst_bytes = opts->hyst_bytes;
+     in->max_bytes = opts->max_bytes;
+     in->max_bytes_bw = opts->max_bytes_bw;
++    in->keep_tracks = opts->keep_tracks;
+ 
+     int seekable = opts->seekable_cache;
+     bool is_streaming = in->d_thread->is_streaming;
+@@ -2736,6 +3013,11 @@ static void update_opts(struct demuxer *demuxer)
+ 
+     // In case the seekable cache was disabled.
+     free_empty_cached_ranges(in);
++
++    if (!in->keep_tracks || !in->seekable_cache) {
++        for (int n = 0; n < in->num_streams; n++)
++            drop_kept(in->streams[n]->ds);
++    }
+ }
+ 
+ // Make demuxing progress. Return whether progress was made.
+@@ -3639,6 +3921,7 @@ static struct demuxer *open_given_type(struct mpv_global *global,
+         .d_user = demuxer,
+         .after_seek = true, // (assumed identical to initial demuxer state)
+         .after_seek_to_start = true,
++        .kept_trimmed = MP_NOPTS_VALUE,
+         .highest_av_pts = MP_NOPTS_VALUE,
+         .seeking_in_progress = MP_NOPTS_VALUE,
+         .demux_ts = MP_NOPTS_VALUE,
+@@ -3855,6 +4138,8 @@ void demux_flush(demuxer_t *demuxer)
+         struct demux_stream *ds = in->streams[n]->ds;
+         ds->refreshing = false;
+         ds->eof = false;
++        drop_kept(ds);
++        ds->run_gap = INFINITY;
+     }
+     in->eof = false;
+     in->seeking = false;
+@@ -4116,9 +4401,22 @@ static struct demux_packet *find_line_not_read(struct demux_queue *queue,
+                                                double pts,
+                                                struct demux_packet *target)
+ {
++    // (Blu-ray subtitles: from the last one that has all of its picture itself.
++    // The decoder may be in the middle of others by now, and drew this one with
++    // the colours of those.)
++    struct demux_packet *whole = NULL;
++    for (struct demux_packet *dp = queue->head; dp; dp = dp->next) {
++        if (packet_starts_afresh(queue->ds, dp))
++            whole = dp;
++        if (dp == target)
++            break;
++    }
++    if (whole)
++        return whole;
++
+     for (struct demux_packet *dp = queue->head; dp && dp != target; dp = dp->next) {
+         if (!dp->was_read && dp->keyframe && dp->duration > 0 &&
+-            dp->pts != MP_NOPTS_VALUE && dp->pts + dp->duration > pts)
++            packet_matters_until(queue->ds, dp) > pts)
+             return dp;
+     }
+     return target;
+@@ -4314,6 +4612,37 @@ struct sh_stream *demuxer_stream_by_demuxer_id(struct demuxer *d,
+     return NULL;
+ }
+ 
++// demux_queue.gap of a queue that loses the packets the reader has had.
++static double get_returned_gap(struct demux_stream *ds)
++{
++    double gap = ds->queue->gap;
++    for (struct demux_packet *dp = ds->queue->head; dp && dp != ds->reader_head;
++         dp = dp->next)
++        gap = MPMAX(gap, packet_matters_until(ds, dp));
++    return gap;
++}
++
++// For demuxers that keep tracks (demuxer.keeps_tracks), from their seek function:
++// a packet of the stream that comes before those read from now on matters until
++// then (as demux_queue.gap).
++void demux_set_stream_gap(struct demuxer *demuxer, struct sh_stream *sh,
++                          double until)
++{
++    struct demux_internal *in = demuxer->in;
++    mp_assert(demuxer == in->d_thread);
++    struct demux_stream *ds = sh->ds;
++
++    mp_mutex_lock(&in->lock);
++    ds->run_gap = until;
++    if (ds->selected) {
++        if (!ds->refreshing)
++            ds->queue->gap = until;
++    } else {
++        ds->kept_gap = until;
++    }
++    mp_mutex_unlock(&in->lock);
++}
++
+ // An obscure mechanism to get stream switching to be executed "faster" (as
+ // perceived by the user), by making the stream return packets from the
+ // current position
+@@ -4359,6 +4688,7 @@ static void initiate_refresh_seek(struct demux_internal *in,
+ 
+             bool correct_pos = ds->queue->correct_pos;
+             bool correct_dts = ds->queue->correct_dts;
++            double gap = get_returned_gap(ds);
+ 
+             // We need to re-read all packets anyway, so discard the buffered
+             // data. (In theory, we could keep the packets, and be able to use
+@@ -4378,6 +4708,7 @@ static void initiate_refresh_seek(struct demux_internal *in,
+                 ds->queue->correct_pos = correct_pos;
+                 ds->queue->last_pos = ds->last_ret_pos;
+                 ds->queue->last_dts = ds->last_ret_dts;
++                ds->queue->gap = gap; // (what was returned is not read again)
+             }
+ 
+             update_seek_ranges(in->current_range);
+@@ -4426,6 +4757,72 @@ static void refresh_track(struct demux_internal *in, struct sh_stream *stream,
+     }
+ }
+ 
++// A stream was just selected: give it what was kept for it, if everything is
++// there that a refresh seek would get. Then nothing is read again, and the other
++// streams keep what was read ahead.
++static bool take_kept(struct demux_stream *ds, double ref_pts)
++{
++    struct demux_internal *in = ds->in;
++    double pts = MP_ADD_PTS(ref_pts, -in->ts_offset);
++    if (pts == MP_NOPTS_VALUE || !keeps_track(ds) || in->seeking || in->after_seek)
++        return false;
++    if (ds->type == STREAM_SUB)
++        pts += DEMUX_SUB_REF_SECS;
++
++    if (!(ds->kept_gap <= pts)) {
++        MP_INFO(in, "Track %d (%s) is read again: a packet from before what is "
++                "kept of it may matter until %f, it is %f.\n", ds->index,
++                stream_type_name(ds->type), ds->kept_gap, pts);
++        return false;
++    }
++
++    struct demux_queue *queue = ds->queue;
++    clear_queue(queue);
++    queue->gap = ds->kept_gap;
++    queue->is_bof = ds->kept_gap == -INFINITY;
++    // (Going back to before that must not use what is there: update_seek_ranges().)
++    if (ds->type == STREAM_SUB && isfinite(ds->kept_gap))
++        queue->last_pruned = ds->kept_gap;
++
++    struct demux_packet *dp = ds->kept_head;
++    in->kept_bytes -= ds->kept_bytes;
++    ds->kept_head = ds->kept_tail = NULL;
++    ds->kept_bytes = 0;
++    ds->kept_gap = INFINITY;
++
++    int num = 0;
++    while (dp) {
++        struct demux_packet *next = dp->next;
++        dp->next = NULL;
++        dp->was_read = false; // (by the decoder there was then)
++        fix_packet_pos(queue, dp);
++        append_packet(ds, dp);
++        dp = next;
++        num++;
++    }
++
++    // Subtitles are read from the first line kept, so that the decoder has all
++    // the queue has. Sound is read from a moment before the place that plays, as
++    // after a refresh seek: a decoder needs some to begin with.
++    if (ds->type == STREAM_AUDIO) {
++        struct demux_packet *target = find_seek_target(queue, pts - 1.0, 0);
++        ds->reader_head = target;
++        ds->skip_to_keyframe = !target;
++        if (target)
++            ds->base_ts = MP_PTS_OR_DEF(target->pts, target->dts);
++    }
++
++    // It may be at its end: the demuxer has to say so once more.
++    ds->eof = false;
++    in->eof = false;
++    update_seek_ranges(in->current_range);
++    prune_old_packets(in);
++
++    MP_INFO(in, "Track %d (%s) goes on with the %d packets kept of it.\n",
++            ds->index, stream_type_name(ds->type), num);
++    return true;
++}
++
+ static bool select_track(struct demux_internal *in,
+                          struct sh_stream *stream,
+                          double ref_pts, bool selected)
+@@ -4434,6 +4831,8 @@ static bool select_track(struct demux_internal *in,
+     if (ds->selected == selected)
+         return false;
+     MP_VERBOSE(in, "%sselect track %d\n", selected ? "" : "de", stream->index);
++    if (!selected)
++        keep_queue(ds);
+     ds->selected = selected;
+     update_stream_selection_state(in, ds);
+     in->tracks_switched = true;
+@@ -4451,7 +4850,12 @@ static bool select_track(struct demux_internal *in,
+             }
+             free_empty_cached_ranges(in);
+         }
+-        refresh_track(in, stream, ref_pts);
++        if (!take_kept(ds, ref_pts)) {
++            // What is read from now on is what it gets, if there is no refresh seek.
++            ds->queue->gap = in->after_seek ? ds->run_gap : INFINITY;
++            drop_kept(ds);
++            refresh_track(in, stream, ref_pts);
++        }
+     }
+     return true;
+ }
+@@ -4553,6 +4957,22 @@ bool demux_stream_is_selected(struct sh_stream *stream)
+     return r;
+ }
+ 
++// For demuxers that keep tracks (demuxer.keeps_tracks): whether the packets of
++// the stream are wanted, because it is selected (*selected), or because they are
++// kept for when it is. What the demuxer does for the sake of the selected streams
++// (where a seek goes to, what is skipped after it) must not depend on the others.
++bool demux_stream_is_read(struct sh_stream *stream, bool *selected)
++{
++    *selected = false;
++    if (!stream)
++        return false;
++    mp_mutex_lock(&stream->ds->in->lock);
++    *selected = stream->ds->selected;
++    bool r = *selected || keeps_track(stream->ds);
++    mp_mutex_unlock(&stream->ds->in->lock);
++    return r;
++}
++
+ // Return true if the last EOF returned for the stream was a lazy one, i.e. the
+ // demuxer could still read: the stream is not eager (sparse video, subtitles,
+ // a stream absent from the current data), or it was starved by a queue
+diff --git a/demux/demux.h b/demux/demux.h
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -69,6 +69,7 @@ struct demux_opts {
+     int64_t max_bytes;
+     int64_t max_bytes_bw;
+     bool donate_fw;
++    bool keep_tracks;
+     double min_secs;
+     double hyst_secs;
+     int64_t hyst_bytes;
+@@ -247,6 +248,8 @@ typedef struct demuxer {
+     // packets is not slow either (unlike e.g. libavdevice pseudo-demuxers).
+     // Typical examples: text subtitles, playlists
+     bool fully_read;
++    bool keeps_tracks;  // hands over what demux_stream_is_read() says, and tells
++                        // demux_set_stream_gap() after every seek
+     bool is_network; // opened directly from a network stream
+     bool is_streaming; // implies a "slow" input, such as network or FUSE
+     int stream_origin; // any STREAM_ORIGIN_* (set from source stream)
+@@ -309,6 +312,7 @@ int demux_read_packet_async(struct sh_stream *sh, struct demux_packet **out_pkt)
+ int demux_read_packet_async_until(struct sh_stream *sh, double min_pts,
+                                   struct demux_packet **out_pkt);
+ bool demux_stream_is_selected(struct sh_stream *stream);
++bool demux_stream_is_read(struct sh_stream *stream, bool *selected);
+ bool demux_stream_eof_is_lazy(struct sh_stream *stream);
+ bool demux_stream_has_packets(struct sh_stream *stream);
+ void demux_set_stream_wakeup_cb(struct sh_stream *sh,
+@@ -353,10 +357,20 @@ void demux_get_reader_state(struct demuxer *demuxer, struct demux_reader_state *
+ 
+ void demux_block_reading(struct demuxer *demuxer, bool block);
+ void demux_limit_ahead(struct demuxer *demuxer, double secs);
++void demux_set_stream_gap(struct demuxer *demuxer, struct sh_stream *sh,
++                          double until);
+ void demux_begin_at(struct demuxer *demuxer, double pts);
+ void demux_keyframes_around(struct demuxer *demuxer, double pts,
+                             double *last, double *next);
+ 
++// How far before the place that plays a subtitle track that is turned on is
++// asked for (ref_pts below).
++#define DEMUX_SUB_REF_SECS 10.0
++
++// How long a subtitle line is taken to stay when nothing says so: longer than
++// a refresh seek goes back (the above, a keyframe interval, and the preroll).
++#define DEMUX_SUB_UNKNOWN_SECS 35.0
++
+ void demuxer_select_track(struct demuxer *demuxer, struct sh_stream *stream,
+                           double ref_pts, bool selected);
+ void demuxer_refresh_track(struct demuxer *demuxer, struct sh_stream *stream,
+diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
+--- a/demux/demux_mkv.c
++++ b/demux/demux_mkv.c
+@@ -167,6 +167,12 @@ typedef struct mkv_track {
+     /* latest added index entry for this track */
+     size_t last_index_entry;
+ 
++    // For tell_gaps().
++    double gap;
++    bool has_index;             // the file's index has entries of it
++    int lines_checked;          // see check_line_in_index()
++    bool index_lacks_lines;
++
+     AVDOVIDecoderConfigurationRecord *dovi_config;
+     bstr hvce;
+     struct mp_dovi_split *dovi_split;
+@@ -227,6 +233,7 @@ typedef struct mkv_demuxer {
+     int subtitle_preroll;
+ 
+     bool index_has_durations;
++    bool reads_all;     // read from the file's first cluster on, since the last seek
+ 
+     bool eof_warning, keyframe_warning;
+ 
+@@ -2523,6 +2530,8 @@ static int demux_mkv_open(demuxer_t *demuxer, enum demux_check check)
+     mkv_d->tc_scale = 1000000;
+     mkv_d->a_skip_preroll = 1;
+     mkv_d->skip_to_timecode = INT64_MIN;
++    mkv_d->reads_all = true;
++    demuxer->keeps_tracks = true;
+ 
+     if (demuxer->params)
+         mkv_d->probably_webm_dash_init = demuxer->params->init_fragment.len > 0;
+@@ -3132,6 +3141,30 @@ exit:
+     return res;
+ }
+ 
++// Whether the index can be believed when it has no line of a subtitle track at
++// some time (tell_gaps()): it has either every line of a track or none, as far as
++// known. The first lines read are looked up in it.
++static void check_line_in_index(demuxer_t *demuxer, mkv_track_t *track, int64_t tc)
++{
++    mkv_demuxer_t *mkv_d = demuxer->priv;
++    if (!mkv_d->index_complete || track->lines_checked >= 20)
++        return;
++    track->lines_checked++;
++
++    for (size_t n = 0; n < mkv_d->num_indexes; n++) {
++        mkv_index_t *index = &mkv_d->indexes[n];
++        if (index->tnum == track->tnum &&
++            llabs(index->timecode * mkv_d->tc_scale - tc) <= 2000000)
++            return;
++    }
++    MP_VERBOSE(demuxer, "track %"PRIu64": the index lacks a line at %f\n",
++               (uint64_t)track->tnum, tc / 1e9);
++    track->lines_checked = 20;
++    track->index_lacks_lines = true;
++    if (!mkv_d->reads_all)
++        demux_set_stream_gap(demuxer, track->stream, INFINITY);
++}
++
+ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+ {
+     mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
+@@ -3149,9 +3182,16 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+                                     ? mp_dovi_split_el_stream(track->dovi_split)
+                                     : NULL;
+     bool need_for_split = split_el && demux_stream_is_selected(split_el);
+-    if (!demux_stream_is_selected(stream) && !need_for_split)
++    // (kept: read by the way, for when the track is turned on. What is skipped
++    // for the selected tracks after a seek does not depend on it.)
++    bool selected;
++    bool kept = demux_stream_is_read(stream, &selected) && !selected;
++    if (!selected && !kept && !need_for_split)
+         return 0;
+ 
++    if (track->type == MATROSKA_TRACK_SUBTITLE)
++        check_line_in_index(demuxer, track, tc);
++
+     current_pts = tc / 1e9 - track->codec_delay;
+ 
+     if (track->require_keyframes && !keyframe) {
+@@ -3164,7 +3204,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+     }
+ 
+     if (track->type == MATROSKA_TRACK_AUDIO) {
+-        if (mkv_d->a_skip_to_keyframe)
++        if (mkv_d->a_skip_to_keyframe && !kept)
+             use_this_block &= keyframe;
+     } else if (track->type == MATROSKA_TRACK_SUBTITLE) {
+         if (!use_this_block && mkv_d->subtitle_preroll) {
+@@ -3172,7 +3212,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+             if (!block_info->duration)
+                 end_time = INT64_MAX;
+             use_this_block = end_time > mkv_d->skip_to_timecode;
+-            if (use_this_block) {
++            if (use_this_block && !kept) {
+                 if (mkv_d->subtitle_preroll) {
+                     mkv_d->subtitle_preroll--;
+                     if (!mkv_d->subtitle_preroll)
+@@ -3243,7 +3283,8 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+                 if (padding > 0 && i == block_info->num_laces - 1)
+                     end = padding;
+                 demux_packet_set_padding(dp, start, end);
+-                mkv_d->a_skip_preroll = 0;
++                if (!kept)
++                    mkv_d->a_skip_preroll = 0;
+             }
+             if (block_info->additions) {
+                 for (int n = 0; n < block_info->additions->n_block_more; n++) {
+@@ -3264,7 +3305,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+             mkv_d->v_skip_to_keyframe = 0;
+             mkv_d->skip_to_timecode = INT64_MIN;
+             mkv_d->subtitle_preroll = 0;
+-        } else if (stream->type == STREAM_AUDIO) {
++        } else if (stream->type == STREAM_AUDIO && !kept) {
+             mkv_d->a_skip_to_keyframe = 0;
+         }
+ 
+@@ -3617,6 +3658,93 @@ static struct mkv_index *seek_with_cues(struct demuxer *demuxer, int seek_id,
+     return index;
+ }
+ 
++// The last entry of a track at or before a time, or NULL.
++static mkv_index_t *index_before(mkv_demuxer_t *mkv_d, uint64_t tnum, int64_t tc)
++{
++    mkv_index_t *best = NULL;
++    for (size_t n = 0; n < mkv_d->num_indexes; n++) {
++        mkv_index_t *index = &mkv_d->indexes[n];
++        if (index->tnum == tnum && index->timecode * mkv_d->tc_scale <= tc &&
++            (!best || index->timecode > best->timecode))
++            best = index;
++    }
++    return best;
++}
++
++// After a seek: tell for each track up to when something from before the place
++// that is read from now on matters (demux_set_stream_gap()). For subtitles that
++// is the end of the last line that is on screen at the place sought to, but is in
++// none of the clusters that are read: the index knows them, where it has the
++// lines and how long they stay. Lines that began too long ago for a refresh seek
++// to find them, from here or from any place after this one, do not count: reading
++// again is no help (initiate_refresh_seek(), seek_with_cues()).
++static void tell_gaps(demuxer_t *demuxer, uint64_t v_tnum)
++{
++    mkv_demuxer_t *mkv_d = demuxer->priv;
++    int64_t from = mkv_d->skip_to_timecode;
++    uint64_t reach = 0;
++    if (from != INT64_MIN && mkv_d->index_complete) {
++        double secs = MPMAX(mkv_d->opts->subtitle_preroll_secs,
++                            mkv_d->opts->subtitle_preroll_secs_index);
++        mkv_index_t *index = index_before(mkv_d, v_tnum,
++                                from - (DEMUX_SUB_REF_SECS + 1.0) * 1e9);
++        if (index) {
++            index = index_before(mkv_d, v_tnum,
++                                 index->timecode * mkv_d->tc_scale - secs * 1e9);
++        }
++        if (index)
++            reach = index->filepos;
++    }
++    uint64_t read_from = stream_tell(demuxer->stream);
++    mkv_d->reads_all = from == INT64_MIN && read_from <= mkv_d->first_cluster;
++
++    for (int i = 0; i < mkv_d->num_tracks; i++) {
++        mkv_track_t *track = mkv_d->tracks[i];
++        track->has_index = false;
++        track->gap = from == INT64_MIN ? INFINITY : from / 1e9;
++        // (The sound of a time may be a little before its picture.)
++        if (read_from > mkv_d->first_cluster)
++            track->gap += 1.0;
++        if (mkv_d->reads_all)
++            track->gap = -INFINITY;
++    }
++
++    if (from != INT64_MIN && mkv_d->index_complete) {
++        mkv_track_t *track = NULL;
++        for (size_t n = 0; n < mkv_d->num_indexes; n++) {
++            mkv_index_t *index = &mkv_d->indexes[n];
++            if (!track || track->tnum != index->tnum) {
++                track = NULL;
++                for (int i = 0; i < mkv_d->num_tracks; i++) {
++                    if (mkv_d->tracks[i]->tnum == index->tnum &&
++                        mkv_d->tracks[i]->type == MATROSKA_TRACK_SUBTITLE)
++                        track = mkv_d->tracks[i];
++                }
++                if (!track)
++                    continue;
++            }
++            track->has_index = true;
++            if (index->filepos >= read_from || index->filepos < reach)
++                continue;
++            double start = index->timecode * mkv_d->tc_scale / 1e9;
++            double secs = index->duration * mkv_d->tc_scale / 1e9;
++            double end = start + (secs > 0 ? secs : DEMUX_SUB_UNKNOWN_SECS);
++            track->gap = MPMAX(track->gap, end);
++        }
++    }
++
++    for (int i = 0; i < mkv_d->num_tracks; i++) {
++        mkv_track_t *track = mkv_d->tracks[i];
++        if (!track->stream)
++            continue;
++        double gap = track->gap;
++        if (track->type == MATROSKA_TRACK_SUBTITLE && isfinite(gap) &&
++            (!track->has_index || track->index_lacks_lines))
++            gap += DEMUX_SUB_UNKNOWN_SECS;
++        demux_set_stream_gap(demuxer, track->stream, gap);
++    }
++}
++
+ static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
+ {
+     mkv_demuxer_t *mkv_d = demuxer->priv;
+@@ -3703,6 +3831,7 @@ static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
+     mkv_d->v_skip_to_keyframe = st_active[STREAM_VIDEO];
+     mkv_d->a_skip_to_keyframe = st_active[STREAM_AUDIO];
+     mkv_d->a_skip_preroll = mkv_d->a_skip_to_keyframe;
++    tell_gaps(demuxer, v_tnum);
+ }
+ 
+ static void probe_last_timestamp(struct demuxer *demuxer, int64_t start_pos)
+diff --git a/player/loadfile.c b/player/loadfile.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -480,7 +480,7 @@ void reselect_demux_stream(struct MPContext *mpctx, struct track *track,
+     if (pts != MP_NOPTS_VALUE) {
+         pts += get_track_seek_offset(mpctx, track);
+         if (track->type == STREAM_SUB)
+-            pts -= 10.0;
++            pts -= DEMUX_SUB_REF_SECS;
+     }
+     if (refresh_only)
+         demuxer_refresh_track(track->demuxer, track->stream, pts);

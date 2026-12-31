@@ -41,6 +41,11 @@
 #                                          middle of a file; the playing one leaves it the line
 #                                          meanwhile; refused, let go of, another file loaded
 #                                          instead (open-ahead-check.py)
+#   tools/libmpv-check/run.sh tracks       mpv/0023-0025: a change of the subtitle or sound track
+#                                          reads nothing again and the picture goes on: the track's
+#                                          lines and its sound are there at once, and right, also
+#                                          after skips, while paused, in a conversion, for Blu-ray
+#                                          subtitles and with little memory (tracks-check.py)
 #   tools/libmpv-check/run.sh subflat      mpv/0010, 0011: a frame of subtitles many times the
 #                                          picture's size is drawn into one picture before the
 #                                          GPU gets it and looks the same (against the GPU
@@ -88,7 +93,7 @@
 #   LIBASS_UPTO=0 tools/libmpv-check/run.sh subhash
 #                                          the same for libass's patches (0: the release)
 #
-# Exit status 0 = everything passed. About ten minutes, a third of it the desktop build.
+# Exit status 0 = everything passed. About a quarter of an hour, a quarter of it the desktop build.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PATCHES=$HERE/../libmpv-patches/mpv
@@ -283,6 +288,11 @@ fi
 if [ "$WHAT" = all ] || [ "$WHAT" = ahead ]; then
   echo "== mpv/0022: a stream opened beside the one that plays"
   "${RUN[@]}" python3 -I /h/open-ahead-check.py /w/mpv/build/mpv /w || failed=1
+fi
+
+if [ "$WHAT" = all ] || [ "$WHAT" = tracks ]; then
+  echo "== mpv/0023-0025: a change of the subtitle or sound track"
+  "${RUN[@]}" python3 -I /h/tracks-check.py /w/mpv/build/mpv /w || failed=1
 fi
 
 if [ "$WHAT" = all ] || [ "$WHAT" = subflat ]; then

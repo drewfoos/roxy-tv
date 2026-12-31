@@ -1,0 +1,94 @@
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -705,6 +705,9 @@ static void update_seek_ranges(struct demux_cached_range *range)
+             // value to exclude it from the valid range.)
+             range->seek_start =
+                 MP_PTS_MAX(range->seek_start, queue->last_pruned + 0.1);
++            // (Nor is it all there from the file's begin on, where the picture
++            // and the sound are.)
++            range->is_bof = false;
+         }
+     }
+ 
+@@ -2578,7 +2581,7 @@ static void prune_old_packets(struct demux_internal *in)
+                 queue->keyframe_first = queue->keyframe_first->next;
+ 
+             if (queue->seek_start != MP_NOPTS_VALUE)
+-                queue->last_pruned = queue->seek_start;
++                queue->last_pruned = MP_PTS_MAX(queue->last_pruned, queue->seek_start);
+ 
+             double kf_min;
+             compute_keyframe_times(queue->keyframe_first, &kf_min, NULL);
+@@ -2813,6 +2816,7 @@ static struct demux_packet *advance_reader_head(struct demux_stream *ds)
+         return NULL;
+ 
+     ds->reader_head = pkt->next;
++    pkt->was_read = true;
+ 
+     ds->last_ret_pos = pkt->pos;
+     ds->last_ret_dts = pkt->dts;
+@@ -4102,6 +4106,24 @@ static void adjust_cache_seek_target(struct demux_internal *in,
+     }
+ }
+ 
++// find_seek_target() gives the last line that began before pts. The decoder keeps
++// the lines it was given over a seek, but it was not given those that a seek
++// forward jumps over: of all lines on screen there, only the last one to begin
++// was shown. So read from the first one it has not had that is still on screen.
++// (Where a line does not say how long it stays, it stays until the next one:
++// the last is then all there is.)
++static struct demux_packet *find_line_not_read(struct demux_queue *queue,
++                                               double pts,
++                                               struct demux_packet *target)
++{
++    for (struct demux_packet *dp = queue->head; dp && dp != target; dp = dp->next) {
++        if (!dp->was_read && dp->keyframe && dp->duration > 0 &&
++            dp->pts != MP_NOPTS_VALUE && dp->pts + dp->duration > pts)
++            return dp;
++    }
++    return target;
++}
++
+ // must be called locked
+ // range must be non-NULL and from find_cache_seek_range() using the same pts
+ // and flags, before any other changes to the cached state
+@@ -4116,6 +4138,8 @@ static void execute_cache_seek(struct demux_internal *in,
+         struct demux_queue *queue = range->streams[n];
+ 
+         struct demux_packet *target = find_seek_target(queue, pts, flags);
++        if (ds->type == STREAM_SUB && target)
++            target = find_line_not_read(queue, pts, target);
+         ds->reader_head = target;
+         ds->skip_to_keyframe = !target;
+         if (ds->reader_head)
+@@ -4417,6 +4441,16 @@ static bool select_track(struct demux_internal *in,
+         // The packets of this one before now are not there.
+         for (int n = 0; n < in->num_ranges; n++)
+             in->ranges[n]->begins_at = MP_NOPTS_VALUE;
++        // Nor are they in what is left of other places: gone back to one of those,
++        // a subtitle track had no lines until its end. (A range without packets
++        // of a sound is no range to begin with.)
++        if (ds->type == STREAM_SUB) {
++            for (int n = 0; n < in->num_ranges; n++) {
++                if (in->ranges[n] != in->current_range)
++                    clear_cached_range(in, in->ranges[n]);
++            }
++            free_empty_cached_ranges(in);
++        }
+         refresh_track(in, stream, ref_pts);
+     }
+     return true;
+diff --git a/demux/packet.h b/demux/packet.h
+--- a/demux/packet.h
++++ b/demux/packet.h
+@@ -46,6 +46,9 @@ typedef struct demux_packet {
+ 
+     bool keyframe;
+ 
++    // In the demuxer's cache: the reader has had it.
++    bool was_read : 1;
++
+     // backward playback
+     bool back_restart : 1;  // restart point (reverse and return previous frames)
+     bool back_preroll : 1;  // initial discarded frame for smooth decoder reinit

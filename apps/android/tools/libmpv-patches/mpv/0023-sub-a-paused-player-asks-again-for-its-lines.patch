@@ -1,0 +1,88 @@
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -409,6 +409,8 @@ struct demux_stream {
+     bool still_image;       // stream consists of multiple sparse still images
+     bool refreshing;        // finding old position after track switches
+     bool eof;               // end of demuxed stream? (true if no more packets)
++    bool passed_over;       // eof only says that nobody waits for a packet of this
++                            // eager=false stream; one who does ask is to wait
+     struct mp_codec_params *staged_codec; // next sh->codec, see demux_update()
+ 
+     bool global_correct_dts;// all observed so far
+@@ -2322,6 +2324,7 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ 
+ static void mark_stream_eof(struct demux_stream *ds)
+ {
++    ds->passed_over = false;
+     if (!ds->eof) {
+         ds->eof = true;
+         adjust_seek_range_on_packet(ds, NULL);
+@@ -2334,11 +2337,14 @@ static bool lazy_stream_needs_wait(struct demux_stream *ds)
+ {
+     struct demux_internal *in = ds->in;
+     // Attempt to read until force_read_until was reached, or reading has
+-    // stopped for some reason (true EOF, queue overflow).
++    // stopped for some reason (true EOF, queue overflow). While a seek is
++    // queued, demux_ts and eof are still those of the place left: a paused
++    // player took that for "no line here", and did not ask again.
+     return !ds->eager && !in->back_demuxing &&
+-           !in->eof && ds->force_read_until != MP_NOPTS_VALUE &&
+-           (in->demux_ts == MP_NOPTS_VALUE ||
+-            in->demux_ts <= ds->force_read_until);
++           ds->force_read_until != MP_NOPTS_VALUE &&
++           (in->seeking ||
++            (!in->eof && (in->demux_ts == MP_NOPTS_VALUE ||
++                          in->demux_ts <= ds->force_read_until)));
+ }
+ 
+ // Returns true if there was "progress" (lock was released temporarily).
+@@ -2371,8 +2377,9 @@ static bool read_packet(struct demux_internal *in)
+         } else {
+             if (lazy_stream_needs_wait(ds)) {
+                 read_more = true;
+-            } else {
++            } else if (!ds->eof) {
+                 mark_stream_eof(ds); // let playback continue
++                ds->passed_over = true;
+             }
+         }
+         refresh_more |= ds->refreshing;
+@@ -2873,6 +2880,12 @@ static int dequeue_packet(struct demux_stream *ds, double min_pts,
+ 
+     ds->force_read_until = min_pts;
+ 
++    // A track that was just selected may have been passed over before the first
++    // one to ask came: a paused player was told that there is no line then, and
++    // did not ask again.
++    if (ds->passed_over && lazy_stream_needs_wait(ds))
++        ds->eof = ds->passed_over = false;
++
+     if (ds->back_resuming || ds->back_restarting) {
+         mp_assert(in->back_demuxing);
+         return 0;
+@@ -2911,8 +2924,10 @@ static int dequeue_packet(struct demux_stream *ds, double min_pts,
+             // streams.
+             // Unless the min_pts feature is used: then EOF is only signaled
+             // if read-ahead went above min_pts.
+-            if (!lazy_stream_needs_wait(ds))
++            if (!lazy_stream_needs_wait(ds)) {
++                ds->passed_over |= !ds->eof;
+                 ds->eof = eof = true;
++            }
+         }
+         // Non-eager streams and streams starved by a queue overflow get EOF
+         // while the demuxer can still read. Backward demuxing signals BOF
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -1078,6 +1078,9 @@ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+             mp_mutex_lock(&sub->rlock);
+             sub->feed_wanted = true;
+             mp_mutex_unlock(&sub->rlock);
++            // A paused player does not come back by itself for a line that is
++            // still with the demuxer: it has to be told to ask again.
++            *packets_read = !force;
+             return;
+         }
+     } else {

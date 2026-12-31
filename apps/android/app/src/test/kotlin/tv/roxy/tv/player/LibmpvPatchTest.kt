@@ -404,6 +404,28 @@ class LibmpvPatchTest {
         assertTrue("the file that plays leaves it the line", patch.contains("+#define OPEN_AHEAD_KEPT 3"))
     }
 
+    // mpv/0023-0025 (2026-12-31): a change of the subtitle or the sound threw away all that was read
+    // ahead and read the file again: the picture stood for a second, 5 to 8 on a line of twice the
+    // file's rate. The packets of the tracks that are off are kept now, and a track goes on with
+    // them where they are known to be all it needs. Checked by tools/libmpv-check/run.sh tracks:
+    // every line against the file's own, the sound piece by piece, on lines of any speed.
+    @Test fun aTrackThatIsTurnedOnGoesOnWithWhatWasKeptOfIt() {
+        for (words in listOf("goes on with the %d packets kept of it", "is read again: a packet from before what is kept of it", "demuxer-keep-tracks"))
+            assertEquals("libmpv.so has \"$words\"", abis, abis.filter { bytes("jni/$it/libmpv.so").has(words) })
+        assertTrue("the app turns it on, with a bench switch back",
+            File(player, "MpvPlayer.kt").readText().contains("opt(\"demuxer-keep-tracks\", sysprop(\"debug.roxy.keeptracks\") ?: \"yes\")"))
+        val kept = File("../tools/libmpv-patches/mpv/0025-demux-tracks-that-are-off-are-kept.patch").readText()
+        assertTrue("only where nothing from before what is kept matters", kept.contains("+    if (!(ds->kept_gap <= pts)) {"))
+        assertTrue("a seek leaves nothing of another place", kept.contains("+        drop_kept(ds);\n+        ds->kept_too_large = false;\n+        ds->run_gap = INFINITY;"))
+        assertTrue("a quarter of what may be held ahead at most", kept.contains("+    while (in->kept_bytes > in->max_bytes / 4) {"))
+        val paused = File("../tools/libmpv-patches/mpv/0023-sub-a-paused-player-asks-again-for-its-lines.patch").readText()
+        assertTrue("a paused player asks again: the decoder was busy", paused.contains("+            *packets_read = !force;"))
+        assertTrue("and: the reader had passed the track over", paused.contains("+        ds->eof = ds->passed_over = false;"))
+        val skip = File("../tools/libmpv-patches/mpv/0024-demux-every-line-on-screen-after-a-skip-in-the-cache.patch").readText()
+        assertTrue("a skip in what is loaded reads from the first line on screen", skip.contains("+            target = find_line_not_read(queue, pts, target);"))
+        assertTrue("another place's packets, without the new track's, are let go", skip.contains("+                    clear_cached_range(in, in->ranges[n]);"))
+    }
+
     // 2026-12-22: the build took the newest meson, whose link line for libmpv had an empty
     // -rpath: the linker swallowed the next word, -Bsymbolic, as the path. libmpv's calls to
     // its own functions then went through the table by which another library may replace them
@@ -568,6 +590,9 @@ class LibmpvPatchTest {
             "0020-sub-the-first-picture-after-a-seek-waits-for-its-subtitles.patch",
             "0021-sub-lines-on-screen-outlive-an-option-that-makes-them-anew.patch",
             "0022-a-stream-opened-ahead-on-command.patch",
+            "0023-sub-a-paused-player-asks-again-for-its-lines.patch",
+            "0024-demux-every-line-on-screen-after-a-skip-in-the-cache.patch",
+            "0025-demux-tracks-that-are-off-are-kept.patch",
             "0005-blur-with-neon-on-32-bit-arm.patch", "0006-font-lock-destroyed-once.patch",
             "0007-more-room-for-finished-lines.patch", "0008-letters-drawn-with-neon-on-32-bit-arm.patch",
             "0009-blurs-in-fewer-passes-on-32-bit-arm.patch", "0010-events-that-stand-still-are-kept.patch",
