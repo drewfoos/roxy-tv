@@ -149,22 +149,23 @@ fun barSwipe(dx: Float, far: Float): BarSwipe = if (kotlin.math.abs(dx) >= far) 
 val MusicBarPanel = 76.dp
 val MusicBarHeight = MusicBarPanel + 10.dp
 
-/** What the closed player has room for beside its words: the previous-song button, and the title over what the player has to say. */
-data class BarRoom(val previous: Boolean, val title: Boolean)
+/** What the closed player has room for beside its words: the previous-song button, the title over what the player has to say, and the cover. */
+data class BarRoom(val previous: Boolean, val title: Boolean, val cover: Boolean = true)
 
 /**
  * The closed player on a screen [screenDp] wide with its text at [fontScale]. Its words have
  * what the picture and the three buttons leave: 144 dp on a screen of 384, where every note
  * is read whole ([saying]: one is shown). With less, the previous-song button gives its place
  * to the note while it is said (pause and next stay where they are), and where that is not
- * enough the title does too. Where hardly a word of a title is left, that button is not there
- * at all: it is on the open player.
+ * enough the title does too, and on the narrowest phone with large text the cover as well.
+ * Where hardly a word of a title is left, that button is not there at all: it is on the open
+ * player.
  */
 fun barRoom(screenDp: Int, fontScale: Float, saying: Boolean): BarRoom {
     val words = (screenDp - 240) / fontScale
     val previous = if (saying) words >= 144 else words >= 95
     val with = if (previous) words else (screenDp - 240 + 42) / fontScale
-    return BarRoom(previous, title = !saying || with >= 144)
+    return BarRoom(previous, title = !saying || with >= 144, cover = !saying || with >= 105)
 }
 
 @Composable
@@ -218,7 +219,7 @@ fun MusicBar(
                     .padding(start = BAR_INSET, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover, modifier = Modifier.testTag("music-bar-cover"))
+                if (room.cover) Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover, modifier = Modifier.testTag("music-bar-cover"))
                 Column(modifier = Modifier.weight(1f).padding(horizontal = if (room.title) 12.dp else 6.dp)) {
                     if (room.title) Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // What the player has to say (a song passed over, the server away) takes the artist's line while it is said, and one

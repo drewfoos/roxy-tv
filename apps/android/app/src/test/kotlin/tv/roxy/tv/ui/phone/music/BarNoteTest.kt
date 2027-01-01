@@ -44,7 +44,8 @@ import tv.roxy.tv.ui.phone.PhoneTheme
  * of it, and "The server is not answering. Th…" of the note before it (seen on the emulator,
  * music audit 2026-12-27). On every width a phone has and with large text, in the
  * side's own typeface where this checkout has it: 384 dp was taken for the narrowest there
- * is, and on the 360 of most phones "Slow connection. Sound quality…" was cut again.
+ * is, and on the 360 of most phones "Slow connection. Sound quality…" was cut again. (Without
+ * that typeface these widths pass more easily: a run that is to tell needs the file.)
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w480dp-h832dp-xxhdpi") // (wider than any width tried below: a box is never wider than its window)
@@ -95,6 +96,8 @@ class BarNoteTest {
         assertEquals("the button goes while it is said", BarRoom(previous = false, title = true), barRoom(360, 1f, saying = true))
         assertEquals("and is there again", BarRoom(previous = true, title = true), barRoom(360, 1f, saying = false))
         assertEquals("the title too", BarRoom(previous = false, title = false), barRoom(360, 1.3f, saying = true))
+        assertEquals("the cover stays as long as it can", listOf(true, true, false), listOf(344 to 1.3f, 320 to 1.15f, 320 to 1.3f).map { (w, t) -> barRoom(w, t, saying = true).cover })
+        assertEquals("and is there again", true, barRoom(320, 1.3f, saying = false).cover)
         assertEquals("a title is read before a button is there", BarRoom(previous = false, title = true), barRoom(320, 1f, saying = false))
     }
 
