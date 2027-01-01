@@ -613,6 +613,7 @@ private fun TvRoot(onUnauthorized: () -> Unit) {
     // The phone's own player, queue, hearts and menus (music/), drawn for a remote (ui/tv/TvMusic.kt).
     val music = app.musicPlayer
     val nowPlaying by music.now.collectAsStateWithLifecycle()
+    tv.roxy.tv.ui.tv.TvAwakeForMusic(nowPlaying)
     val musicQueue by music.queue.collectAsStateWithLifecycle()
     val musicNote by music.note.collectAsStateWithLifecycle()
     val musicSheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
