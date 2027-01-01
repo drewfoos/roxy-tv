@@ -6,9 +6,17 @@ import (
 	"math/rand"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
 )
+
+// lately is a moment of the day before yesterday: what was watched more than a year ago is
+// not continued, so that a date written down here would be right for a year only.
+func lately(seconds int) string {
+	day := time.Now().UTC().AddDate(0, 0, -2).Truncate(24 * time.Hour)
+	return day.Add(time.Duration(seconds) * time.Second).Format(TimeFormat)
+}
 
 // manyShows stores n series ("s0"…), each one season of perShow episodes with files, and
 // returns a function that sets what profile "u" did with an episode: where it stopped
@@ -70,7 +78,7 @@ func TestContinueWatchingCostDoesNotGrowWithTheShowsWatched(t *testing.T) {
 		s, lib, ctx := openTest(t)
 		did := manyShows(t, s, lib, ctx, shows, 3)
 		for i := 0; i < shows; i++ {
-			did(i, 1, 0, true, fmt.Sprintf("2026-01-01T00:%02d:%02d.000Z", i/60, i%60)) // the later the show, the more recent
+			did(i, 1, 0, true, lately(i)) // the later the show, the more recent
 		}
 		before := s.Statements()
 		items, err := s.ContinueItems(ctx, "u", 20)
@@ -104,7 +112,8 @@ func TestContinueWatchingIsTheSameHoweverItIsChunked(t *testing.T) {
 		s, lib, ctx := openTest(t)
 		const shows, perShow = 30, 4
 		did := manyShows(t, s, lib, ctx, shows, perShow)
-		at := func() string { return fmt.Sprintf("2026-01-01T00:00:%02d.000Z", r.Intn(8)) } // (few moments: many ties)
+		longAgo := time.Now().UTC().AddDate(0, -18, 0).Format(TimeFormat)
+		at := func() string { return lately(r.Intn(8)) } // (few moments: many ties)
 		for i := 0; i < shows; i++ {
 			switch r.Intn(6) {
 			case 0: // nothing watched
@@ -121,7 +130,7 @@ func TestContinueWatchingIsTheSameHoweverItIsChunked(t *testing.T) {
 				}
 			case 5: // every episode watched, and one of them again
 				for e := 1; e <= perShow; e++ {
-					did(i, e, 0, true, "2025-06-01T00:00:00.000Z")
+					did(i, e, 0, true, longAgo)
 				}
 				did(i, 1+r.Intn(perShow), 0, true, at())
 			}
@@ -160,11 +169,11 @@ func TestContinueWatchingOneEntryAShow(t *testing.T) {
 	s, lib, ctx := openTest(t)
 	did := manyShows(t, s, lib, ctx, 2, 4)
 	// Show 0: episode 1 left half-way, then episode 2 watched to its end.
-	did(0, 1, 5000, false, "2026-01-01T00:00:01.000Z")
-	did(0, 2, 0, true, "2026-01-01T00:00:05.000Z")
+	did(0, 1, 5000, false, lately(1))
+	did(0, 2, 0, true, lately(5))
 	// Show 1: episode 1 watched to its end, then episode 3 left half-way.
-	did(1, 1, 0, true, "2026-01-01T00:00:02.000Z")
-	did(1, 3, 7000, false, "2026-01-01T00:00:04.000Z")
+	did(1, 1, 0, true, lately(2))
+	did(1, 3, 7000, false, lately(4))
 	if got, want := continueIDs(t, s, ctx), []string{"s0-e3", "s1-e3"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Continue Watching is %v, want %v", got, want)
 	}
