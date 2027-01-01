@@ -36,7 +36,7 @@ vi.mock('./subtitles', () => ({ createSubtitleRenderer: () => subs }))
 const canPlay = vi.hoisted(() => ({ ok: true }))
 vi.mock('./canPlay', () => ({ canPlayVideo: async () => canPlay.ok }))
 
-import { FILE_REPLACED, NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, STOPPED_SENDING, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
+import { FILE_REPLACED, HIDE_AFTER_MS, NO_ANSWER_WAIT_SEC, Player, QUIET_TRIES, REMUX_ZERO_WAIT_MS, STALL_MS, STOPPED_SENDING, TOKEN_EXPIRED, WAITING_FOR_SERVER } from './Player'
 import { connection } from '../api/connection'
 import { placeSaves } from './placeSaves'
 
@@ -207,6 +207,30 @@ describe('Player', () => {
     runOut()
     pagehide()
     expect(lastReport()?.ms).toBe(20000)
+  })
+
+  it('leaves no timer of its own running when it closes', async () => {
+    const running = new Map<unknown, number>()
+    const set = window.setTimeout
+    const clear = window.clearTimeout
+    vi.spyOn(window, 'setTimeout').mockImplementation(((f: () => void, ms?: number) => {
+      const id = set(() => { running.delete(id); f() }, ms)
+      running.set(id, ms ?? 0)
+      return id
+    }) as typeof window.setTimeout)
+    vi.spyOn(window, 'clearTimeout').mockImplementation(((id?: number) => { running.delete(id); clear(id) }) as typeof window.clearTimeout)
+    try {
+      await mount(item('a', 'aac'))
+      await act(async () => { await video().play() })
+      playTo(20)
+      fire('seeking')
+      expect([...running.values()]).toContain(HIDE_AFTER_MS) // the controls, about to go
+      act(() => root.unmount())
+      expect([...running.values()].filter((ms) => ms > 0)).toEqual([])
+    } finally {
+      vi.mocked(window.setTimeout).mockRestore()
+      vi.mocked(window.clearTimeout).mockRestore()
+    }
   })
 
   it('says playing at once after a pause, without a second report of the position', async () => {

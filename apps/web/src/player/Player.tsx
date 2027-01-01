@@ -41,7 +41,7 @@ export interface PlayerProps {
 }
 
 const REPORT_EVERY_MS = 10_000
-const HIDE_AFTER_MS = 3000
+export const HIDE_AFTER_MS = 3000
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 /** Between two looks at how the film comes in, and how long after an opening or a seek they say nothing yet. */
 const LINE_LOOK_MS = 500
@@ -284,6 +284,7 @@ export function Player({ item, series, next, onNext, onEnded, onOtherFile }: Pla
   // age. A tab left paused that reports on leaving is then older than a finish elsewhere.
   const lastMoved = useRef({ pos: -1, at: 0, tracks: '' })
   const hideTimer = useRef<number | null>(null)
+  useEffect(() => () => { if (hideTimer.current) window.clearTimeout(hideTimer.current) }, [])
   // Each load() takes a number; one that wakes from an await to find a newer number stops
   // there. A seek, a track or quality change, or the next episode can start a load while an
   // older one is still waiting (on the token, the metadata, play()), and the older one used
