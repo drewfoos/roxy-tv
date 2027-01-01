@@ -87,6 +87,8 @@ internal object TitleWide {
     /** The widest the words beside the picture get. */
     val Words = 520.dp
     val LogoWide = 340.dp
+    /** The narrowest Play is, whatever it says. */
+    val PlayLeast = 230.dp
     val LogoTall = 92.dp
 
     /** Episodes beside each other on a page [width] dp wide: a card is 250 to 350 dp. */
@@ -107,9 +109,9 @@ internal fun WideTitleHero(item: Item, api: RoxyApi, words: @Composable ColumnSc
     WideTitleHero(titleLogo(api, item), item.title, aspect, warm = PhoneBanner.warm(api, item, wide = true), pick = { w, h -> PhoneBanner.of(api, item, w, h) }, words = words)
 }
 
-/** The head of the page: the picture ([pick] is handed its size in px), the logo or the name, and under it [words]. */
+/** The head of the page: the picture ([pick] is handed its size in px), the logo or the name, and under it [words], [foot] over its lower edge. */
 @Composable
-internal fun WideTitleHero(logo: String?, title: String, aspect: Float, warm: String? = null, pick: (boxW: Int, boxH: Int) -> String?, words: @Composable ColumnScope.() -> Unit) {
+internal fun WideTitleHero(logo: String?, title: String, aspect: Float, warm: String? = null, foot: Dp = 6.dp, pick: (boxW: Int, boxH: Int) -> String?, words: @Composable ColumnScope.() -> Unit) {
     val height = titleWideHeight()
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().testTag("title-wide")) {
         val across = TitleWide.across(maxWidth.value, height.value, aspect).dp
@@ -127,10 +129,10 @@ internal fun WideTitleHero(logo: String?, title: String, aspect: Float, warm: St
                     else Brush.linearGradient(0f to ground.copy(alpha = 0.95f), 0.4f to ground.copy(alpha = 0.72f), 0.62f to ground.copy(alpha = 0.36f), 0.85f to Color.Transparent, start = Offset(0f, size.height), end = Offset(size.width * 0.8f, 0f)),
                 )
             })
-            Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color(0x99000000), 0.2f to Color.Transparent, 0.55f to Color.Transparent, 0.86f to ground.copy(alpha = 0.8f), 1f to ground)))
+            Box(modifier = Modifier.matchParentSize().background(Brush.verticalGradient(0f to ground.copy(alpha = 0.6f), 0.2f to Color.Transparent, 0.55f to Color.Transparent, 0.86f to ground.copy(alpha = 0.8f), 1f to ground)))
         }
         Column(
-            modifier = Modifier.heightIn(min = height).statusBarsPadding().padding(top = HeaderRow).padding(horizontal = PhonePad).padding(bottom = 6.dp),
+            modifier = Modifier.heightIn(min = height).statusBarsPadding().padding(top = HeaderRow).padding(horizontal = PhonePad).padding(bottom = foot),
             verticalArrangement = Arrangement.Bottom,
         ) {
             if (logo != null) AsyncImage(model = logo, contentDescription = title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.widthIn(max = TitleWide.LogoWide).fillMaxWidth().height(TitleWide.LogoTall).testTag("title-logo"))
@@ -179,8 +181,14 @@ internal fun WideSeriesWords(item: Item, api: RoxyApi, badge: String?, seasons: 
         item.overview?.takeIf { it.isNotBlank() }?.let { WideStory(it, lines = 3) } // the whole text is on "More details"
         Text("More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(top = 6.dp).clickable(onClick = onMoreDetails).padding(vertical = 6.dp))
     }
+    WidePlay(playLabel, item, api, onSaved, onPlay)
+}
+
+/** Play, as wide as its words and no wider, with the bookmark beside it ([PlayAndSaveRow] is a phone's, across the page). */
+@Composable
+internal fun WidePlay(label: String?, item: Item, api: RoxyApi, onSaved: () -> Unit = {}, onPlay: () -> Unit) {
     Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        PlayButton(playLabel, modifier = Modifier.widthIn(min = 230.dp), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onPlay)
+        PlayButton(label, modifier = Modifier.widthIn(min = TitleWide.PlayLeast), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onPlay)
         SaveButton(item, api, onSaved = onSaved)
     }
 }

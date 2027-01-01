@@ -144,7 +144,7 @@ fun PhoneAccount(bottomInset: Dp, onOpenDownloads: () -> Unit = {}, onLinkTv: ()
     // The card at the top only where it pushes nothing away (updateCardShown).
     var cardShown by remember { mutableStateOf(updateWaiting(app.updates.state.value)) }
     LaunchedEffect(updateWaiting(update)) { cardShown = updateCardShown(updateWaiting(update), cardShown, atTop = scroll.value == 0) }
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = besideColumn()).statusBarsPadding().padding(bottom = bottomInset + 24.dp)) {
         TabHeader("Account", cast = false)
 
         // An update waiting (the Account tab's dot says so): first on the page.

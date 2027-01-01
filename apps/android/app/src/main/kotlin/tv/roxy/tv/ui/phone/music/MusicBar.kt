@@ -377,13 +377,15 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
         // Over a background the panel lets it through, shaded as much as this picture needs for the words on it to read (Backdrop.kt).
         if (running != null && visualiser.has("particles")) VisualiserWallpaper(running, visualColours)
         Box(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.583f).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+            // (Beside the song the cover stands higher, and the panel's edge went between the song's name and its line.)
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(if (playerBeside()) 0.76f else 0.583f).testTag("now-playing-panel").clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .drawBehind { drawRect(Brush.verticalGradient(panelColours(look, worn, shade().panel))) },
         ) { if (running != null) VisualiserPanel(running, visualiser.main, visualColours) }
         if (running != null && visualiser.has("edges")) VisualiserEdges(running, visualColours)
         if (running != null) VisualiserArtwork(running, visualiser, coverBox?.translate(-under), with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.toPx() }, visualColours)
     }
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing"), horizontalAlignment = Alignment.CenterHorizontally) {
+    // The page's parts: the same on a phone and on a tablet, where they stand in other places.
+    val head = @Composable {
         Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(MusicIcons.Down, "Put the player away", 44.dp, tag = "now-playing-close", tint = look.mid, onClick = onClose)
             val menus = LocalMenus.current
@@ -397,20 +399,23 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
                 MoreButton("More for this song", size = 38.dp, tag = "now-playing-more", tint = look.mid, icon = Icons.Filled.MoreHoriz) { menus.sheet.show(menus.song(track, playback)) }
             }
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.layout.BoxWithConstraints {
-                val side = minOf(maxWidth, maxHeight)
-                // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
-                // (They are told where the song is by this page, which asks the player already: one asking, not two.)
-                if (words != null) tv.roxy.tv.ui.Following({ positionState.longValue }) { position -> LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() }) }
-                else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
-            }
+    }
+    val cover = @Composable {
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val side = minOf(maxWidth, maxHeight)
+            // The song's words take the cover's place when they are asked for (asked for only then), and stay with the song as it changes.
+            // (They are told where the song is by this page, which asks the player already: one asking, not two.)
+            if (words != null) tv.roxy.tv.ui.Following({ positionState.longValue }) { position -> LyricsInPlace(track, position, hands.seekTo, words, modifier = Modifier.size(side).shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() }) }
+            else Cover(track.art, track.title, side, shape = RoundedCornerShape(16.dp), modifier = Modifier.shadow(14.dp, RoundedCornerShape(16.dp), clip = false).onGloballyPositioned { coverBox = it.boundsInRoot() })
         }
+    }
+    val large = tv.roxy.tv.ui.phone.titleWide() // its name is read from further away there
+    val song = @Composable {
         Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, fontSize = MusicType.playing, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(track.artist, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text(track.title, fontSize = if (large) 24.sp else MusicType.playing, lineHeight = if (large) 30.sp else 22.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(track.artist, fontSize = if (large) 17.sp else MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }
                 HeartButton("track", track.id, track.favorite, track.title, size = 48.dp, glyph = 30.dp)
             }
@@ -455,4 +460,20 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             RoundButton(if (now.repeat == Repeat.One) MusicIcons.RepeatOne else MusicIcons.Repeat, repeatSays(now.repeat), 42.dp, tag = "now-playing-repeat", tint = if (now.repeat == Repeat.Off) off else look.accent, on = now.repeat != Repeat.Off, onClick = hands.cycleRepeat)
         }
     }
+    val page = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp).testTag("now-playing")
+    Column(modifier = page, horizontalAlignment = Alignment.CenterHorizontally) {
+        head()
+        if (playerBeside()) Row(modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // A tablet on its side: under each other, the cover had what the rest left of a low screen, and the song's line was a screen long.
+            Box(modifier = Modifier.weight(0.46f).fillMaxHeight().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { cover() }
+            Column(modifier = Modifier.weight(0.54f).padding(start = 44.dp, end = 12.dp)) { song() }
+        } else {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { cover() }
+            song()
+        }
+    }
 }
+
+/** Whether the open player has its cover beside the song and its buttons: on a tablet or an open fold that lies on its side. */
+@Composable
+private fun playerBeside(): Boolean = tv.roxy.tv.ui.phone.titleWide() && LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }

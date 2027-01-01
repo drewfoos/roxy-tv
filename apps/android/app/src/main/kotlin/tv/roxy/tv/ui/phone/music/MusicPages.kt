@@ -71,6 +71,7 @@ import tv.roxy.tv.ui.phone.BackCircle
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.albumBannerHeight
+import tv.roxy.tv.ui.phone.titleWide
 import tv.roxy.tv.ui.readsAlbum
 
 /* The pages behind the music side's tiles: an album, an artist, a genre. */
@@ -180,8 +181,16 @@ internal fun <T> ReadPage(state: Read<T>, onBack: () -> Unit, onRetry: () -> Uni
 internal fun PageHead(
     art: String?, name: String, second: String?, facts: String, round: Boolean = false, /** The picture is a suggestion's (see [Cover]). */ suggested: Boolean = false,
     /** How it stands on the phone, when it is kept there whole (keptLine). */ kept: String? = null, onSecond: (() -> Unit)? = null,
+    /** The page's buttons, where the head has them ([WideHead]; elsewhere the page has them under it). */ buttons: (@Composable () -> Unit)? = null,
 ) {
     val look = LocalMusicLook.current
+    if (titleWide()) {
+        WideHead(name, second, facts, kept, onSecond, buttons) { size ->
+            if (round) Box(modifier = Modifier.size(size).clip(CircleShape).background(look.card.copy(alpha = 0.63f)).padding(3.dp)) { Cover(art, name, size - 6.dp, shape = CircleShape, suggested = suggested) }
+            else Cover(art, name, size, shape = RoundedCornerShape(16.dp), suggested = suggested)
+        }
+        return
+    }
     val screen = LocalConfiguration.current
     if (round) {
         // An artist, the reference's way: the picture in its thin ring at the left, the name and a line beside it.
@@ -220,9 +229,52 @@ internal fun PageHead(
     Spacer(Modifier.height(12.dp))
 }
 
+/** How large the picture of a page's head is on a tablet ([WideHead]). */
+internal val WideCover = 220.dp
+
+/** How much of the screen's width it takes from the words and buttons beside it, its margins with it (dp). */
+internal const val WIDE_HEAD_TAKES = 220 + 24 + 32
+
+/**
+ * The head of a page that is one thing made of songs (an album, an artist, a playlist) on a
+ * tablet or an open fold: its [picture] whole at the left, and beside it the name, what it
+ * holds and its [buttons]. An album's cover from edge to edge, as a phone has it, was a strip
+ * of its middle there, with the buttons at the far end of an empty line.
+ */
+@Composable
+internal fun WideHead(name: String, second: String?, facts: String, kept: String? = null, onSecond: (() -> Unit)? = null, buttons: (@Composable () -> Unit)? = null, picture: @Composable (Dp) -> Unit) {
+    val look = LocalMusicLook.current
+    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 8.dp, bottom = 22.dp).testTag("wide-head"), verticalAlignment = Alignment.CenterVertically) {
+        picture(WideCover)
+        Column(modifier = Modifier.weight(1f).padding(start = 24.dp)) {
+            Text(name, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!second.isNullOrEmpty()) Text(
+                second, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = if (onSecond != null) look.accent else look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).then(if (onSecond != null) Modifier.clickable(onClick = onSecond) else Modifier).padding(vertical = 4.dp).testTag("page-second"),
+            )
+            Text(facts, fontSize = MusicType.medium, color = look.soft, modifier = Modifier.padding(top = 4.dp))
+            if (kept != null) Text(kept, fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.accent, maxLines = 1, modifier = Modifier.padding(top = 4.dp).testTag("page-kept"))
+            if (buttons != null) Box(modifier = Modifier.padding(top = 14.dp)) { buttons() }
+        }
+    }
+}
+
 /** A page's head before it is read: the picture's place, a name's and a line's. */
 @Composable
 internal fun PageSkeleton(round: Boolean = false) {
+    if (titleWide()) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading")) {
+            Row(modifier = Modifier.padding(top = 8.dp, bottom = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Bone(Modifier.size(WideCover), shape = if (round) CircleShape else RoundedCornerShape(16.dp))
+                Column(modifier = Modifier.padding(start = 24.dp)) {
+                    Bone(Modifier.width(300.dp).height(28.dp), shape = RoundedCornerShape(5.dp))
+                    Bone(Modifier.padding(top = 14.dp).width(170.dp).height(14.dp), shape = RoundedCornerShape(4.dp))
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(SongRowGap)) { repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) } }
+        }
+        return
+    }
     val size = (LocalConfiguration.current.screenWidthDp.dp * 0.56f).coerceAtMost(260.dp)
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), horizontalAlignment = Alignment.CenterHorizontally) {
         Bone(Modifier.size(size), shape = if (round) CircleShape else RoundedCornerShape(18.dp))
@@ -323,13 +375,21 @@ fun MusicAlbumPage(albumId: String, bottomInset: Dp, onBack: () -> Unit, onOpenA
  */
 @Composable
 internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}, onOpenArtist: (id: String, name: String) -> Unit = { _, _ -> }, onPhone: Boolean = false, unread: Boolean = false) {
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art, banner = true) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, art = (state as? Read.Ready)?.value?.album?.art, banner = !titleWide()) { d ->
         val a = d.album
+        val wide = titleWide()
         val discs = d.tracks.mapNotNull { it.disc }.distinct().size > 1
         val from = remember(a.id) { PlayedFrom.album(a.id) }
         val marked = rememberMarked(d.tracks, from)
         val keep = remember(a.id, a.title, a.art) { GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_ALBUM, a.id), a.title, listOfNotNull(a.art)) }
         val kept = rememberKept(keep.key)
+        val buttons = @Composable {
+            PlayButtons(d.tracks, from, keep = keep.takeIf { !onPhone }, inHead = wide) {
+                // Its place stays free until it is known: no empty heart that fills.
+                if (unread) Spacer(Modifier.size(38.dp)) else HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
+                PageMore(a.title, a.artist, from, d.tracks)
+            }
+        }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 PageHead(
@@ -337,16 +397,11 @@ internal fun MusicAlbumBody(state: Read<AlbumDetail>, bottomInset: Dp, onBack: (
                     facts = listOfNotNull(a.year?.toString(), plural(d.tracks.size, "song"), longDuration(d.tracks.sumOf { it.measuredMs ?: it.durationMs })).joinToString("  ·  "),
                     kept = kept?.let { (on, p) -> keptLine(on, p) },
                     onSecond = if (a.artistId.isNotEmpty()) ({ onOpenArtist(a.artistId, a.artist) }) else null,
+                    buttons = buttons,
                 )
             }
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
-            item(key = "play") {
-                PlayButtons(d.tracks, from, keep = keep.takeIf { !onPhone }) {
-                    // Its place stays free until it is known: no empty heart that fills.
-                    if (unread) Spacer(Modifier.size(38.dp)) else HeartButton("album", a.id, a.favorite, a.title, size = 38.dp, glyph = 22.dp)
-                    PageMore(a.title, a.artist, from, d.tracks)
-                }
-            }
+            if (!wide) item(key = "play") { buttons() }
             d.tracks.forEachIndexed { i, t ->
                 // Where a disc starts, on an album of several.
                 if (discs && (i == 0 || d.tracks[i - 1].disc != t.disc) && t.disc != null) item(key = "disc" + t.disc + ":" + i) { DiscLine(t.disc) }
@@ -387,17 +442,19 @@ internal fun MusicArtistBody(state: Read<ArtistDetail>, bottomInset: Dp, onBack:
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }, art = (state as? Read.Ready)?.value?.artist?.art) { d ->
         val from = remember(d.artist.id) { PlayedFrom.artist(d.artist.id) }
         val marked = rememberMarked(d.tracks, from)
+        val wide = titleWide()
+        val buttons = @Composable {
+            PlayButtons(d.tracks, from, inHead = wide) {
+                HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp)
+                PageMore(d.artist.name, null, from, d.tracks)
+            }
+        }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-artist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
-                PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "))
+                PageHead(d.artist.art, d.artist.name, null, round = true, facts = listOfNotNull(plural(d.tracks.size, "song"), d.albums.size.takeIf { it > 0 }?.let { plural(it, "album") }).joinToString("  ·  "), buttons = buttons)
             }
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
-            item(key = "play") {
-                PlayButtons(d.tracks, from) {
-                    HeartButton("artist", d.artist.id, d.artist.favorite, d.artist.name, size = 46.dp)
-                    PageMore(d.artist.name, null, from, d.tracks)
-                }
-            }
+            if (!wide) item(key = "play") { buttons() }
             if (d.albums.isNotEmpty()) item(key = "albums") { AlbumRow("Albums", d.albums, onOpenAlbum) }
             if (d.tracks.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote) }

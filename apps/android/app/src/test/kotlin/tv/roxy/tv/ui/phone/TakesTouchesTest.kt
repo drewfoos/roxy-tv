@@ -91,7 +91,7 @@ class TakesTouchesTest {
 
     @Test fun theBarsAtTheScreensFootTakeEveryTouch() {
         val root = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneRoot.kt").readText()
-        assertTrue("Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {" in root)
+        assertTrue("Column(modifier = Modifier.align(Alignment.BottomCenter).padding(start = rail).onSizeChanged { barsHeight = it.height }.takesTouches()) {" in root)
     }
 
     // The heads that float over a page that scrolls under them (Home's, a title's, Discover's) take their touches too.

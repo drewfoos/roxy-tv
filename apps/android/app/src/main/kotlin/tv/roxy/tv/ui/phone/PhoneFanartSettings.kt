@@ -68,12 +68,12 @@ fun PhoneFanartSettings(onBack: () -> Unit) {
         runCatching { app.api.fanartSettings() }.onSuccess { fanartOn = it.enabled }.onFailure { t -> Timber.w(t, "fanart settings"); fanartError = tv.roxy.tv.data.adminError(t) }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("TMDB, fanart.tv & Trakt", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(horizontal = PhonePad, vertical = 8.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(horizontal = ColumnPad, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Keys are stored on the server and never shown again.", fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted)

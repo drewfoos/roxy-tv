@@ -255,7 +255,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = !choosing) { if (path.isNotEmpty()) open(parent ?: "") else onBack() }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Column(modifier = Modifier.padding(start = 12.dp)) {
                 Text("Add folder", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
@@ -264,11 +264,11 @@ fun PhoneAddFolder(onBack: () -> Unit) {
         }
         Text(
             "These are the server's folders. Running in Docker, the server only sees folders mounted into its container.",
-            fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = PhonePad),
+            fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, modifier = Modifier.padding(horizontal = ColumnPad),
         )
-        error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp)) }
+        error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(horizontal = ColumnPad, vertical = 6.dp)) }
         val list = dirs
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = ColumnPad, end = ColumnPad, top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (path.isNotEmpty()) item(key = "up") {
                 FolderRow(name = parent?.let { "Up" } ?: "Starting places", sub = parent ?: "", icon = Icons.AutoMirrored.Filled.ArrowBack) { open(parent ?: "") }
             }
@@ -286,7 +286,7 @@ fun PhoneAddFolder(onBack: () -> Unit) {
             }
         }
         if (path.isNotEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = ColumnPad, vertical = 10.dp)) {
                 PlayButton(
                     "Use this folder", icon = Icons.Filled.Check, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, modifier = Modifier.fillMaxWidth(),
                     onClick = { name = path.substringAfterLast('/').ifEmpty { path }; kind = if (name.contains("movie", true) || name.contains("film", true)) "movies" else "series"; anime = name.contains("anime", true); choosing = true },

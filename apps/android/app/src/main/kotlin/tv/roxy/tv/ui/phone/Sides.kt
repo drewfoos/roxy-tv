@@ -144,15 +144,21 @@ internal fun tabOf(page: NavDestination): Tab? = Tab.entries.firstOrNull { page.
  */
 internal fun tabUnder(stack: List<Tab?>, side: Side): Tab = stack.lastOrNull { it != null && it in side.tabs } ?: side.home
 
+/** The tab the rail marks (TabRail), which is there under every page: see [tabUnder]. */
+@Composable
+internal fun rememberTabUnder(nav: NavHostController, side: Side): Tab {
+    // A state of its own for each side's controller: one carried over from the side left would be its pages for a frame.
+    val stack by key(nav) { nav.currentBackStack.collectAsStateWithLifecycle() }
+    return tabUnder(stack.map { tabOf(it.destination) }, side)
+}
+
 /**
  * The tab the bottom bar marks for the page in front of [nav] (see [barTab]): [onTab] the
  * tab that page is, if it is one; [keepsBar] it is one of the music's own pages.
  */
 @Composable
 internal fun rememberBarTab(nav: NavHostController, side: Side, onTab: Tab?, keepsBar: Boolean): Tab? {
-    // A state of its own for each side's controller: one carried over from the side left would be its pages for a frame.
-    val stack by key(nav) { nav.currentBackStack.collectAsStateWithLifecycle() }
-    return barTab(onTab, keepsBar, side, tabUnder(stack.map { tabOf(it.destination) }, side))
+    return barTab(onTab, keepsBar, side, rememberTabUnder(nav, side))
 }
 
 /** What the hat needs: the side the app is on, the sides it can go to, and the going. */
@@ -166,18 +172,19 @@ internal class SideSwitch(
 /** Set by the phone's shell. Null where there is nothing to switch (a page drawn on its own in a test): the hat is then the mark alone. */
 internal val LocalSideSwitch = compositionLocalOf<SideSwitch?> { null }
 
-/** There is another side to go to: the tabs' headers lead with the hat only then. */
+/** There is another side to go to: the tabs' headers lead with the hat only then (and not where it stands on the tabs' rail: TabRail). */
 @Composable
-internal fun canSwitchSides(): Boolean = (LocalSideSwitch.current?.offered?.size ?: 0) > 1
+internal fun canSwitchSides(): Boolean = !LocalHatOnRail.current && (LocalSideSwitch.current?.offered?.size ?: 0) > 1
 
 /**
  * Roxy's hat. Where the server has more than one kind of media it carries a small arrow
  * and opens the list of the app's sides, the one the app is on ticked; a press on another
  * goes there. On a server with shows and movies alone it is the mark it always was: no
- * arrow, nothing to press.
+ * arrow, nothing to press. On a tablet the rail of the tabs has it, and a page none.
  */
 @Composable
 internal fun SideHat(modifier: Modifier = Modifier, size: Dp = 32.dp) {
+    if (LocalHatOnRail.current) return
     val switch = LocalSideSwitch.current
     if (switch == null || switch.offered.size < 2) {
         WitchHat(modifier = modifier, size = size)

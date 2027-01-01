@@ -116,7 +116,7 @@ fun pausesHere(now: NowPlaying, from: PlayedFrom?): Boolean = from != null && no
  * the liked songs): its keep button stands after Shuffle (KeptGroups.kt).
  */
 @Composable
-fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier, keep: GroupRef? = null, more: (@Composable () -> Unit)? = null) {
+fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier = Modifier, keep: GroupRef? = null, /** They stand in the page's head, under its words (WideHead). */ inHead: Boolean = false, more: (@Composable () -> Unit)? = null) {
     if (tracks.isEmpty()) return
     val hands = LocalPlayer.current
     val now = LocalNowPlaying.current
@@ -126,7 +126,10 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
     // The reference's way: a row of small buttons at the right, each a picture alone in a
     // rounded frame. (Its own row has no Play; ours leads with one, filled, because a page's
     // Play is also its Pause.)
-    Row(modifier = modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = if (inHead) modifier else modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, if (inHead) Alignment.Start else Alignment.End), verticalAlignment = Alignment.CenterVertically,
+    ) {
         PillButton(if (pauses) "Pause" else "Play", if (pauses) MusicIcons.Pause else MusicIcons.Play, filled = true, tag = "page-play") {
             if (here) hands.toggle() else hands.play(tracks, 0, from)
         }
@@ -136,7 +139,7 @@ fun PlayButtons(tracks: List<MusicTrack>, from: PlayedFrom?, modifier: Modifier 
         // The reference's row has these two as well: the whole of it after the song that plays, or at the queue's end.
         // (On a narrow phone the two that are also in the page's menu give way: the row must not push its heart and its menu off the page.)
         val toast = LocalToast.current
-        val extra = extraButtons(LocalConfiguration.current.screenWidthDp, keep = keeps)
+        val extra = extraButtons(LocalConfiguration.current.screenWidthDp - if (inHead) WIDE_HEAD_TAKES else 0, keep = keeps)
         if (extra >= 1) PillButton("Play next", MusicIcons.Next, filled = false, tag = "page-next") { hands.playNext(tracks); toast.show(songsSaid(tracks, "Playing next", " playing next")) }
         if (extra >= 2) PillButton("Add to queue", MusicIcons.Queue, filled = false, tag = "page-queue") { hands.playLast(tracks); toast.show(songsSaid(tracks, "Added to the queue", " added to the queue")) }
         // What the page is has things of its own beside the two: its heart (an album, an artist), its menu.

@@ -242,8 +242,12 @@ private fun LikedCover(size: Dp, modifier: Modifier = Modifier, shape: androidx.
 
 /** The head of a list's page: its cover, its name, what it holds. */
 @Composable
-private fun ListHead(name: String, holds: String, arts: List<String> = emptyList(), /** How it stands on the phone, when it is kept there whole (keptLine). */ kept: String? = null, cover: @Composable (Dp) -> Unit) {
+private fun ListHead(name: String, holds: String, arts: List<String> = emptyList(), /** How it stands on the phone, when it is kept there whole (keptLine). */ kept: String? = null, /** The page's buttons, where the head has them (WideHead). */ buttons: (@Composable () -> Unit)? = null, cover: @Composable (Dp) -> Unit) {
     val look = LocalMusicLook.current
+    if (tv.roxy.tv.ui.phone.titleWide()) {
+        WideHead(name, null, holds, kept, buttons = buttons) { size -> Box(modifier = Modifier.shadow(6.dp, RoundedCornerShape(18.dp), clip = false).clip(RoundedCornerShape(18.dp)).background(look.cardHigh).padding(3.dp)) { cover(size - 6.dp) } }
+        return
+    }
     val screen = LocalConfiguration.current
     val wide = screen.screenWidthDp.dp
     // The reference's head for a playlist: a strip of its covers across the page, fading into it; over the strip's foot the
@@ -310,19 +314,21 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         val marked = rememberMarked(tracks, from)
         val keep = remember(d.playlist.id, d.playlist.name, d.playlist.art) { GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, d.playlist.id), d.playlist.name, d.playlist.art) }
         val kept = rememberKept(keep.key)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
-            // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
-            // 2026-12-20: "rename and delete should be in the three dots"). A playlist with no song has no Play row: its menu
-            // stands alone where the row's would be, with those two in it.
-            val own = if (onPhone) emptyList() else menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
-            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
-            item(key = "play") {
-                if (tracks.isNotEmpty()) PlayButtons(tracks, from, keep = keep.takeIf { !onPhone }) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
-                else if (menus != null && !onPhone) Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
-                    MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
-                }
+        // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
+        // 2026-12-20: "rename and delete should be in the three dots"). A playlist with no song has no Play row: its menu
+        // stands alone where the row's would be, with those two in it.
+        val own = if (onPhone) emptyList() else menus?.playlistOwn(d.playlist, changed = onRetry, gone = onBack).orEmpty()
+        val wide = tv.roxy.tv.ui.phone.titleWide()
+        val buttons = @Composable {
+            if (tracks.isNotEmpty()) PlayButtons(tracks, from, keep = keep.takeIf { !onPhone }, inHead = wide) { PageMore(d.playlist.name, null, from, tracks, extra = own) }
+            else if (menus != null && !onPhone) Row(modifier = if (wide) Modifier else Modifier.fillMaxWidth().padding(start = PhonePad, end = 12.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
+                MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
             }
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+            item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }, buttons = buttons) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
+            if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
+            if (!wide) item(key = "play") { buttons() }
             songs(
                 tracks, from, marked,
                 extra = { _, t -> t.entryId?.takeIf { !onPhone }?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
@@ -368,10 +374,12 @@ internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBa
         val marked = rememberMarked(tracks, null)
         val keep = remember(likedKey) { likedKey?.let { GroupRef(it, "Liked songs") } }
         val kept = keep?.let { rememberKept(it.key) }
+        val wide = tv.roxy.tv.ui.phone.titleWide()
+        val buttons = @Composable { PlayButtons(tracks, null, keep = keep.takeIf { !onPhone }, inHead = wide) }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
+            item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }, buttons = buttons) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
-            item(key = "play") { PlayButtons(tracks, null, keep = keep.takeIf { !onPhone }) }
+            if (!wide) item(key = "play") { buttons() }
             songs(tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Songs you give a heart show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))

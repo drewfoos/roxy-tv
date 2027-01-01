@@ -51,12 +51,12 @@ fun PhoneChangePassword(onBack: () -> Unit) {
     var done by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Change password", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PhonePad),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ColumnPad),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(

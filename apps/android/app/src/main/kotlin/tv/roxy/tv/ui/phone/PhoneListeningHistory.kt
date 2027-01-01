@@ -275,7 +275,7 @@ fun ListeningHistoryBody(
 ) {
     val busy = working != null
     var naming by remember { mutableStateOf<String?>(null) }
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = besideColumn()).navigationBarsPadding().padding(bottom = 24.dp)) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Listening history", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.weight(1f).padding(start = 12.dp))

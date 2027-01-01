@@ -47,6 +47,7 @@ class DockScaffoldTest {
     private var full by mutableStateOf(false)
     private var canDock by mutableStateOf(true)
     private var foot by mutableIntStateOf(0)
+    private var rail by mutableIntStateOf(0)
     private val settled = mutableListOf<Boolean>()
     private var underTaps = 0
     private var pageTaps = 0
@@ -74,7 +75,7 @@ class DockScaffoldTest {
                 Box(Modifier.fillMaxSize().testTag("under").clickable { underTaps++ })
                 DockScaffold(
                     motion = motion, mini = mini, full = full, aspect = 16f / 9f, ground = Color.Black,
-                    bottomInset = { foot }, canDock = canDock,
+                    bottomInset = { foot }, startInset = { rail }, canDock = canDock,
                     onMini = { settled += it; mini = it },
                     page = { Box(Modifier.fillMaxSize().testTag("page").clickable { pageTaps++ }) },
                     video = { Box(Modifier.fillMaxSize().testTag("video")) },
@@ -148,6 +149,18 @@ class DockScaffoldTest {
         assertAt(corner(left = false, top = false, foot = 120f))
         foot = 0 // a page without it
         assertAt(corner(left = false, top = false))
+    }
+
+    /** The app's tabs along the left (a tablet's rail): docked at that side, the picture rests beside them; open, it covers them. */
+    @Test fun itRestsBesideARailOfTabs() {
+        rail = 80
+        show()
+        assertAt(openBox, "open")
+        drag("dock-video", -60f, 420f)
+        drag("dock-card", -250f, 0f)
+        assertAt(Rect(88f, 684f, 280f, 792f), "docked at the left")
+        rail = 0 // a page pushed over the tabs
+        assertAt(corner(left = true, top = false), "over a page without them")
     }
 
     @Test fun aDragDownPastHalfWayDocksIt() {

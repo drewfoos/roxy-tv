@@ -78,18 +78,18 @@ fun PhoneArrSettings(onBack: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Sonarr & Radarr", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
-        Row(modifier = Modifier.padding(horizontal = PhonePad, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.padding(horizontal = ColumnPad, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("Sonarr (series)", selected = tab == "sonarr", onClick = { tab = "sonarr" })
             Chip("Radarr (movies)", selected = tab == "radarr", onClick = { tab = "radarr" })
         }
         val s = settings
         when {
-            s == null && error != null -> Text(error ?: "", color = RoxyColors.error, modifier = Modifier.padding(PhonePad))
-            s == null -> Column(modifier = Modifier.padding(PhonePad)) { BoneLine(width = 300.dp, height = 40.dp); BoneLine(width = 300.dp, height = 40.dp, modifier = Modifier.padding(top = 12.dp)) }
+            s == null && error != null -> Text(error ?: "", color = RoxyColors.error, modifier = Modifier.padding(horizontal = ColumnPad, vertical = PhonePad))
+            s == null -> Column(modifier = Modifier.padding(horizontal = ColumnPad, vertical = PhonePad)) { BoneLine(width = 300.dp, height = 40.dp); BoneLine(width = 300.dp, height = 40.dp, modifier = Modifier.padding(top = 12.dp)) }
             else -> {
                 val cfg = if (tab == "sonarr") s.sonarr else s.radarr
                 ArrForm(
@@ -127,7 +127,7 @@ private fun ArrForm(kind: String, cfg: ArrConfig, onChange: (ArrConfig) -> Unit,
     val isSonarr = kind == "sonarr"
     val name = if (isSonarr) "Sonarr" else "Radarr"
 
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(horizontal = PhonePad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().navigationBarsPadding().padding(horizontal = ColumnPad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(
             if (isSonarr) "Series requests are added to Sonarr, monitored, and searched season by season. Anime (Animation from Japan) uses the anime root folder and profile when set. A show Sonarr has but doesn't monitor is left alone."
             else "Movie requests are added to Radarr, monitored, with a search. Anime films use the anime root folder and profile when set.",

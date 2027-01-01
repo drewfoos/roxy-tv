@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -109,6 +110,10 @@ internal enum class Tab(val label: String, val route: Route) {
 private fun Page(content: @Composable () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) { content() }
 }
+
+/** A page with the tabs in reach: a tab's own, and on the music's side the pages behind its tiles ([tabs]: false where such a page is open on another side). Beside a tablet's rail. */
+@Composable
+private fun TabPage(tabs: Boolean = true, content: @Composable () -> Unit) = if (tabs) BesideRail { Page(content) } else Page(content)
 
 private fun NavDestination.isTab() = Tab.entries.any { hasRoute(it.route::class) }
 
@@ -334,8 +339,10 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // What is known before anything is drawn, or what the bars measured when they are taller than that (the remote's bar).
     var barsHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    // On a tablet the tabs are a rail at the side (TabRail), and only those bars are at the foot.
+    val rail = railWidth()
     val bottomInset = maxOf(
-        BarHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (musicBar) MusicBarHeight else 0.dp),
+        (if (rail > 0.dp) 0.dp else BarHeight) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (musicBar) MusicBarHeight else 0.dp),
         with(density) { barsHeight.toDp() },
     )
     val offlineNav = remember(nav) {
@@ -408,6 +415,25 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             tv.roxy.tv.ui.theme.LocalShowsAccent provides showsAccentOf(showsLook), tv.roxy.tv.ui.phone.music.LocalMusicLook provides showsLook,
         ) {
         Box(modifier = Modifier.fillMaxSize().background(RoxyColors.background)) {
+            val update by app.updates.state.collectAsStateWithLifecycle()
+            val updateDot = updateWaiting(update)
+            val profileName = session.profileName.ifEmpty { session.userName }
+            val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
+            val select = { tab: Tab ->
+                when {
+                    // On a page opened from this tab: back to the tab itself.
+                    currentTab == null && tab == barTab -> { nav.popBackStack(tab.route, inclusive = false); Unit }
+                    else -> when (tabTap(currentTab, tab)) {
+                        TabTap.Stay -> Unit
+                        TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); Unit }
+                        TabTap.Go -> nav.openTab(tab, side)
+                    }
+                }
+            }
+            // A tablet's tabs, under the pages: a page pushed over them covers them as it slides in.
+            if (rail > 0.dp) tv.roxy.tv.ui.phone.music.MusicColors {
+                TabRail(side, barTab ?: rememberTabUnder(nav, side), covered = barTab == null, profileName, avatarUrl, homeReloading = homeReloading, updateDot = updateDot, look = railLook(side, musicBar), onSelect = select)
+            }
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
             // so both sides are given the same pages and differ in where they start.
@@ -427,7 +453,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 predictivePopExitTransition = { _ -> slideOutHorizontally(pushSpec()) { it } },
             ) {
                 composable<Route.Home> {
-                    Page {
+                    TabPage {
                         PhoneHome(
                             onOpenSeries = { openSeries(it) },
                             onOpenMovie = { openMovie(it) },
@@ -462,7 +488,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.Discover> {
-                    Page {
+                    TabPage {
                         PhoneDiscover(onOpen = { nav.openPage(app, Route.DiscoverDetail(it.type, it.tmdbId)) }, bottomInset = bottomInset, asked = discoverAsks.value, onAsked = { discoverAsks.value = null })
                     }
                 }
@@ -488,7 +514,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.Watchlist> {
-                    Page {
+                    TabPage {
                         PhoneWatchlist(
                             onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) }, bottomInset = bottomInset, onSearch = { nav.navigate(Route.Search) },
                             onOpenDownloadedTitle = { nav.navigate(Route.DownloadedTitle(it)) },
@@ -497,12 +523,12 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.Browse> {
-                    Page {
+                    TabPage {
                         PhoneBrowse(onOpenSeries = { openSeries(it) }, onOpenMovie = { openMovie(it) }, onSearch = { nav.navigate(Route.Search) }, bottomInset = bottomInset)
                     }
                 }
                 composable<Route.MusicHome> {
-                    Page {
+                    TabPage {
                         tv.roxy.tv.ui.phone.music.MusicHomePage(
                             bottomInset = bottomInset,
                             onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
@@ -511,7 +537,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MangaHome> {
-                    Page {
+                    TabPage {
                         tv.roxy.tv.ui.phone.manga.MangaHomePage(
                             bottomInset, asked = mangaAsks.value, onAsked = { mangaAsks.value = null },
                             onOpenSeries = { nav.openPage(app, Route.MangaSeries(it.id, it.title)) }, onRead = { nav.openPage(app, Route.MangaReader(it)) },
@@ -537,16 +563,16 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicPlaylists> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
+                    TabPage { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
                 }
                 composable<Route.MusicPlaylist> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicPlaylistPage(e.toRoute<Route.MusicPlaylist>().id, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicPlaylistPage(e.toRoute<Route.MusicPlaylist>().id, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicLiked> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicLikedPage(bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicLikedPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicKept> {
-                    Page {
+                    TabPage(shown == Side.Music) {
                         tv.roxy.tv.ui.phone.music.MusicKeptPage(bottomInset, onBack = { nav.popBackStack() }, onOpenGroup = { g ->
                             val id = tv.roxy.tv.music.groupId(g.key)
                             when (tv.roxy.tv.music.groupKind(g.key)) {
@@ -558,31 +584,31 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicStats> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicStatsPage(bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicStatsPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicWrapped> {
                     Page { tv.roxy.tv.ui.phone.music.MusicWrappedPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicHistory> {
-                    Page { tv.roxy.tv.ui.phone.music.MusicHistoryPage(bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicHistoryPage(bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicSongs> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicSongsPage(e.toRoute<Route.MusicSongs>().what, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicSongsPage(e.toRoute<Route.MusicSongs>().what, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicDiscover> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicDiscoverPage(e.toRoute<Route.MusicDiscover>().row.ifEmpty { null }, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicDiscoverPage(e.toRoute<Route.MusicDiscover>().row.ifEmpty { null }, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicDiscoverArtist> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicDiscoverArtistPage(e.toRoute<Route.MusicDiscoverArtist>().ref, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicDiscoverArtistPage(e.toRoute<Route.MusicDiscoverArtist>().ref, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicDiscoverAlbum> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicDiscoverAlbumPage(e.toRoute<Route.MusicDiscoverAlbum>().ref, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicDiscoverAlbumPage(e.toRoute<Route.MusicDiscoverAlbum>().ref, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicDiscoverLike> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicDiscoverLikePage(e.toRoute<Route.MusicDiscoverLike>().ref, bottomInset, onBack = { nav.popBackStack() }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicDiscoverLikePage(e.toRoute<Route.MusicDiscoverLike>().ref, bottomInset, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicSearch> {
-                    Page {
+                    TabPage {
                         tv.roxy.tv.ui.phone.music.MusicSearchPage(
                             bottomInset,
                             onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
@@ -590,7 +616,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicLibrary> {
-                    Page {
+                    TabPage {
                         tv.roxy.tv.ui.phone.music.MusicLibraryPage(
                             bottomInset = bottomInset,
                             onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }, onOpenArtist = { nav.openPage(app, Route.MusicArtist(it.id)) },
@@ -599,7 +625,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicAlbum> { e ->
-                    Page {
+                    TabPage(shown == Side.Music) {
                         tv.roxy.tv.ui.phone.music.MusicAlbumPage(
                             e.toRoute<Route.MusicAlbum>().id, bottomInset, onBack = { nav.popBackStack() },
                             onOpenArtist = { id, _ -> nav.openPage(app, Route.MusicArtist(id)) },
@@ -607,15 +633,15 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     }
                 }
                 composable<Route.MusicArtist> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicArtistPage(e.toRoute<Route.MusicArtist>().id, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicArtistPage(e.toRoute<Route.MusicArtist>().id, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.MusicGenre> { e ->
-                    Page { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
+                    TabPage(shown == Side.Music) { tv.roxy.tv.ui.phone.music.MusicGenrePage(e.toRoute<Route.MusicGenre>().name, bottomInset, onBack = { nav.popBackStack() }, onOpenAlbum = { nav.openPage(app, Route.MusicAlbum(it.id)) }) }
                 }
                 composable<Route.Account> {
-                    SharedPage(shown) {
+                    BesideRail { SharedPage(shown) {
                         PhoneAccount(bottomInset = bottomInset, onOpenDownloads = { nav.navigate(Route.Downloads) }, onLinkTv = { nav.navigate(Route.LinkTv()) }, onOpenArrSettings = { nav.navigate(Route.ArrSettings) }, onOpenFanart = { nav.navigate(Route.FanartSettings) }, onOpenTranscoding = { nav.navigate(Route.TranscodingSettings) }, onOpenWebhooks = { nav.navigate(Route.Webhooks) }, onOpenAddresses = { nav.navigate(Route.ServerAddresses) }, onOpenLegal = { nav.navigate(Route.Legal(it)) }, onOpenLibrary = { nav.navigate(Route.LibrarySettings) }, onChangePassword = { nav.navigate(Route.ChangePassword) }, onOpenUsers = { nav.navigate(Route.Users) }, onOpenRequests = { nav.navigate(Route.AdminRequests) }, onOpenListeningHistory = { nav.navigate(Route.ListeningHistory) })
-                    }
+                    } }
                 }
                 composable<Route.ArrSettings> {
                     SharedPage(shown) {
@@ -761,37 +787,26 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             // How much of the screen's foot the bottom bar (and the bars on it) takes: the
             // docked player rests above it. Pages without the bar give it the screen's foot,
             // and it glides between the two.
+            val dockStart = androidx.compose.animation.core.animateIntAsState(if (barTab != null) with(density) { rail.roundToPx() } else 0, tween(200), label = "dock start")
             val dockFoot = androidx.compose.animation.core.animateIntAsState(if (barTab != null) barsHeight else 0, tween(200), label = "dock foot")
             // The server away and an update offered are said in passing and marked in the tabs' heads and
             // on the Account tab (Notices.kt), not by strips of their own on the bottom bar.
             ShellNotices(toast)
-            val update by app.updates.state.collectAsStateWithLifecycle()
-            val updateDot = updateWaiting(update)
             if (barTab != null) {
                 // Every touch on the bars is theirs (takesTouches): on their margins and the strip over the system's bar a
                 // press went through to the row scrolled under them, and played a song (Drew 2026-12-16, the music's Library).
-                Column(modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barsHeight = it.height }.takesTouches()) {
-                    RemoteBar()
+                Column(modifier = Modifier.align(Alignment.BottomCenter).padding(start = rail).onSizeChanged { barsHeight = it.height }.takesTouches()) {
+                    RemoteBar(atFoot = rail > 0.dp && !musicBar)
                     if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
                         // On the page of the side it is on: the shows' black there, the music's own page on the music's side.
                         val ground = tv.roxy.tv.ui.phone.music.musicBarGround(side, tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
                         tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, ground = ground, onOpen = { playerOpen = true })
+                        if (rail > 0.dp) Box(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(ground))
                     }
-                    val profileName = session.profileName.ifEmpty { session.userName }
-                    val avatarUrl = session.profileId?.takeIf { session.profileHasAvatar }?.let { app.api.profileAvatarUrl(it, widthPx(22.dp) * 3, session.profileAvatarKey.ifEmpty { session.profileAvatarVersion.toString() }) }
-                    val select = { tab: Tab ->
-                        when {
-                            // On a page opened from this tab: back to the tab itself.
-                            currentTab == null && tab == barTab -> { nav.popBackStack(tab.route, inclusive = false); Unit }
-                            else -> when (tabTap(currentTab, tab)) {
-                                TabTap.Stay -> Unit
-                                TabTap.ReloadHome -> { homeRetaps.tryEmit(Unit); Unit }
-                                TabTap.Go -> nav.openTab(tab, side)
-                            }
-                        }
-                    }
+                    // On a tablet the tabs are at the side: what stands here is the last thing over the system's bar.
+                    if (rail > 0.dp) Unit
                     // Each side has its own bar: the shows' grey one, and the music's in the music's colours.
-                    if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, updateDot = updateDot, onSelect = select) }
+                    else if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, updateDot = updateDot, onSelect = select) }
                     // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece
                     // (the owner's word, after seeing both: "i liked the bottom bar following the song").
                     else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
@@ -874,7 +889,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 androidx.compose.runtime.key(r.key) {
                     PhoneEpisode(
                         episodeId = r.id, fallbackTitle = r.title, fromStart = r.fromStart, startMs = r.startMs.takeIf { it >= 0 },
-                        dock = dock, rises = remember { dock.rises(r.key) }, bottomInset = { dockFoot.value },
+                        dock = dock, rises = remember { dock.rises(r.key) }, bottomInset = { dockFoot.value }, startInset = { dockStart.value },
                         onOpenEpisode = { openEpisode(it) },
                         onOpenPerson = { nav.navigate(Route.Person(it.tmdbId, it.name)); dock.minimize() },
                         onOpenTitle = { t -> app.items.put(t); nav.openTitleUnderPlayer(t, online = app.server.online.value, downloaded = app.downloads.title(t.id) != null); dock.minimize() },
@@ -931,53 +946,59 @@ internal fun BottomBar(
         modifier = modifier.fillMaxWidth().background(look?.bar ?: NavBarGrey).navigationBarsPadding().height(BarHeight).then(androidx.compose.ui.Modifier.semantics { testTag = if (look != null) "bar-in-music-colours" else "bar-in-its-own-colours" }),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEach { tab ->
-            val selected = tab == current
-            val tint = if (selected) (look?.accent ?: RoxyColors.accent) else (look?.mid ?: Color.White)
-            // The music's mark of the tab the app is on (MusicBottomBar): a pill behind its picture, in the same place.
-            val pill = if (selected && look != null) look.pill else Color.Transparent
-            Column(
-                modifier = Modifier.weight(1f).fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(tab) },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-            ) {
-                if (tab == Tab.Account && look != null) {
-                    // As on the music's bar: the avatar inside the pill.
-                    Box(modifier = Modifier.width(54.dp).height(26.dp)) {
-                        Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(pill).then(if (selected) Modifier.semantics { testTag = "tab-pill" } else Modifier), contentAlignment = Alignment.Center) {
-                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = tv.roxy.tv.ui.phone.music.BAR_AVATAR)
-                        }
-                        if (updateDot) UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
-                    }
-                } else if (tab == Tab.Account) {
-                    Box(modifier = Modifier.size(28.dp)) {
-                        Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(if (selected) RoxyColors.accent else Color.Transparent), contentAlignment = Alignment.Center) {
-                            AvatarCircle(name = profileName, imageUrl = avatarUrl, size = if (selected) 24.dp else 26.dp)
-                        }
-                        if (updateDot) UpdateDot(ring = NavBarGrey, modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
-                    }
-                } else if (tab == Tab.Home && selected && homeReloading) {
-                    // Home tapped while on Home: its icon is the reload circle until the rows are in.
-                    Box(modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill), contentAlignment = Alignment.Center) {
-                        LoadingCircle(size = 20.dp, tag = "home-tab-reloading")
-                    }
-                } else {
-                    val icon: ImageVector = when (tab) {
-                        Tab.Home, Tab.MangaHome -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
-                        Tab.Discover -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
-                        Tab.Watchlist -> Icons.Outlined.Bookmark
-                        else -> Icons.Outlined.GridView
-                    }
-                    Box(
-                        modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill).then(if (selected && look != null) Modifier.semantics { testTag = "tab-pill" } else Modifier),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(tv.roxy.tv.ui.phone.music.BAR_ICON))
-                    }
+        tabs.forEach { tab -> ShowsTab(tab, tab == current, profileName, avatarUrl, homeReloading, updateDot, look, Modifier.weight(1f).fillMaxSize(), onSelect = onSelect) }
+    }
+}
+
+/** A tab of the shows' and the manga's sides, in the bar at the foot and in a tablet's rail ([TabRail]). */
+@Composable
+internal fun ShowsTab(
+    tab: Tab, selected: Boolean, profileName: String, avatarUrl: String?, homeReloading: Boolean, updateDot: Boolean, look: tv.roxy.tv.ui.phone.music.MusicLook?,
+    modifier: Modifier, enabled: Boolean = true, onSelect: (Tab) -> Unit,
+) {
+    val tint = if (selected) (look?.accent ?: RoxyColors.accent) else (look?.mid ?: Color.White)
+    // The music's mark of the tab the app is on (MusicBottomBar): a pill behind its picture, in the same place.
+    val pill = if (selected && look != null) look.pill else Color.Transparent
+    Column(
+        modifier = modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled) { onSelect(tab) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+    ) {
+        if (tab == Tab.Account && look != null) {
+            // As on the music's bar: the avatar inside the pill.
+            Box(modifier = Modifier.width(54.dp).height(26.dp)) {
+                Box(modifier = Modifier.matchParentSize().clip(CircleShape).background(pill).then(if (selected) Modifier.semantics { testTag = "tab-pill" } else Modifier), contentAlignment = Alignment.Center) {
+                    AvatarCircle(name = profileName, imageUrl = avatarUrl, size = tv.roxy.tv.ui.phone.music.BAR_AVATAR)
                 }
-                Text(tab.label, fontSize = 11.sp, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                if (updateDot) UpdateDot(ring = look.bar, modifier = Modifier.align(Alignment.TopCenter).offset(x = 10.dp, y = (-2).dp))
+            }
+        } else if (tab == Tab.Account) {
+            Box(modifier = Modifier.size(28.dp)) {
+                Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(if (selected) RoxyColors.accent else Color.Transparent), contentAlignment = Alignment.Center) {
+                    AvatarCircle(name = profileName, imageUrl = avatarUrl, size = if (selected) 24.dp else 26.dp)
+                }
+                if (updateDot) UpdateDot(ring = NavBarGrey, modifier = Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp))
+            }
+        } else if (tab == Tab.Home && selected && homeReloading) {
+            // Home tapped while on Home: its icon is the reload circle until the rows are in.
+            Box(modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill), contentAlignment = Alignment.Center) {
+                LoadingCircle(size = 20.dp, tag = "home-tab-reloading")
+            }
+        } else {
+            val icon: ImageVector = when (tab) {
+                Tab.Home, Tab.MangaHome -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                Tab.Discover -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
+                Tab.Watchlist -> Icons.Outlined.Bookmark
+                else -> Icons.Outlined.GridView
+            }
+            Box(
+                modifier = Modifier.width(54.dp).height(26.dp).clip(CircleShape).background(pill).then(if (selected && look != null) Modifier.semantics { testTag = "tab-pill" } else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(tv.roxy.tv.ui.phone.music.BAR_ICON))
             }
         }
+        Text(tab.label, fontSize = 11.sp, color = tint, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
     }
 }
 

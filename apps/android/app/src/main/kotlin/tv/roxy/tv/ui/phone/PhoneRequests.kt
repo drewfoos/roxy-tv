@@ -120,11 +120,11 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Requests", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = ColumnPad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("All · ${all.size}", selected = tab == "all", onClick = { filter = "all" })
             Chip("Waiting · ${waiting.size}", selected = tab == "waiting", onClick = { filter = "waiting" })
             Chip("Downloading · ${active.size}", selected = tab == "active", onClick = { filter = "active" })
@@ -132,10 +132,10 @@ fun PhoneRequests(onBack: () -> Unit, onOpen: (type: String, tmdbId: Int) -> Uni
         }
         // Requests that failed to reach Sonarr / Radarr are retried every 10 minutes; this sends them now.
         if (all.any { it.status == "failed" }) {
-            GreyButton(if (busy == "retry") "Retrying…" else "Retry failed", modifier = Modifier.padding(start = PhonePad, top = 8.dp).height(38.dp), onClick = { act("retry") { app.api.retryRequests() } })
+            GreyButton(if (busy == "retry") "Retrying…" else "Retry failed", modifier = Modifier.padding(start = ColumnPad, top = 8.dp).height(38.dp), onClick = { act("retry") { app.api.retryRequests() } })
         }
-        (actionError ?: error)?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp)) }
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        (actionError ?: error)?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error, modifier = Modifier.padding(horizontal = ColumnPad, vertical = 6.dp)) }
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = ColumnPad, end = ColumnPad, top = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 list == null -> items(4) { Bone(Modifier.fillMaxWidth().height(110.dp)) }
                 shown.isEmpty() -> item {

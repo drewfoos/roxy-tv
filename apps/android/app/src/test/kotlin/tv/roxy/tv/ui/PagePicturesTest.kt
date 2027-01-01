@@ -163,4 +163,11 @@ class PagePicturesTest {
         open(app.pages.at(Route.MusicAlbum("al1")), listOf("/v1/music/albums/al1"), "cover1" to "cover") { MusicAlbumPage("al1", bottomInset = androidx.compose.ui.unit.Dp(0f), onBack = {}, onOpenArtist = { _, _ -> }) }
         assertEquals("the banner", serverWidth(box(hasTestTag("page-banner")).width.toInt()), picture("cover1", "cover").width)
     }
+
+    /** There the cover stands whole beside the words, and is asked for at that size. */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun anAlbumOnATablet() {
+        open(app.pages.at(Route.MusicAlbum("al1")), listOf("/v1/music/albums/al1"), "cover1" to "cover") { MusicAlbumPage("al1", bottomInset = androidx.compose.ui.unit.Dp(0f), onBack = {}, onOpenArtist = { _, _ -> }) }
+        assertEquals("the cover", serverWidth(box(hasContentDescription("The Album")).width.toInt()), picture("cover1", "cover").width)
+    }
 }

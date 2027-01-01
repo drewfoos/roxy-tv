@@ -150,7 +150,7 @@ private enum class DockSlot { Ground, Page, Video, Card }
  * [onMini] hears where a gesture settled; [mini] is where it rests (Back and the page's
  * links change it without a gesture). [bottomInset]: what stands along the bottom under
  * the docked picture (the app's bottom bar), in pixels; the system's bar and the keyboard
- * are added here. [canDock]: there is a player to dock (not an error to read).
+ * are added here. [startInset]: the same along the left (a tablet's rail of tabs). [canDock]: there is a player to dock (not an error to read).
  */
 @Composable
 internal fun DockScaffold(
@@ -163,6 +163,7 @@ internal fun DockScaffold(
     canDock: Boolean,
     onMini: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    startInset: () -> Int = { 0 },
     page: @Composable () -> Unit,
     video: @Composable () -> Unit,
     card: @Composable BoxScope.() -> Unit,
@@ -256,7 +257,7 @@ internal fun DockScaffold(
         val p = motion.progress.value
         val top = statusBars.getTop(this).toFloat()
         val foot = maxOf(bottomInset(), navigationBars.getBottom(this), keyboard.getBottom(this)).toFloat()
-        val room = DockRoom(0f, top, w.toFloat(), (h - foot).coerceAtLeast(top))
+        val room = DockRoom(startInset().toFloat(), top, w.toFloat(), (h - foot).coerceAtLeast(top))
         // The page under the picture, or on a tablet lying on its side beside it.
         val beside = DockLayout.beside(w.toFloat(), h.toFloat(), top, aspect, density.density)
         val open = DockLayout.open(w.toFloat(), top, aspect, h.toFloat(), beside)

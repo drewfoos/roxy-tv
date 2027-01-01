@@ -288,7 +288,7 @@ fun MusicDiscoverAlbumPage(ref: String, bottomInset: Dp, onBack: () -> Unit) {
 @Composable
 internal fun MusicDiscoverAlbumBody(state: Read<DiscoverAlbumPage>, gets: Gets.Now, bottomInset: Dp, onBack: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val hands = LocalDiscover.current
-    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, banner = true) { d ->
+    ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, banner = !tv.roxy.tv.ui.phone.titleWide()) { d ->
         val al = d.album
         val artist = al.artists.firstOrNull { !it.ref.isNullOrEmpty() }?.ref
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-discover-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {

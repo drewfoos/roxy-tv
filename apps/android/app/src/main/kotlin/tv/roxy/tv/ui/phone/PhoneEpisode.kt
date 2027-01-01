@@ -89,7 +89,7 @@ import tv.roxy.tv.ui.theme.ShowsColors
 @Composable
 fun PhoneEpisode(
     episodeId: String, fallbackTitle: String, fromStart: Boolean = false, startMs: Long? = null,
-    dock: PlayerDock, rises: Boolean = false, bottomInset: () -> Int = { 0 },
+    dock: PlayerDock, rises: Boolean = false, bottomInset: () -> Int = { 0 }, /** What stands along the left (a tablet's rail of tabs), in pixels. */ startInset: () -> Int = { 0 },
     onOpenEpisode: (Item) -> Unit, onOpenPerson: (CastMember) -> Unit = {}, onOpenTitle: (Item) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -386,7 +386,7 @@ fun PhoneEpisode(
     val asking = tv.roxy.tv.player.spinnerShown(session == null && error == null)
     DockScaffold(
         motion = motion, mini = mini, full = full, aspect = shape.first.toFloat() / shape.second,
-        ground = RoxyColors.background, bottomInset = bottomInset,
+        ground = RoxyColors.background, bottomInset = bottomInset, startInset = startInset,
         canDock = session != null || error == null,
         onMini = { docked -> if (docked) dock.minimize() else dock.expand() },
         // The player keeps its place in the tree open, docked, in both orientations and in

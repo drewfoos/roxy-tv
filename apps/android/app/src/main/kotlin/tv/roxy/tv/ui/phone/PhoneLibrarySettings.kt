@@ -137,12 +137,12 @@ fun PhoneLibrarySettings(onBack: () -> Unit, onIdentify: (LibraryTitle) -> Unit,
     }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Library", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
         val s = state
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = ColumnPad, end = ColumnPad, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item(key = "status") {
                 val line = when {
                     s == null -> "…"
@@ -246,11 +246,11 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
             .onFailure { t -> error = tv.roxy.tv.data.adminError(t) }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Refresh certain titles", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp).weight(1f))
         }
-        Column(modifier = Modifier.padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = ColumnPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(21.dp)).background(ShowsColors.cardHigh).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -271,7 +271,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
             error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         }
         val list = titles?.filter { (kind == "all" || it.type == kind) && (query.isBlank() || matchesSearch(query, it.title)) }
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(start = ColumnPad, end = ColumnPad, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 list == null -> if (error == null) items(6) { Bone(Modifier.fillMaxWidth().height(72.dp)) }
                 list.isEmpty() -> item { Text("Nothing matches.", fontSize = 13.sp, color = RoxyColors.muted) }
@@ -281,7 +281,7 @@ fun PhoneRefreshPicker(onBack: () -> Unit) {
                 }
             }
         }
-        Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = PhonePad, vertical = 10.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().background(ShowsColors.page).navigationBarsPadding().padding(horizontal = ColumnPad, vertical = 10.dp)) {
             val n = selected.size
             PlayButton(
                 when { sending -> "Starting…"; n == 0 -> "Pick titles to refresh"; n == 1 -> "Refresh 1 title"; else -> "Refresh $n titles" },
@@ -477,14 +477,14 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
     }
     LaunchedEffect(provider) { search() }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Column(modifier = Modifier.padding(start = 12.dp)) {
                 Text("Identify", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
                 Text(title, fontSize = 12.sp, color = RoxyColors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        Column(modifier = Modifier.padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = ColumnPad), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("TMDB", selected = provider == "tmdb", onClick = { provider = "tmdb" })
                 Chip("AniList", selected = provider == "anilist", onClick = { provider = "anilist" })
@@ -506,7 +506,7 @@ fun PhoneIdentify(itemId: String, title: String, type: String, onBack: () -> Uni
             error?.let { Text(it, fontSize = 13.sp, color = RoxyColors.error) }
         }
         val list = results
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = ColumnPad, end = ColumnPad, top = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 list == null || searching -> items(4) { Bone(Modifier.fillMaxWidth().height(96.dp)) }
                 list.isEmpty() -> item { Text("Nothing found. Try another name, or the other source.", fontSize = 13.sp, color = RoxyColors.muted) }
@@ -583,7 +583,7 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
             .onFailure { t -> if (t is kotlinx.coroutines.CancellationException) throw t else failed = t }
     }
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp + besideColumn(), vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Edit details", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))
         }
@@ -594,7 +594,7 @@ fun PhoneEditMetadata(itemId: String, fallbackTitle: String, onBack: () -> Unit)
             return@Column
         }
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).navigationBarsPadding(),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = ColumnPad).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (!loaded) {

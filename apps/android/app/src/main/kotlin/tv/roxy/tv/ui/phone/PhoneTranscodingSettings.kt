@@ -64,7 +64,7 @@ fun PhoneTranscodingSettings(onBack: () -> Unit) {
             .onSuccess { current = it; selected = it.hwAccel }
             .onFailure { t -> Timber.w(t, "transcoding settings"); error = tv.roxy.tv.data.adminError(t) }
     }
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = besideColumn())) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             BackCircle(onBack)
             Text("Transcoding", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = 12.dp))

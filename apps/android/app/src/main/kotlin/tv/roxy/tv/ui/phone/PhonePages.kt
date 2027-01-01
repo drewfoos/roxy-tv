@@ -10,6 +10,7 @@ import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.PagePictures
 import tv.roxy.tv.ui.PictureAsk
+import tv.roxy.tv.ui.phone.music.WideCover
 import tv.roxy.tv.ui.phone.music.artFrom
 import java.io.File
 import kotlin.math.roundToInt
@@ -47,13 +48,16 @@ class PhonePagePictures(private val api: RoxyApi, private val screen: () -> Disp
 
     override fun album(album: MusicAlbum): List<PictureAsk> {
         val s = screen()
-        val high = with(Density(s.density)) { albumBannerHeight(s.widthPixels.toDp(), s.heightPixels.toDp()).roundToPx() }
-        return listOfNotNull(artFrom(album.art, s.widthPixels, online = true, kept = kept, server = api.music::artUrl).address?.let { PictureAsk(it, s.widthPixels, high) })
+        // (On a tablet it stands whole beside the words: WideHead.)
+        val (across, high) = with(Density(s.density)) { if (wide(s)) WideCover.roundToPx() to WideCover.roundToPx() else s.widthPixels to albumBannerHeight(s.widthPixels.toDp(), s.heightPixels.toDp()).roundToPx() }
+        return listOfNotNull(artFrom(album.art, across, online = true, kept = kept, server = api.music::artUrl).address?.let { PictureAsk(it, across, high) })
     }
 
     /** The box a title's picture stands in, in px: the page's width, or on a wide one what its [kind] of picture takes ([TitleWide]). */
     private fun bannerBox(s: DisplayMetrics, kind: () -> String?): Pair<Int, Int> =
-        if (TitleWide.on(minOf(s.widthPixels, s.heightPixels) / s.density)) TitleWide.box(s, PhoneBanner.aspect(kind() ?: "backdrop")) else s.widthPixels to tall(s)
+        if (wide(s)) TitleWide.box(s, PhoneBanner.aspect(kind() ?: "backdrop")) else s.widthPixels to tall(s)
+
+    private fun wide(s: DisplayMetrics) = TitleWide.on(minOf(s.widthPixels, s.heightPixels) / s.density)
 
     private fun tall(s: DisplayMetrics) = (bannerHeight((s.heightPixels / s.density).dp).value * s.density).roundToInt()
 }

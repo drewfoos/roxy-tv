@@ -38,6 +38,12 @@ internal object Across {
      */
     val Measure = 560.dp
 
+    /** As wide as a page of settings gets: its switches stand at the end of their rows, and across a tablet they were a screen away from their words. */
+    private const val COLUMN = 720
+
+    /** What such a page leaves free at either side on a screen [width] dp wide. */
+    fun besideColumn(width: Int): Dp = ((width - COLUMN).coerceAtLeast(0) / 2).dp
+
     /** The width the cards of a sideways row are measured from. */
     fun cardsFrom(width: Int): Dp = (if (width <= WIDEST_PHONE) width else CARDS_OF).dp
 }
@@ -52,6 +58,17 @@ internal fun Modifier.noWiderThanWords(): Modifier = layout { measurable, c ->
     val width = placed.width.coerceAtLeast(c.minWidth)
     layout(width, placed.height) { placed.placeRelative((width - placed.width) / 2, 0) }
 }
+
+/**
+ * What a page of settings leaves free at either side, so that it is a column in the middle of
+ * a tablet; nothing on a phone. Inside what scrolls, never around it: a thumb at the screen's
+ * edge moves the page too.
+ */
+@Composable
+internal fun besideColumn(): Dp = if (titleWide()) Across.besideColumn(LocalConfiguration.current.screenWidthDp) else 0.dp
+
+/** [PhonePad] on such a page. */
+internal val ColumnPad: Dp @Composable get() = PhonePad + besideColumn()
 
 /** Columns here where a phone has [phone]. */
 @Composable

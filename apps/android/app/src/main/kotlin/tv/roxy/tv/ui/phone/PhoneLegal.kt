@@ -47,7 +47,7 @@ fun PhoneLegal(doc: String, onBack: (() -> Unit)? = null) {
     }
     val d = text
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = PhonePad).padding(bottom = 32.dp)) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = besideColumn()).padding(horizontal = PhonePad).padding(bottom = 32.dp)) {
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) { BackCircle(onBack); Spacer(Modifier.padding(6.dp)) }
                 Text(d?.title ?: if (doc == "privacy") "Privacy" else "Terms of Use", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)

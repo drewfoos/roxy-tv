@@ -130,14 +130,14 @@ private fun DeviceRow(icon: ImageVector, name: String, sub: String?, selected: B
  * playing. Netflix's and Plex's cast bars are the model.
  */
 @Composable
-fun RemoteBar() {
+fun RemoteBar(/** Nothing stands under it but the system's own bar (a tablet, whose tabs are at the side). */ atFoot: Boolean = false) {
     val remote = RoxyApp.get(LocalContext.current).remote
     val target by remote.target.collectAsStateWithLifecycle()
     val t = target ?: return
     val scope = rememberCoroutineScope()
     val now = t.nowPlaying
     fun send(type: String, seconds: Int = 0) { scope.launch { remote.send(RemoteCommand(type = type, seconds = seconds)) } }
-    Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.surfaceHigh)) {
+    Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.surfaceHigh).then(if (atFoot) Modifier.navigationBarsPadding() else Modifier)) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.CastConnected, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {

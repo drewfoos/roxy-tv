@@ -262,7 +262,7 @@ fun PhoneDiscover(
             OfflinePage(onRetry = { if (state.searchError != null) vm.search(state.query) else vm.load(force = true) })
             return@Column
         }
-        SearchBox(query = state.query, onChange = vm::search, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp))
+        SearchBox(query = state.query, onChange = vm::search, modifier = Modifier.padding(horizontal = PhonePad, vertical = 6.dp).widthIn(max = Across.Measure))
         var sheet by rememberSaveable { mutableStateOf(false) }
         if (state.results == null && !state.searching && state.searchError == null) {
             FilterBar(filters = state.filters, onChange = vm::setFilters, onOpenSheet = { vm.loadGenres(state.filters.type); sheet = true })

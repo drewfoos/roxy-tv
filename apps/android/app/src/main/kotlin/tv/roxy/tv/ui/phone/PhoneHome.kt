@@ -445,16 +445,18 @@ private fun HeroCarousel(heroes: List<HeroPick>, api: RoxyApi, onPlay: (HeroPick
         scope.launch { pager.animateScrollToPage(next) }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(heroHeight(roomHeight()))) {
+    val wide = titleWide()
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(if (wide) titleWideHeight() else heroHeight(roomHeight())).testTag("home-hero")) {
         if (count == 0) {
             // Rows arrived before the carousel resolved (or the library is empty): hold the space.
             Bone(Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp))
         } else {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-                HeroSlide(heroes[page], api, onOpen = { onOpen(heroes[page]) }, onPlay = { onPlay(heroes[page]) })
+                if (wide) WideHeroSlide(heroes[page], api, onOpen = { onOpen(heroes[page]) }, onPlay = { onPlay(heroes[page]) })
+                else HeroSlide(heroes[page], api, onOpen = { onOpen(heroes[page]) }, onPlay = { onPlay(heroes[page]) })
             }
             // 90 % of the Start watching button (the row minus the save circle and its gap).
-            val buttonWidth = (maxWidth - PhonePad * 2).coerceAtMost(Across.Measure) - 44.dp - 14.dp
+            val buttonWidth = if (wide) TitleWide.PlayLeast + 44.dp + 14.dp else (maxWidth - PhonePad * 2).coerceAtMost(Across.Measure) - 44.dp - 14.dp
             if (count > 1) TimerBars(count = count, current = pager.currentPage, progress = progress.value, width = buttonWidth * 0.9f, modifier = Modifier.align(Alignment.BottomStart))
         }
     }
@@ -495,9 +497,7 @@ private fun HeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: 
             } else {
                 Text(title.title, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             }
-            val badges = listOfNotNull(tv.roxy.tv.ui.ratingLine(title.communityRating), audioBadge(hero.play)).joinToString("  ")
-            val genres = title.genres.take(3).joinToString(", ") // three at most, so the line never ellipsises
-            val meta = listOf(badges, genres).filter { it.isNotEmpty() }.joinToString("  •  ")
+            val meta = heroFacts(hero)
             if (meta.isNotEmpty()) {
                 Text(meta, fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             }
@@ -505,14 +505,42 @@ private fun HeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: 
                 Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = 0.92f), maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
             Spacer(Modifier.height(20.dp))
-            val resumable = (hero.play.userData?.positionMs ?: 0) > 0
-            val label = when {
-                resumable && hero.play.isEpisode -> "Resume ${hero.play.episodeCode}"
-                resumable -> "Resume"
-                hero.play.isEpisode && hero.play.episodeCode.isNotEmpty() -> "Start watching ${hero.play.episodeCode}"
-                else -> "Start watching"
-            }
-            PlayAndSaveRow(label, title, api, onPlay = onPlay)
+            PlayAndSaveRow(heroPlayLabel(hero), title, api, onPlay = onPlay)
+        }
+    }
+}
+
+/** A slide's line of facts: "★ 4.1  Dub | Sub  •  Action, Comedy". */
+private fun heroFacts(hero: HeroPick): String {
+    val badges = listOfNotNull(tv.roxy.tv.ui.ratingLine(hero.title.communityRating), audioBadge(hero.play)).joinToString("  ")
+    val genres = hero.title.genres.take(3).joinToString(", ") // three at most, so the line never ellipsises
+    return listOf(badges, genres).filter { it.isNotEmpty() }.joinToString("  •  ")
+}
+
+private fun heroPlayLabel(hero: HeroPick): String {
+    val resumable = (hero.play.userData?.positionMs ?: 0) > 0
+    return when {
+        resumable && hero.play.isEpisode -> "Resume ${hero.play.episodeCode}"
+        resumable -> "Resume"
+        hero.play.isEpisode && hero.play.episodeCode.isNotEmpty() -> "Start watching ${hero.play.episodeCode}"
+        else -> "Start watching"
+    }
+}
+
+/** A slide on a tablet or an open fold: laid out as the title's own page is there ([TitleWide]), its wide picture whole at the right. */
+@Composable
+private fun WideHeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val title = hero.title
+    Box(modifier = Modifier.fillMaxSize().clickable(onClick = onOpen)) {
+        // (Room under the button for the timer bars, as on a phone.)
+        WideTitleHero(
+            titleLogo(api, title), title.title, PhoneBanner.aspect(PhoneBanner.kindOf(title, wide = true) ?: "backdrop"), foot = 34.dp,
+            pick = { w, h -> PhoneBanner.of(api, title, w, h) ?: api.imageUrl(hero.play, "thumb", PhoneBanner.drawnWidth(w, h, 16f / 9f)) },
+        ) {
+            val facts = heroFacts(hero)
+            if (facts.isNotEmpty()) Text(facts, fontSize = 13.sp, color = FactsGrey, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+            title.overview?.takeIf { it.isNotBlank() }?.let { WideStory(it, lines = 3) }
+            WidePlay(heroPlayLabel(hero), title, api, onPlay = onPlay)
         }
     }
 }
