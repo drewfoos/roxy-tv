@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import android.content.Intent
@@ -52,7 +53,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -211,8 +211,7 @@ fun ContinueRow(
     /** "Remove from Continue Watching" in a card's menu (none: not offered). */
     onRemove: ((Item) -> Unit)? = null,
 ) {
-    val screen = LocalConfiguration.current.screenWidthDp.dp
-    val cardWidth = screen - PhonePad - 44.dp
+    val cardWidth = rowWidth() - PhonePad - 44.dp
     Column(modifier = modifier.fillMaxWidth()) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
         // Snaps card to card, so a swipe never leaves one half off the screen.
@@ -352,12 +351,11 @@ fun PlayBadge(size: Dp = 40.dp, modifier: Modifier = Modifier) {
 
 /**
  * Titled horizontal row: big [TitleCard]s for shows and movies, 16:9 [ThumbTile]s for
- * episodes (Continue Watching); both sized so two and a half fit across the screen.
+ * episodes (Continue Watching); both sized so two and a half fit across a phone's screen.
  */
 @Composable
 fun PhoneRow(title: String, items: List<Item>, api: RoxyApi, onClick: (Item) -> Unit, modifier: Modifier = Modifier) {
-    val screen = LocalConfiguration.current.screenWidthDp.dp
-    val cardWidth = ((screen - PhonePad - 10.dp * 2) / 2.5f)
+    val cardWidth = ((rowWidth() - PhonePad - 10.dp * 2) / 2.5f)
     Column(modifier = modifier.fillMaxWidth()) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
         val state = rememberLazyListState()
@@ -400,7 +398,8 @@ fun PlayButton(
         Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(6.dp))
         if (text == null) Box(Modifier.width(154.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(content.copy(alpha = 0.22f)).testTag("play-words-pending"))
-        else Text(text, color = content, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // (A little smaller before it is cut: "Continue Volume 12" on a phone zoomed in.)
+        else Text(text, color = content, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 15.sp, stepSize = 0.5.sp), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -475,20 +474,17 @@ fun FactsLine(facts: List<String>, modifier: Modifier = Modifier, age: String? =
     if (rest.isEmpty() && age == null && audio == null) return
     // The age badge leads the line, then the audio ("Dub | Sub"), then the facts:
     // "14+ · Dub | Sub · 2023 · 2 Seasons". The stars have a line of their own (RatingLine).
+    val size = if (tight()) 12.sp else 13.sp
     Row(modifier = modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     if (age != null) {
         AgePill(age, small = true)
-        if (rest.isNotEmpty() || audio != null) Text("  ·  ", fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f))
+        if (rest.isNotEmpty() || audio != null) Text("  ·  ", fontSize = size, color = Color.White.copy(alpha = 0.72f))
     }
+    // (One line: where it does not fit, large text on a small screen, it is a little smaller. "1" stood on one line there and "Season" on the next.)
     Text(
-        buildAnnotatedString {
-            if (audio != null) {
-                append(audio) // same grey as the rest of the line
-                if (rest.isNotEmpty()) append("  ·  ")
-            }
-            append(rest.joinToString("  ·  "))
-        },
-        fontSize = 13.sp, color = Color.White.copy(alpha = 0.72f), textAlign = TextAlign.Center,
+        (listOfNotNull(audio) + rest).joinToString("  ·  "),
+        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = size, stepSize = 0.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = Color.White.copy(alpha = 0.72f), textAlign = TextAlign.Center,
     )
     }
 }
@@ -846,7 +842,7 @@ fun RowSkeleton(modifier: Modifier = Modifier, thumbs: Boolean = false) {
     Column(modifier = modifier.fillMaxWidth()) {
         BoneLine(width = 150.dp, height = 18.dp, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
         Row(modifier = Modifier.padding(start = PhonePad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            repeat(4) {
+            repeat(columnsFor(4)) {
                 if (thumbs) Bone(Modifier.width(ThumbW).aspectRatio(16f / 9f))
                 else Bone(Modifier.width(PosterW).aspectRatio(2f / 3f))
             }
@@ -854,13 +850,13 @@ fun RowSkeleton(modifier: Modifier = Modifier, thumbs: Boolean = false) {
     }
 }
 
-/** Skeleton for a 3-column poster grid. */
+/** Skeleton for a grid of posters, three across on a phone. */
 @Composable
 fun GridSkeleton(modifier: Modifier = Modifier, rows: Int = 4) {
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         repeat(rows) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(3) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+                repeat(columnsFor(3)) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) }
             }
         }
     }

@@ -1,0 +1,64 @@
+package tv.roxy.tv.ui.phone
+
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/**
+ * How a page of the phone's app fills a screen that is not a phone's. Its columns and cards
+ * are made for a phone: three posters across, two and a half cards to a row. The same on a
+ * fold that is open, or a tablet, were posters as large as a hand. There a page has more of
+ * them, each about the size it has on a phone.
+ *
+ * Every phone keeps what it has: the widest are 448 dp, and nothing here changes before
+ * [WIDEST_PHONE].
+ */
+internal object Across {
+    /** The widest screen that is laid out as a phone's. */
+    const val WIDEST_PHONE = 500
+    /** The widest phones there are, for the cards of a row: a wider screen shows more cards, not larger ones. */
+    private const val CARDS_OF = 448
+    /** The screen the columns are made for. */
+    private const val USUAL = 400f
+
+    /** Columns on a screen [width] dp wide where a phone has [phone]. */
+    fun columns(phone: Int, width: Int): Int = if (width <= WIDEST_PHONE) phone else (phone * width / USUAL).roundToInt().coerceAtLeast(phone)
+
+    /** The width the cards of a sideways row are measured from. */
+    fun cardsFrom(width: Int): Dp = (if (width <= WIDEST_PHONE) width else CARDS_OF).dp
+}
+
+/** Columns here where a phone has [phone]. */
+@Composable
+internal fun columnsFor(phone: Int): Int = Across.columns(phone, LocalConfiguration.current.screenWidthDp)
+
+/** What the cards of a sideways row are measured from: the screen's width, on a wide one a phone's. */
+@Composable
+internal fun rowWidth(): Dp = Across.cardsFrom(LocalConfiguration.current.screenWidthDp)
+
+/**
+ * How wide an episode's picture is in the list of a season: 150 dp on a phone, less where that
+ * left no room for "Dub | Sub" beside it (a phone zoomed in, large text).
+ */
+internal fun episodeThumb(width: Int, fontScale: Float): Dp = (150 * (width / fontScale) / 360f).coerceIn(112f, 150f).dp
+
+@Composable
+internal fun episodeThumb(): Dp = episodeThumb(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale)
+
+/** A screen with less room for words than any phone as it comes: zoomed in, or with large text. What stands in a row stands closer there. */
+@Composable
+internal fun tight(): Boolean = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 344f
+
+/** How high the window is down to the system's navigation bar (on a tablet or a fold, its row of apps), the clock's strip included. */
+@Composable
+internal fun roomHeight(): Dp {
+    val density = LocalDensity.current
+    val under = WindowInsets.navigationBars.getBottom(density)
+    return with(density) { (LocalWindowInfo.current.containerSize.height - under).toDp() }
+}

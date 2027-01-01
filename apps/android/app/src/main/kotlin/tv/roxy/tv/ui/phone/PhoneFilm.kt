@@ -183,8 +183,9 @@ private fun FilmSign(icon: ImageVector, words: String, says: String, lit: Boolea
     }
 }
 
-/** Posters across under "More like this": three, as Netflix's. */
-internal const val ALIKE_ACROSS = 3
+/** Posters across under "More like this": three on a phone, as Netflix's. */
+@Composable
+internal fun alikeAcross(): Int = columnsFor(3)
 private val AlikeGap = 10.dp
 
 /** A row of what is like the film: a poster, the library's tick on it, its name in one line. */
@@ -202,7 +203,7 @@ internal fun AlikeRow(row: List<Alike>, api: RoxyApi, onOpen: (Alike) -> Unit) {
                 Text(title, fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp, bottom = 4.dp))
             }
         }
-        repeat(ALIKE_ACROSS - row.size) { Spacer(Modifier.weight(1f)) }
+        repeat(alikeAcross() - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -210,6 +211,6 @@ internal fun AlikeRow(row: List<Alike>, api: RoxyApi, onOpen: (Alike) -> Unit) {
 @Composable
 internal fun AlikeWaiting() {
     Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 14.dp, bottom = 8.dp).testTag("alike-pending"), horizontalArrangement = Arrangement.spacedBy(AlikeGap)) {
-        repeat(ALIKE_ACROSS) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+        repeat(alikeAcross()) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) }
     }
 }

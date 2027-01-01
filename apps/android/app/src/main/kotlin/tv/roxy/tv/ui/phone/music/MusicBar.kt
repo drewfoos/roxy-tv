@@ -46,6 +46,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -148,6 +149,24 @@ fun barSwipe(dx: Float, far: Float): BarSwipe = if (kotlin.math.abs(dx) >= far) 
 val MusicBarPanel = 76.dp
 val MusicBarHeight = MusicBarPanel + 10.dp
 
+/** What the closed player has room for beside its words: the previous-song button, and the title over what the player has to say. */
+data class BarRoom(val previous: Boolean, val title: Boolean)
+
+/**
+ * The closed player on a screen [screenDp] wide with its text at [fontScale]. Its words have
+ * what the picture and the three buttons leave: 144 dp on a screen of 384, where every note
+ * is read whole ([saying]: one is shown). With less, the previous-song button gives its place
+ * to the note while it is said (pause and next stay where they are), and where that is not
+ * enough the title does too. Where hardly a word of a title is left, that button is not there
+ * at all: it is on the open player.
+ */
+fun barRoom(screenDp: Int, fontScale: Float, saying: Boolean): BarRoom {
+    val words = (screenDp - 240) / fontScale
+    val previous = if (saying) words >= 144 else words >= 95
+    val with = if (previous) words else (screenDp - 240 + 42) / fontScale
+    return BarRoom(previous, title = !saying || with >= 144)
+}
+
 @Composable
 fun MusicBar(
     now: NowPlaying, hands: PlayerHands, modifier: Modifier = Modifier, note: String? = null,
@@ -158,6 +177,7 @@ fun MusicBar(
     val track = now.track ?: return
     val look = LocalMusicLook.current
     val under = ground ?: look.page
+    val room = barRoom(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale, saying = note != null)
     // Read only by the line that shows it (Following): a look at the song's place composes the line, not the bar.
     val position = rememberPosition(hands, track.id, everyMs = 1000)
     // The reference's closed player: a rounded panel that floats over the page's foot, the
@@ -199,14 +219,14 @@ fun MusicBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Cover(track.art, track.title, 58.dp, shape = MusicShape.smallCover, modifier = Modifier.testTag("music-bar-cover"))
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(modifier = Modifier.weight(1f).padding(horizontal = if (room.title) 12.dp else 6.dp)) {
+                    if (room.title) Text(track.title, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // What the player has to say (a song passed over, the server away) takes the artist's line while it is said, and one
                     // more under it: on one, "Slow connection. Playing a…" was all there was to read (seen on the emulator, 2026-12-27).
-                    if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
+                    if (note != null) Text(note, fontSize = MusicType.small, lineHeight = 15.sp, color = look.accent, maxLines = if (room.title) 2 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("music-bar-note"))
                     else Text(track.artist, fontSize = MusicType.small, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                RoundButton(MusicIcons.Previous, "Previous song", 42.dp, tag = "music-bar-previous", tint = look.mid, onClick = hands.previous)
+                if (room.previous) RoundButton(MusicIcons.Previous, "Previous song", 42.dp, tag = "music-bar-previous", tint = look.mid, onClick = hands.previous)
                 PlayPause(now, 44.dp, "music-bar", filled = true, onClick = hands.toggle)
                 RoundButton(MusicIcons.Next, "Next song", 42.dp, tag = "music-bar-next", tint = look.mid, onClick = hands.next)
             }
@@ -412,16 +432,16 @@ private fun NowPlayingBody(now: NowPlaying, hands: PlayerHands, note: String?, p
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(64.dp).testTag("now-playing-seek"),
         ) }
         // The times stand at the two ends of the row of previous, play and next, as the reference has them.
+        // (On a narrow screen, or with large text, the buttons stand closer: the song's length broke over two lines.)
+        val between = if (tv.roxy.tv.ui.phone.tight()) 4.dp else 14.dp
         Row(modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            tv.roxy.tv.ui.Following({ clock((shownAt() * duration).toLong()) }) { time -> Text(time, fontSize = MusicType.small, color = look.soft, modifier = Modifier.width(52.dp)) }
-            Spacer(Modifier.weight(1f))
+            tv.roxy.tv.ui.Following({ clock((shownAt() * duration).toLong()) }) { time -> Text(time, fontSize = MusicType.small, color = look.soft, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f)) }
             RoundButton(MusicIcons.Previous, "Previous song", 52.dp, tag = "now-playing-previous", tint = look.text, onClick = hands.previous)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(between))
             PlayPause(now, 68.dp, "now-playing", filled = true, onClick = hands.toggle)
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(between))
             RoundButton(MusicIcons.Next, "Next song", 52.dp, tag = "now-playing-next", tint = look.text, onClick = hands.next)
-            Spacer(Modifier.weight(1f))
-            Text(clock(duration), fontSize = MusicType.small, color = look.soft, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
+            Text(clock(duration), fontSize = MusicType.small, color = look.soft, textAlign = TextAlign.End, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f).testTag("now-playing-length"))
         }
         // What the queue does next (in a random order or not; again or not), and the queue itself. All of one tone, and in the
         // song's colour what is on (the owner, 2026-12-27: they were "different colors when not selected": four tones for

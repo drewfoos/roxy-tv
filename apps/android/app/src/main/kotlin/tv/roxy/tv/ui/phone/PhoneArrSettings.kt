@@ -245,7 +245,7 @@ private fun TagPicker(label: String, tags: List<ArrNamed>, selected: List<Int>, 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 15.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 15.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f).padding(end = 8.dp))
         Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = ShowsColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey))
         Spacer(Modifier.width(4.dp))
     }

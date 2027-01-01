@@ -62,6 +62,7 @@ import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.api.TracksQuery
 import tv.roxy.tv.ui.readsAlbum
 import tv.roxy.tv.ui.components.OnServerBack
+import tv.roxy.tv.ui.phone.Across
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
 import tv.roxy.tv.ui.phone.TabHeader
@@ -353,19 +354,23 @@ private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     }
 }
 
-/** An album's tile in the Library, two across a screen [width] wide; an artist's, three across. */
-internal fun albumTileWidth(width: Dp): Dp = (width - PhonePad * 2 - 14.dp) / 2
-internal fun artistTileWidth(width: Dp): Dp = (width - PhonePad * 2 - 14.dp * 2) / 3
+/** An album's tile in the Library on a screen [width] wide, two across on a phone; an artist's, three across. */
+internal fun albumTileWidth(width: Dp): Dp = tileWidth(width, albumsAcross(width))
+internal fun artistTileWidth(width: Dp): Dp = tileWidth(width, artistsAcross(width))
+private fun albumsAcross(width: Dp): Int = Across.columns(2, width.value.toInt())
+private fun artistsAcross(width: Dp): Int = Across.columns(3, width.value.toInt())
+private fun tileWidth(width: Dp, across: Int): Dp = (width - PhonePad * 2 - 14.dp * (across - 1)) / across
 
 @Composable
 private fun AlbumsGrid(reader: ListReader<MusicAlbum>, bottomInset: Dp, onOpen: (MusicAlbum) -> Unit) {
-    val width = albumTileWidth(LocalConfiguration.current.screenWidthDp.dp)
-    ListFrame(reader, ALBUM_SORTS, "album", "No albums yet", "An album is listed once the server has more than one of its songs. Single songs are under Songs.", skeleton = { GridSkeleton(2, width) }) { albums ->
+    val screen = LocalConfiguration.current.screenWidthDp.dp
+    val width = albumTileWidth(screen)
+    ListFrame(reader, ALBUM_SORTS, "album", "No albums yet", "An album is listed once the server has more than one of its songs. Single songs are under Songs.", skeleton = { GridSkeleton(albumsAcross(screen), width) }) { albums ->
         val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
         CoversAhead(albums, albums.size, reach = ALBUMS_ON_SCREEN, shows = { state.onScreen }) { i -> listOfNotNull(albums.getOrNull(i)?.art?.let { CoverAsk(it, width) }) }
         LazyVerticalGrid(
             state = state,
-            columns = GridCells.Fixed(2), modifier = Modifier.fillMaxSize().testTag("library-albums"),
+            columns = GridCells.Fixed(albumsAcross(screen)), modifier = Modifier.fillMaxSize().testTag("library-albums"),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
@@ -378,13 +383,14 @@ private fun AlbumsGrid(reader: ListReader<MusicAlbum>, bottomInset: Dp, onOpen: 
 
 @Composable
 private fun ArtistsGrid(reader: ListReader<MusicArtist>, bottomInset: Dp, onOpen: (MusicArtist) -> Unit) {
-    val width = artistTileWidth(LocalConfiguration.current.screenWidthDp.dp)
-    ListFrame(reader, ARTIST_SORTS, "artist", "No artists yet", "Artists show up here with their songs.", skeleton = { GridSkeleton(3, width, round = true) }) { artists ->
+    val screen = LocalConfiguration.current.screenWidthDp.dp
+    val width = artistTileWidth(screen)
+    ListFrame(reader, ARTIST_SORTS, "artist", "No artists yet", "Artists show up here with their songs.", skeleton = { GridSkeleton(artistsAcross(screen), width, round = true) }) { artists ->
         val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
         CoversAhead(artists, artists.size, reach = ARTISTS_ON_SCREEN, shows = { state.onScreen }) { i -> listOfNotNull(artists.getOrNull(i)?.art?.let { CoverAsk(it, width - ROUND_RING) }) }
         LazyVerticalGrid(
             state = state,
-            columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize().testTag("library-artists"),
+            columns = GridCells.Fixed(artistsAcross(screen)), modifier = Modifier.fillMaxSize().testTag("library-artists"),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {

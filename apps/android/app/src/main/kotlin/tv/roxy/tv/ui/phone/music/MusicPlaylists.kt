@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.Brush
 import tv.roxy.tv.ui.components.ReadsWhenShown
@@ -142,7 +143,7 @@ internal fun MusicPlaylistsBody(
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Row(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(look.accent.copy(alpha = 0.08f)).padding(horizontal = 8.dp, vertical = 7.dp).testTag("playlists-count"), verticalAlignment = Alignment.CenterVertically) {
                                     Icon(MusicIcons.Playlists, contentDescription = null, tint = look.mid, modifier = Modifier.size(16.dp))
-                                    Text(plural(state.value.playlists.size, "playlist"), fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 5.dp))
+                                    Text(if (tv.roxy.tv.ui.phone.tight()) "${state.value.playlists.size}" else plural(state.value.playlists.size, "playlist"), fontSize = MusicType.medium, fontWeight = FontWeight.SemiBold, color = look.mid, modifier = Modifier.padding(start = 5.dp))
                                 }
                                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                                 // Keeping several playlists on the phone at once: a list of them to tick, with "every playlist" at its head.
@@ -204,13 +205,14 @@ internal fun BlockCard(
     onClick: () -> Unit,
 ) {
     val look = LocalMusicLook.current
-    Row(modifier = modifier.tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.86f), modifier = Modifier.size(24.dp))
-        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(name, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(17.sp))
+    val tight = tv.roxy.tv.ui.phone.tight()
+    Row(modifier = modifier.tile(onClick).clip(MusicShape.card).background(look.card).padding(horizontal = if (tight) 8.dp else 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.86f), modifier = Modifier.size(if (tight) 20.dp else 24.dp))
+        Column(modifier = Modifier.weight(1f).padding(start = if (tight) 6.dp else 10.dp)) {
+            Text(name, autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = MusicType.medium, stepSize = 0.5.sp), lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(17.sp))
             if (holds != null) Text(holds, fontSize = MusicType.small, lineHeight = 15.sp, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.oneLine(15.sp))
         }
-        if (count != null) Text("%,d".format(count), fontSize = MusicType.medium, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1, modifier = Modifier.testTag("block-count"))
+        if (count != null) Text("%,d".format(count), fontSize = if (tight) MusicType.small else MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.Bold, color = look.soft, maxLines = 1, modifier = Modifier.padding(start = 4.dp).testTag("block-count"))
     }
 }
 

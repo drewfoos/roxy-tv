@@ -2,6 +2,8 @@ package tv.roxy.tv.ui.phone
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.outlined.ManageSearch
 import androidx.compose.material.icons.filled.Edit
@@ -193,6 +196,7 @@ fun PhoneSeries(
         ?: playable.firstOrNull()
     val label = seriesPlayLabel(state, next)
     val listState = rememberLazyListState()
+    val alike = columnsFor(2) // (as DiscoverGridRow has them)
     val logo = titleLogo(app.api, series)
     remember(logo) { tv.roxy.tv.ui.PageClock.names(seriesId, "logo", logo) }
     tv.roxy.tv.ui.PageMarks(
@@ -239,9 +243,9 @@ fun PhoneSeries(
             if (moreLike) {
                 val list = similar
                 when {
-                    list == null -> item(key = "similar-wait") { Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 18.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { repeat(2) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) } } }
+                    list == null -> item(key = "similar-wait") { Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 18.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { repeat(alike) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f)) } } }
                     list.isEmpty() -> item(key = "similar-none") { Text("Nothing to suggest for this title yet.", color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.padding(PhonePad)) }
-                    else -> { item(key = "similar-top") { Spacer(Modifier.height(10.dp)) }; items(list.chunked(2), key = { row -> "sim:" + row.joinToString("|") { it.tmdbId.toString() } }) { row ->
+                    else -> { item(key = "similar-top") { Spacer(Modifier.height(10.dp)) }; items(list.chunked(alike), key = { row -> "sim:" + row.joinToString("|") { it.tmdbId.toString() } }) { row ->
                         DiscoverGridRow(row) { c ->
                             val id = c.libraryItemId
                             if (id != null) { if (c.isMovie) onOpenMovie(Item(id = id, type = "movie", title = c.title)) else onOpenSeries(Item(id = id, type = "series", title = c.title)) }
@@ -363,11 +367,12 @@ fun SectionTabs(tabs: List<String>, selected: Int, modifier: Modifier = Modifier
     // The grey divider runs under the tabs and the blue underline sits on it, not above it.
     Box(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(RoxyColors.surfaceHigh))
-        Row(modifier = Modifier.padding(horizontal = PhonePad)) {
+        // (Scrolls where they do not fit, large text on a small screen: "Downloads" stood in a column of its letters.)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = PhonePad)) {
             tabs.forEachIndexed { i, tab ->
                 val on = i == selected
-                Column(modifier = Modifier.width(IntrinsicSize.Max).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) }.padding(end = 28.dp)) {
-                    Text(tab, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (on) RoxyColors.onBackground else RoxyColors.muted, modifier = Modifier.padding(vertical = 10.dp))
+                Column(modifier = Modifier.width(IntrinsicSize.Max).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect(i) }.padding(end = if (tight()) 18.dp else 28.dp)) {
+                    Text(tab, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (on) RoxyColors.onBackground else RoxyColors.muted, maxLines = 1, softWrap = false, modifier = Modifier.padding(vertical = 10.dp))
                     Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(if (on) ShowsColors.accent else Color.Transparent))
                 }
             }
@@ -431,8 +436,16 @@ internal fun SeasonRow(label: String?, onOpen: () -> Unit, trailing: @Composable
     }
 }
 
-/** Height of the banner at the top of a title page. */
-internal val BannerHeight = 520.dp
+/**
+ * Height of the banner at the top of a title page, on a screen [screen] high: what a phone of
+ * today has room for. On a low one (16:9) it is lower, or a film's Play lay under the fold.
+ * (In steps: the pictures are also asked for before the page is drawn, by PhonePages, from a
+ * height that may or may not have the system's bars in it.)
+ */
+internal fun bannerHeight(screen: Dp): Dp = if (screen >= 680.dp) 520.dp else if (screen >= 480.dp) 420.dp else 320.dp
+
+@Composable
+internal fun bannerHeight(): Dp = bannerHeight(LocalConfiguration.current.screenHeightDp.dp)
 
 /**
  * Crunchyroll's title page frame: the scrolling content, a pinned back button over the
@@ -470,7 +483,8 @@ fun TitlePageScaffold(
     val density = LocalDensity.current
     // The strip stays clear (over the banner's top fade) until the logo reaches it, then
     // goes solid over a short scroll, just before the name fades in (Crunchyroll's).
-    val titleFromPx = with(density) { (BannerHeight - LogoOverlap + 30.dp).toPx() }
+    val banner = bannerHeight()
+    val titleFromPx = with(density) { (banner - LogoOverlap + 30.dp).toPx() }
     val stripPx = with(density) { 70.dp.toPx() }
     val stripFromPx = titleFromPx - stripPx
     val headerAlpha by remember {
@@ -605,7 +619,7 @@ fun TitleBanner(item: Item, api: RoxyApi, listState: LazyListState) {
 fun TitleBannerArt(title: String, listState: LazyListState, warm: String? = null, pick: (boxW: Int, boxH: Int) -> String?) {
     val top = (WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - 6.dp).coerceAtLeast(0.dp)
     PinnedBanner(listState, top) {
-        // The box is the banner's own (the screen's width, BannerHeight): known before the
+        // The box is the banner's own (the screen's width, [bannerHeight]): known before the
         // first picture is asked for, so it is asked for once, at its drawn width.
         BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("title-banner")) {
             RoxyImage(pick(constraints.maxWidth, constraints.maxHeight), title, modifier = Modifier.fillMaxSize(), placeholderTextSize = 16, placeholderKey = warm)
@@ -629,10 +643,11 @@ fun TitleBannerArt(title: String, listState: LazyListState, warm: String? = null
  */
 @Composable
 internal fun PinnedBanner(listState: LazyListState, top: Dp = 0.dp, content: @Composable BoxScope.() -> Unit) {
-    val heightPx = with(LocalDensity.current) { BannerHeight.toPx() }
+    val height = bannerHeight()
+    val heightPx = with(LocalDensity.current) { height.toPx() }
     val topPx = with(LocalDensity.current) { top.toPx() }
     Box(
-        modifier = Modifier.fillMaxWidth().padding(top = top).height(BannerHeight).graphicsLayer {
+        modifier = Modifier.fillMaxWidth().padding(top = top).height(height).graphicsLayer {
             val off = if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else heightPx
             translationY = off
             // Gone by the time the header turns solid (the logo reaching it).
@@ -778,7 +793,7 @@ fun TitleLogoColumn(logo: String?, title: String, badge: String? = null, content
 fun DetailSkeleton(onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Bone(Modifier.fillMaxWidth().height(BannerHeight), shape = RoundedCornerShape(0.dp))
+            Bone(Modifier.fillMaxWidth().height(bannerHeight()), shape = RoundedCornerShape(0.dp))
             BackCircle(onBack, modifier = Modifier.statusBarsPadding().padding(12.dp))
         }
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -798,18 +813,16 @@ fun DetailSkeleton(onBack: () -> Unit) {
 private fun EpisodeRowSkeleton() {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Bone(Modifier.width(130.dp).aspectRatio(16f / 9f), shape = RoundedCornerShape(4.dp))
-            Column { BoneLine(width = 180.dp, height = 14.dp); BoneLine(width = 40.dp, height = 11.dp, modifier = Modifier.padding(top = 8.dp)) }
+            Bone(Modifier.width(episodeThumb()).aspectRatio(16f / 9f), shape = RoundedCornerShape(4.dp))
+            Column(Modifier.weight(1f)) { Bone(Modifier.fillMaxWidth(0.9f).height(14.dp), shape = RoundedCornerShape(4.dp)); BoneLine(width = 60.dp, height = 11.dp, modifier = Modifier.padding(top = 8.dp)) }
         }
-        BoneLine(width = 300.dp, height = 11.dp, modifier = Modifier.padding(top = 10.dp))
-        BoneLine(width = 220.dp, height = 11.dp, modifier = Modifier.padding(top = 5.dp))
     }
 }
 
 /** Netflix's episode row: thumb with a play badge, "N. Title", runtime and a watched tick, the download control, then the synopsis. */
 @Composable
 internal fun PhoneEpisodeRow(ep: Item, api: RoxyApi, onClick: () -> Unit, onDownload: () -> Unit, onMarkWatched: (Boolean) -> Unit, number: Int? = ep.indexAired ?: ep.indexAbsolute) {
-    val thumbWidth = 150.dp
+    val thumbWidth = episodeThumb()
     val placeholder = !ep.isPlayable
     val watched = ep.isWatched
     val positionMs = ep.userData?.positionMs ?: 0L

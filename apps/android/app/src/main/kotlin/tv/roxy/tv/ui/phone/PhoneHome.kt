@@ -89,7 +89,6 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.data.Link
-import androidx.compose.ui.platform.LocalConfiguration
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.ui.components.RoxyImage
@@ -379,7 +378,7 @@ internal fun OfflineState(titles: List<DownloadedTitle>, bottomInset: Dp, onRetr
                 onClick = { item -> scope.launch { playItem(context, item).onFailure { Timber.w(it, "play failed") } } },
             )
         }
-        val cardWidth = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 10.dp * 2) / 2.5f
+        val cardWidth = (rowWidth() - PhonePad - 10.dp * 2) / 2.5f
         Column(modifier = Modifier.fillMaxWidth().padding(top = 26.dp)) {
             RowHeading("Downloads", onSeeAll = onDownloads, modifier = Modifier.padding(bottom = 6.dp))
             LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -413,8 +412,13 @@ internal fun homeIsAway(link: Link, state: HomeUiState, unanswered: Boolean, lon
     else -> link != Link.ServerAway || unanswered || longAway
 }
 
-/** Height of the full-bleed hero (image under the status bar, down to the timer bars). */
-private val HeroHeight = 640.dp
+/**
+ * Height of the full-bleed hero (image under the status bar, down to the timer bars), on a
+ * screen with [room] above the system's navigation bar. It is made 640 dp high; on a lower
+ * screen it ends where the tabs and the bar of the song that plays begin: at its full height
+ * there, the timer bars lay behind that bar, and on a low phone the button too.
+ */
+internal fun heroHeight(room: Dp): Dp = (room - 144.dp).coerceIn(440.dp, 640.dp)
 
 /**
  * The carousel: a full-bleed banner (no card, no margins) that swipes between shows and
@@ -440,7 +444,7 @@ private fun HeroCarousel(heroes: List<HeroPick>, api: RoxyApi, onPlay: (HeroPick
         scope.launch { pager.animateScrollToPage(next) }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(HeroHeight)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(heroHeight(roomHeight()))) {
         if (count == 0) {
             // Rows arrived before the carousel resolved (or the library is empty): hold the space.
             Bone(Modifier.fillMaxSize(), shape = RoundedCornerShape(0.dp))

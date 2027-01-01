@@ -263,9 +263,9 @@ internal fun MusicHomeBody(
     }
 }
 
-/** A square tile's width: two and a half across the screen, as the shows' cards are. */
+/** A square tile's width: two and a half across a phone's screen, as the shows' cards are. */
 @Composable
-private fun tileWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
+private fun tileWidth(): Dp = (tv.roxy.tv.ui.phone.rowWidth() - PhonePad - 12.dp * 2) / 2.5f
 
 /** The reference's sizes for Home's cards: a song 98 wide, an album or a playlist 106, an artist 86; 8 between cards and 12 at the row's ends. */
 internal val SongCardWidth = 98.dp

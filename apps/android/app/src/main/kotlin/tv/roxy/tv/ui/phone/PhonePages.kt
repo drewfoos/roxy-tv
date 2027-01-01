@@ -49,5 +49,5 @@ class PhonePagePictures(private val api: RoxyApi, private val screen: () -> Disp
         return listOfNotNull(artFrom(album.art, s.widthPixels, online = true, kept = kept, server = api.music::artUrl).address?.let { PictureAsk(it, s.widthPixels, high) })
     }
 
-    private fun tall(s: DisplayMetrics) = (BannerHeight.value * s.density).roundToInt()
+    private fun tall(s: DisplayMetrics) = (bannerHeight((s.heightPixels / s.density).dp).value * s.density).roundToInt()
 }

@@ -87,6 +87,7 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
         val tabs = filmTabs(extras = sides.extras.isNotEmpty())
         var tab by rememberSaveable(movie.id) { mutableStateOf(0) }
         val shown = tab.coerceIn(0, tabs.size - 1)
+        val across = alikeAcross()
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
             item(key = "banner") { TitleBanner(movie, app.api, listState) }
             item(key = "info") {
@@ -116,7 +117,7 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
                     alike.isEmpty() -> item(key = "alike-none") { Text("Nothing to suggest for this title yet.", color = RoxyColors.muted, fontSize = 13.sp, modifier = Modifier.padding(PhonePad)) }
                     else -> {
                         item(key = "alike-top") { Spacer(Modifier.height(8.dp)) }
-                        items(alike.chunked(ALIKE_ACROSS), key = { row -> "alike:" + row.joinToString("|") { it.key } }) { row ->
+                        items(alike.chunked(across), key = { row -> "alike:" + row.joinToString("|") { it.key } }) { row ->
                             AlikeRow(row, app.api) { a ->
                                 val found = a.found
                                 val here = a.here

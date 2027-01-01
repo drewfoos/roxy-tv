@@ -73,7 +73,7 @@ fun ArtPickerDialog(item: Item, type: String, onDismiss: () -> Unit, onChanged: 
     }
     val title = when (type) { "backdrop" -> "Banner"; "poster" -> "Poster"; "hero" -> "Vertical banner"; else -> "Logo" }
     val aspect = when (type) { "backdrop" -> 16f / 9f; "poster", "hero" -> 2f / 3f; else -> 2.5f }
-    val columns = if (type == "poster" || type == "hero") 3 else 2
+    val columns = columnsFor(if (type == "poster" || type == "hero") 3 else 2)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(modifier = Modifier.fillMaxSize().background(RoxyColors.background).statusBarsPadding().navigationBarsPadding()) {

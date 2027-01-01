@@ -285,6 +285,7 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
         }
         // The music Library's bar over its list: how many there are (its count chip) and, at its end, the sorts as words
         // to press, the one in use lit (not a second dropdown beside the genres': Drew 2026-12-16, "two drop downs looks bad").
+        val tight = tight()
         Row(modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = PhonePad, end = PhonePad - 6.dp).testTag("browse-order"), verticalAlignment = Alignment.CenterVertically) {
             browse.items?.let { titles ->
                 Row(
@@ -292,18 +293,20 @@ fun PhoneBrowse(onOpenSeries: (Item) -> Unit, onOpenMovie: (Item) -> Unit, onSea
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Outlined.Movie, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(16.dp))
-                    Text(tv.roxy.tv.ui.phone.music.plural(titles.size, "title"), fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground.copy(alpha = 0.78f), maxLines = 1, modifier = Modifier.padding(start = 5.dp))
+                    Text(if (tight) "%,d".format(titles.size) else tv.roxy.tv.ui.phone.music.plural(titles.size, "title"), fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground.copy(alpha = 0.78f), maxLines = 1, modifier = Modifier.padding(start = 5.dp))
                 }
             }
-            Spacer(Modifier.weight(1f))
-            BROWSE_SORTS.forEach { (k, label) ->
-                val on = k == browse.sort
-                Text(
-                    label, fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    color = if (on) ShowsColors.accent else RoxyColors.muted, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab) { if (!on) { vm.sortBy(k); toTop() } }
-                        .semantics { selected = on }.padding(horizontal = 7.dp, vertical = 8.dp).testTag("browse-sort-$k"),
-                )
+            // (Scrolls where the four do not fit: with large text on a small screen "Rating" was out of reach.)
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
+                BROWSE_SORTS.forEach { (k, label) ->
+                    val on = k == browse.sort
+                    Text(
+                        label, fontSize = tv.roxy.tv.ui.phone.music.MusicType.medium, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                        color = if (on) ShowsColors.accent else RoxyColors.muted, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Tab) { if (!on) { vm.sortBy(k); toTop() } }
+                            .semantics { selected = on }.padding(horizontal = if (tight) 5.dp else 7.dp, vertical = 8.dp).testTag("browse-sort-$k"),
+                    )
+                }
             }
         }
         PullToRefreshBox(
@@ -379,17 +382,18 @@ private fun HistoryGrid(bottomInset: Dp) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reload() }
     OnUserDataChanged { reload() }
     val list = items
-    val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - PhonePad * 2 - 10.dp) / 2
+    val columns = columnsFor(2)
+    val tileWidth = (LocalConfiguration.current.screenWidthDp.dp - PhonePad * 2 - 10.dp * (columns - 1)) / columns
     when {
         list == null && (error != null || rememberAway()) -> tv.roxy.tv.ui.components.LoadError(error ?: "", onRetry = { reload() })
         list == null -> Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, top = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(2) { Bone(Modifier.weight(1f).aspectRatio(16f / 9f)) } } }
+            repeat(3) { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { repeat(columns) { Bone(Modifier.weight(1f).aspectRatio(16f / 9f)) } } }
         }
         list.isEmpty() -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
             Text("Episodes and movies you watch show up here, newest first.", color = RoxyColors.muted, textAlign = TextAlign.Center, lineHeight = 20.sp)
         }
         else -> LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(columns),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 14.dp, bottom = bottomInset + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -483,30 +487,32 @@ private fun FoundGrid(found: Searched, api: RoxyApi, grid: LazyGridState, onOpen
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gap = 10.dp
         val across = maxWidth - PhonePad * 2
-        val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((across - gap * 2) / 3).roundToPx() }
-        val stillWidth = (across - gap) / 2
+        val posters = columnsFor(3)
+        val episodes = columnsFor(2)
+        val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((across - gap * (posters - 1)) / posters).roundToPx() }
+        val stillWidth = (across - gap * (episodes - 1)) / episodes
         LazyVerticalGrid(
-            columns = GridCells.Fixed(6), state = grid, modifier = Modifier.fillMaxSize().testTag("library-search-results"),
+            columns = GridCells.Fixed(posters * episodes), state = grid, modifier = Modifier.fillMaxSize().testTag("library-search-results"),
             contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = LocalBarsInset.current + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (found.corrected.isNotEmpty()) item(key = "read-as", span = { GridItemSpan(maxLineSpan) }) {
                 tv.roxy.tv.ui.components.ReadAs(found.corrected, soft = RoxyColors.muted, strong = RoxyColors.onBackground)
             }
-            items(found.titles.orEmpty(), key = { it.id }, span = { GridItemSpan(2) }) {
+            items(found.titles.orEmpty(), key = { it.id }, span = { GridItemSpan(episodes) }) {
                 CaptionedPoster(it, api, posterPx = cellPx, note = whyLine(found.why[it.id]), onClick = { onOpen(it) })
             }
             if (found.episodes.isNotEmpty()) {
                 item(key = "episodes", span = { GridItemSpan(maxLineSpan) }) {
                     Text("Episodes", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
                 }
-                items(found.episodes, key = { it.id }, span = { GridItemSpan(3) }) { ThumbTile(it, api, width = stillWidth, onClick = { onOpenEpisode(it) }) }
+                items(found.episodes, key = { it.id }, span = { GridItemSpan(posters) }) { ThumbTile(it, api, width = stillWidth, onClick = { onOpenEpisode(it) }) }
             }
         }
     }
 }
 
-/** Three-column poster grid (title and "year · Series/Movie" under each) with skeleton, error and empty states. */
+/** A grid of posters, three across on a phone (title and "year · Series/Movie" under each) with skeleton, error and empty states. */
 @Composable
 private fun PosterGrid(
     items: List<Item>?, error: String?, emptyText: String, bottomInset: Dp,
@@ -527,9 +533,10 @@ private fun PosterGrid(
             // size): asked for at twice a fixed 108 dp, the phone was sent the whole original
             // for most of them, 178 KB a poster on average, where a 46 KB copy fills the cell.
             val gap = 10.dp
-            val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((maxWidth - PhonePad * 2 - gap * 2) / 3).roundToPx() }
+            val columns = columnsFor(3)
+            val cellPx = with(androidx.compose.ui.platform.LocalDensity.current) { ((maxWidth - PhonePad * 2 - gap * (columns - 1)) / columns).roundToPx() }
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
+                columns = GridCells.Fixed(columns),
                 state = state,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
@@ -606,13 +613,13 @@ private fun CaptionedPoster(item: Item, api: RoxyApi, posterPx: Int, /** Said in
     }
 }
 
-/** Skeleton for [PosterGrid]: three posters across, each with a title line and a shorter detail line. */
+/** Skeleton for [PosterGrid]: as many posters across, each with a title line and a shorter detail line. */
 @Composable
 private fun CaptionedGridSkeleton(modifier: Modifier = Modifier, rows: Int = 3) {
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = PhonePad), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         repeat(rows) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                repeat(3) {
+                repeat(columnsFor(3)) {
                     Column(modifier = Modifier.weight(1f)) {
                         Bone(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
                         Spacer(Modifier.height(8.dp))

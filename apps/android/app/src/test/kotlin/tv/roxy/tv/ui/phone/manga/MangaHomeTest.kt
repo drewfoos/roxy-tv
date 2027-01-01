@@ -29,7 +29,7 @@ class MangaHomeTest : MangaPages() {
         assertEquals(listOf("series s1", "series s1"), opened)
         compose.onNodeWithTag("manga-hero-read").performClick()
         assertEquals("the book, and not the series too", listOf("series s1", "series s1", "read v2"), opened)
-        assertTrue("where one is", reads("Page 5 of 12"))
+        assertTrue("where one is", reads("Page\u00A05\u00A0of\u00A012"))
         press("manga-continue-s2")
         assertEquals("read w1", opened.last())
     }

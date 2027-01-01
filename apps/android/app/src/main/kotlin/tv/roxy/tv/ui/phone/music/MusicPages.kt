@@ -280,7 +280,7 @@ internal fun PageMore(title: String, subtitle: String?, from: PlayedFrom, tracks
 /** A sideways row of albums under its heading. */
 @Composable
 private fun AlbumRow(title: String, albums: List<MusicAlbum>, onOpen: (MusicAlbum) -> Unit) {
-    val width = (LocalConfiguration.current.screenWidthDp.dp - PhonePad - 12.dp * 2) / 2.5f
+    val width = (tv.roxy.tv.ui.phone.rowWidth() - PhonePad - 12.dp * 2) / 2.5f
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 26.dp)) {
         RowHead(title, Icons.Outlined.Album)
         LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

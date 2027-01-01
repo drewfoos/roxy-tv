@@ -92,7 +92,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -281,12 +280,12 @@ fun PhoneDiscover(
                     items == null -> GridSkeleton(modifier = Modifier.padding(top = 8.dp))
                     items.isEmpty() -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Text("Nothing matches these filters.", color = RoxyColors.muted, textAlign = TextAlign.Center) }
                     else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3), state = gridState, modifier = Modifier.fillMaxSize(),
+                        columns = GridCells.Fixed(columnsFor(3)), state = gridState, modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(items, key = { "${it.type}:${it.tmdbId}" }) { DiscoverCard(it, modifier = Modifier.fillMaxWidth(), onClick = { onOpen(it) }) }
-                        if (state.browseLoading) item(span = { GridItemSpan(3) }) { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ShowsColors.accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp) } }
+                        if (state.browseLoading) item(span = { GridItemSpan(maxLineSpan) }) { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ShowsColors.accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp) } }
                     }
                 }
             }
@@ -297,7 +296,7 @@ fun PhoneDiscover(
                     results == null -> GridSkeleton(modifier = Modifier.padding(top = 8.dp))
                     results.isEmpty() -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Text("Nothing on TMDB for \"${state.query}\".", color = RoxyColors.muted, textAlign = TextAlign.Center) }
                     else -> LazyVerticalGrid(
-                        columns = GridCells.Fixed(3), modifier = Modifier.fillMaxSize(),
+                        columns = GridCells.Fixed(columnsFor(3)), modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = PhonePad, end = PhonePad, top = 8.dp, bottom = bottomInset + 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -398,7 +397,7 @@ private fun SearchBox(query: String, onChange: (String) -> Unit, modifier: Modif
     ) {
         Icon(Icons.Filled.Search, contentDescription = null, tint = RoxyColors.muted, modifier = Modifier.size(20.dp))
         Box(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-            if (query.isEmpty()) Text("Search shows and movies on TMDB", color = RoxyColors.muted, fontSize = 14.sp)
+            if (query.isEmpty()) Text("Search shows and movies on TMDB", color = RoxyColors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
                 value = query, onValueChange = onChange, singleLine = true,
                 textStyle = TextStyle(color = RoxyColors.onBackground, fontSize = 14.sp),
@@ -411,11 +410,10 @@ private fun SearchBox(query: String, onChange: (String) -> Unit, modifier: Modif
     }
 }
 
-/** A titled row of Discover posters, three and a half across. */
+/** A titled row of Discover posters, three and a half across on a phone. */
 @Composable
 private fun DiscoverRowView(title: String, items: List<DiscoverItem>, onOpen: (DiscoverItem) -> Unit, modifier: Modifier = Modifier) {
-    val screen = LocalConfiguration.current.screenWidthDp.dp
-    val cardWidth = (screen - PhonePad - 8.dp * 3) / 3.5f
+    val cardWidth = (rowWidth() - PhonePad - 8.dp * 3) / 3.5f
     Column(modifier = modifier.fillMaxWidth()) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, bottom = 10.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = PhonePad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -600,7 +598,8 @@ fun PhoneDiscoverDetail(
     // its faded foot. The header strip goes solid as the art fades, and the name takes it
     // over once the logo has scrolled under it.
     val density = LocalDensity.current
-    val titleFromPx = with(density) { (BannerHeight - LogoOverlap + 30.dp).toPx() }
+    val banner = bannerHeight()
+    val titleFromPx = with(density) { (banner - LogoOverlap + 30.dp).toPx() }
     val stripPx = with(density) { 70.dp.toPx() }
     val stripFromPx = titleFromPx - stripPx
     val headerAlpha by remember { derivedStateOf { if (listState.firstVisibleItemIndex > 0) 1f else ((listState.firstVisibleItemScrollOffset - stripFromPx) / stripPx).coerceIn(0f, 1f) } }

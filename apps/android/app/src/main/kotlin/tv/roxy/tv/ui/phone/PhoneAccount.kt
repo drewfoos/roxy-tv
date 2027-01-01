@@ -411,7 +411,7 @@ private fun SwitchRow(icon: ImageVector?, label: String, checked: Boolean, onCha
         Box(modifier = Modifier.width(36.dp), contentAlignment = Alignment.CenterStart) {
             if (icon != null) Icon(icon, contentDescription = null, tint = ShowsColors.accent, modifier = Modifier.size(22.dp))
         }
-        Text(label, fontSize = 16.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 16.sp, color = RoxyColors.onBackground, modifier = Modifier.weight(1f).padding(end = 8.dp))
         Switch(
             checked = checked, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedThumbColor = ShowsColors.mark, checkedTrackColor = ShowsColors.accent, uncheckedThumbColor = RoxyColors.muted, uncheckedTrackColor = ChipGrey),

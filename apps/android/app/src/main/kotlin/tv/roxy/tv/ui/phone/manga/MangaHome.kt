@@ -281,7 +281,7 @@ private fun Place(e: ContinueReading, modifier: Modifier) {
                 pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp))
                 append(e.volume.name)
                 pop()
-                append("   " + if (e.next) plural(e.volume.pages, "page") else "Page ${page + 1} of ${e.volume.pages}")
+                append("   " + if (e.next) plural(e.volume.pages, "page") else "Page ${page + 1} of ${e.volume.pages}".replace(' ', '\u00A0')) // (kept together: it is the whole of it that goes to the next line)
             },
             fontSize = 13.sp, lineHeight = 19.sp, color = Color.White.copy(alpha = 0.72f), maxLines = 2,
         )

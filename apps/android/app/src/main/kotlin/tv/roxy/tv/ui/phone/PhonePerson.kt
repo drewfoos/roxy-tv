@@ -65,6 +65,7 @@ fun PhonePerson(tmdbId: Int, fallbackName: String, onBack: () -> Unit, onOpenLib
     var error by remember { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
+    val across = columnsFor(2)
     LaunchedEffect(tmdbId, attempt) {
         runCatching { app.api.person(tmdbId) }.onSuccess { person = it; error = null }.onFailure { t -> Timber.w(t, "person"); error = tv.roxy.tv.data.friendlyError(t, "this person") }
     }
@@ -107,16 +108,16 @@ fun PhonePerson(tmdbId: Int, fallbackName: String, onBack: () -> Unit, onOpenLib
                 item(key = "credits-title") {
                     Text("Known for", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(start = PhonePad, top = 22.dp, bottom = 10.dp))
                 }
-                items(p.credits.chunked(2), key = { row -> row.joinToString("|") { "${it.type}:${it.tmdbId}" } }) { row ->
+                items(p.credits.chunked(across), key = { row -> row.joinToString("|") { "${it.type}:${it.tmdbId}" } }) { row ->
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         row.forEach { c -> DiscoverGridCard(c, modifier = Modifier.weight(1f)) { if (c.inLibrary) onOpenLibrary(c) else onOpenDiscover(c) } }
-                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                        repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             } else if (p == null && error == null) {
                 item(key = "credits-bones") {
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        repeat(2) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f), shape = RoundedCornerShape(6.dp)) }
+                        repeat(across) { Bone(Modifier.weight(1f).aspectRatio(2f / 3f), shape = RoundedCornerShape(6.dp)) }
                     }
                 }
             }
@@ -157,6 +158,6 @@ internal fun DiscoverGridCard(item: DiscoverItem, modifier: Modifier = Modifier,
 internal fun DiscoverGridRow(row: List<DiscoverItem>, onOpen: (DiscoverItem) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         row.forEach { c -> DiscoverGridCard(c, modifier = Modifier.weight(1f)) { onOpen(c) } }
-        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+        repeat(columnsFor(2) - row.size) { Spacer(Modifier.weight(1f)) }
     }
 }
