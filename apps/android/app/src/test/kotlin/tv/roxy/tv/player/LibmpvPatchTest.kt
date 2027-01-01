@@ -416,6 +416,11 @@ class LibmpvPatchTest {
             File(player, "MpvPlayer.kt").readText().contains("opt(\"demuxer-keep-tracks\", sysprop(\"debug.roxy.keeptracks\") ?: \"yes\")"))
         val kept = File("../tools/libmpv-patches/mpv/0025-demux-tracks-that-are-off-are-kept.patch").readText()
         assertTrue("only where nothing from before what is kept matters", kept.contains("+    if (!(ds->kept_gap <= pts)) {"))
+        // The file's index is asked what is missing. One that leaves later lines out looks whole from the lines read so
+        // far (p25 took twenty for enough): only a count of the lines says that it has them all.
+        assertEquals("libmpv.so looks for the count", abis, abis.filter { bytes("jni/$it/libmpv.so").has("NUMBER_OF_FRAMES") })
+        assertTrue("an index is believed when it has as many lines", kept.contains("+    return lines > 0 && !*end && lines == track->num_lines &&\n+           !track->index_lacks_lines;"))
+        assertTrue("and else the file is read again", kept.contains("+            !index_has_all_lines(track))\n+            gap += DEMUX_SUB_UNKNOWN_SECS;"))
         assertTrue("a seek leaves nothing of another place", kept.contains("+        drop_kept(ds);\n+        ds->kept_too_large = false;\n+        ds->run_gap = INFINITY;"))
         assertTrue("a quarter of what may be held ahead at most", kept.contains("+    while (in->kept_bytes > in->max_bytes / 4) {"))
         val paused = File("../tools/libmpv-patches/mpv/0023-sub-a-paused-player-asks-again-for-its-lines.patch").readText()

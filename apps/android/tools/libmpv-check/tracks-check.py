@@ -113,7 +113,7 @@ def write_lines(path, lines):
 
 def write_pgs(path, seed):
     """Blu-ray subtitles: a box at a place of its own for each line. Now and then a line goes on in a set that
-    uses the picture of the one before ("normal"), moved: that one is nothing without it."""
+    uses the picture of the one before ("normal"), moved: that one is nothing without it. Returns how many sets."""
     r = random.Random(seed)
     out = bytearray()
 
@@ -143,10 +143,12 @@ def write_pgs(path, seed):
             t, n = t + r.uniform(0.3, 6), n + 1
     with open(path, "wb") as f:
         f.write(out)
+    return n
 
 
-def make(name, subs, sound, rate="4M"):
-    """[subs]: paths. Sound n is a tone that climbs with the time, another one for each."""
+def make(name, subs, sound, rate="4M", counts=()):
+    """[subs]: paths. Sound n is a tone that climbs with the time, another one for each. [counts]: how many lines each
+    of the subtitles has, written into the file as mkvmerge does it."""
     out = os.path.join(W, name + ".mkv")
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=%d" % LEN]
     for a in range(3):
@@ -158,14 +160,17 @@ def make(name, subs, sound, rate="4M"):
     kinds = {"ass": "ass", "srt": "srt", "sup": "copy"}
     for n, p in enumerate(subs):
         cmd += ["-c:s:%d" % n, kinds[p.split(".")[-1]]]
+        if counts:
+            cmd += ["-metadata:s:s:%d" % n, "NUMBER_OF_FRAMES=%d" % counts[n]]
     # (Without -max_interleave_delta 0 ffmpeg writes lines up to a minute late when its threads are held up.)
     subprocess.run(cmd + ["-c:v", "mpeg4", "-g", "120", "-b:v", rate, "-minrate", rate, "-maxrate", rate, "-bufsize", "1M",
                           "-c:a", sound, "-max_interleave_delta", "0", out], check=True)
     return out
 
 
-def thin(name, out, lengths):
-    """A copy of the file whose index says less of its subtitles: not how long a line stays ([lengths]), or nothing."""
+def thin(name, out, lacks, counted=True):
+    """A copy of the file whose index says less of its subtitles: not how long a line stays ([lacks] is "lengths"), or
+    not that there is a line ([lacks] of its second). Not [counted]: nor does the file say how many lines a track has."""
     with open(os.path.join(W, name + ".mkv"), "rb") as f:
         d = bytearray(f.read())
 
@@ -190,13 +195,20 @@ def thin(name, out, lengths):
                 if has.get(0x83) == 17:
                     subs.add(has[0xD7])
         elif kind == 0x1C53BB6B:
-            for k1, _, a1, b1 in parts(a, b):
+            for k1, at1, a1, b1 in parts(a, b):
+                time = next((int.from_bytes(d[x:y], "big") / 1000 for k, _, x, y in parts(a1, b1) if k == 0xB3), 0) if k1 == 0xBB else 0
                 for k2, at2, a2, b2 in parts(a1, b1) if k1 == 0xBB else ():
                     has = {k: (at3, int.from_bytes(d[x:y], "big")) for k, at3, x, y in parts(a2, b2)} if k2 == 0xB7 else {}
-                    if has and has[0xF7][1] in subs and (not lengths or 0xB2 in has):
-                        d[has[0xB2][0] if lengths else at2] = 0xEC      # (what it was is empty space now)
+                    if has and has[0xF7][1] in subs and (0xB2 in has if lacks == "lengths" else lacks(time)):
+                        d[has[0xB2][0] if lacks == "lengths" else at2] = 0xEC       # (what it was is empty space now)
                         gone += 1
+                # (One with nothing left in it goes too: for an empty one the player throws the whole index away.)
+                if k1 == 0xBB and not any(k2 == 0xB7 for k2, _, _, _ in parts(a1, b1)):
+                    d[at1] = 0xEC
     assert gone > 100, gone
+    if not counted:
+        assert d.count(b"NUMBER_OF_FRAMES") == len(subs)
+        d = d.replace(b"NUMBER_OF_FRAMES", b"NOTHING_OF_KNOWN")
     with open(os.path.join(W, out + ".mkv"), "wb") as f:
         f.write(d)
 
@@ -589,8 +601,9 @@ def check_bluray(url):
 def check_index(url, files):
     line.rate = 1e8
     wrong, looks, kept = [], 0, {}
-    p = Player(KEEP)
-    for name, subs, back in files[:3]:
+    # (It reads about 45 s ahead and no further.)
+    p = Player(KEEP, "--demuxer-max-bytes=32MiB", "--demuxer-max-back-bytes=8MiB")
+    for name, subs, back in files[:7]:
         for sub in (1, 2, 3):
             lines = subs[sub - 1]
             starts = {x: a for a, _, x in lines}
@@ -599,8 +612,13 @@ def check_index(url, files):
             there = [t + 0.3 for t in range(75, LEN - 40) if any(starts[x] < t // 5 * 5 - back for x in due(lines, t + 0.3)[0])]
             for to in there[::max(len(there) // 5, 1)]:
                 p.set("pause", False)
-                p.load(url.replace("tracks0", name), sid=sub % 3 + 1, aid=1)
+                # (Not from 0: the index is read with the first skip, and the first lines are to be looked up in it. It has
+                # them all, also where it lacks those of later.)
+                p.load(url.replace("tracks0", name), sid=sub % 3 + 1, aid=1, start=1)
                 p.set("pause", True)
+                end = time.time() + 10
+                while (p.get("demuxer-cache-time") or 0) < 40 and time.time() < end:
+                    time.sleep(0.02)
                 p.seek(to)
                 since = os.path.getsize(p.log)
                 p.set("sid", sub)
@@ -610,10 +628,14 @@ def check_index(url, files):
                 looks += 1
                 kept[name] = kept.get(name, 0) + went_on
                 missing = [x for x in missing if starts[x] > (to - 11) // 5 * 5 - back]
+                if p.said("Discarding potentially broken"):
+                    raise RuntimeError("the index of %s is not used at all" % name)
                 if missing or extra:
                     wrong.append((name, sub, round(at, 2), [(x, starts[x]) for x in missing], extra, "kept" if went_on else "read again"))
     p.end()
-    result("10 a line from before what was read", not wrong and looks > 25, "%d looks, %d of them from what was kept, wrong lines: %s" % (looks, sum(kept.values()), wrong[:8] or "none"))
+    # (The whole index, with the count that says so, is the one that may be believed.)
+    result("10 a line from before what was read", not wrong and looks > 60 and kept["tracks0"], "%d looks, from what was kept: %s; wrong lines: %s"
+           % (looks, ", ".join("%s %d" % x for x in kept.items()), wrong[:8] or "none"))
 
 
 def viewer(number, secs, files, more, answers):
@@ -706,16 +728,18 @@ def main():
         paths = [os.path.join(W, "tracks%d-%d.%s" % (k, n, kind)) for n, kind in enumerate(kinds)]
         for path, lines in zip(paths, subs):
             write_lines(path, lines)
-        make("tracks%d" % k, paths, "ac3" if k else "flac")
+        make("tracks%d" % k, paths, "ac3" if k else "flac", counts=[len(x) for x in subs])
         files.append(("tracks%d" % k, subs, 9.9))
-        for lengths in (True, False):
-            name = "tracks%d-%s" % (k, "lines" if lengths else "bare")
-            thin("tracks%d" % k, name, lengths)
-            files.append((name, subs, 0.9))
+        # What its index may lack: how long each line stays; every line; the lines after the first minute;
+        # those of a stretch in the middle; the last two again, where the file has no count of its lines either.
+        # (Nothing is read from further back for a line that an index with lengths does not list: 0.0.)
+        for name, lacks, counted, back in (("lines", "lengths", True, 0.9), ("bare", lambda t: True, True, 0.9),
+                                           ("begun", lambda t: t > 60, True, 0.0), ("hole", lambda t: 90 < t < 240, True, 0.0),
+                                           ("begun2", lambda t: t > 60, False, 0.0), ("hole2", lambda t: 90 < t < 240, False, 0.0)):
+            thin("tracks%d" % k, "tracks%d-%s" % (k, name), lacks, counted)
+            files.append(("tracks%d-%s" % (k, name), subs, back))
     sups = [os.path.join(W, "bluray-%d.sup" % n) for n in range(3)]
-    for n, path in enumerate(sups):
-        write_pgs(path, 40 + n)
-    make("bluray", sups, "ac3", "1M")
+    make("bluray", sups, "ac3", "1M", counts=[write_pgs(path, 40 + n) for n, path in enumerate(sups)])
     url, subs = serve() + "tracks0.mkv", files[0][1]
     check_changes(url, subs)
     check_back(url, subs)

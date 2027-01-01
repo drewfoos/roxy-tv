@@ -723,7 +723,7 @@ diff --git a/demux/demux.h b/demux/demux.h
  bool demux_stream_eof_is_lazy(struct sh_stream *stream);
  bool demux_stream_has_packets(struct sh_stream *stream);
  void demux_set_stream_wakeup_cb(struct sh_stream *sh,
-@@ -353,10 +357,20 @@ void demux_get_reader_state(struct demuxer *demuxer, struct demux_reader_state *
+@@ -353,10 +357,21 @@ void demux_get_reader_state(struct demuxer *demuxer, struct demux_reader_state *
  
  void demux_block_reading(struct demuxer *demuxer, bool block);
  void demux_limit_ahead(struct demuxer *demuxer, double secs);
@@ -738,8 +738,9 @@ diff --git a/demux/demux.h b/demux/demux.h
 +#define DEMUX_SUB_REF_SECS 10.0
 +
 +// How long a subtitle line is taken to stay when nothing says so: longer than
-+// a refresh seek goes back (the above, a keyframe interval, and the preroll).
-+#define DEMUX_SUB_UNKNOWN_SECS 35.0
++// a refresh seek goes back (the above and the preroll, each up to a keyframe
++// interval more; those of 10 s are common).
++#define DEMUX_SUB_UNKNOWN_SECS 45.0
 +
  void demuxer_select_track(struct demuxer *demuxer, struct sh_stream *stream,
                            double ref_pts, bool selected);
@@ -753,7 +754,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  
 +    // For tell_gaps().
 +    double gap;
-+    bool has_index;             // the file's index has entries of it
++    int64_t num_lines;          // entries of it in the file's index
 +    int lines_checked;          // see check_line_in_index()
 +    bool index_lacks_lines;
 +
@@ -777,13 +778,25 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  
      if (demuxer->params)
          mkv_d->probably_webm_dash_init = demuxer->params->init_fragment.len > 0;
-@@ -3132,6 +3141,30 @@ exit:
+@@ -3132,6 +3141,42 @@ exit:
      return res;
  }
  
-+// Whether the index can be believed when it has no line of a subtitle track at
-+// some time (tell_gaps()): it has either every line of a track or none, as far as
-+// known. The first lines read are looked up in it.
++// Whether the index has every line of a subtitle track, so that it can be believed
++// when it has none at some time (tell_gaps()). Lines that were read cannot show
++// this, as the index may lack others where nothing was read yet: the file must say
++// how many lines there are (mkvmerge writes that).
++static bool index_has_all_lines(mkv_track_t *track)
++{
++    char *count = mp_tags_get_str(track->stream->tags, "NUMBER_OF_FRAMES");
++    char *end = NULL;
++    long long lines = count ? strtoll(count, &end, 10) : 0;
++    return lines > 0 && !*end && lines == track->num_lines &&
++           !track->index_lacks_lines;
++}
++
++// As many entries as lines, but are they those of the lines? (A count may be left
++// from another file.) The first lines read are looked up.
 +static void check_line_in_index(demuxer_t *demuxer, mkv_track_t *track, int64_t tc)
 +{
 +    mkv_demuxer_t *mkv_d = demuxer->priv;
@@ -808,7 +821,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
  {
      mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
-@@ -3149,9 +3182,16 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+@@ -3149,9 +3194,16 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
                                      ? mp_dovi_split_el_stream(track->dovi_split)
                                      : NULL;
      bool need_for_split = split_el && demux_stream_is_selected(split_el);
@@ -826,7 +839,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
      current_pts = tc / 1e9 - track->codec_delay;
  
      if (track->require_keyframes && !keyframe) {
-@@ -3164,7 +3204,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+@@ -3164,7 +3216,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
      }
  
      if (track->type == MATROSKA_TRACK_AUDIO) {
@@ -835,7 +848,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
              use_this_block &= keyframe;
      } else if (track->type == MATROSKA_TRACK_SUBTITLE) {
          if (!use_this_block && mkv_d->subtitle_preroll) {
-@@ -3172,7 +3212,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+@@ -3172,7 +3224,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
              if (!block_info->duration)
                  end_time = INT64_MAX;
              use_this_block = end_time > mkv_d->skip_to_timecode;
@@ -844,7 +857,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
                  if (mkv_d->subtitle_preroll) {
                      mkv_d->subtitle_preroll--;
                      if (!mkv_d->subtitle_preroll)
-@@ -3243,7 +3283,8 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+@@ -3243,7 +3295,8 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
                  if (padding > 0 && i == block_info->num_laces - 1)
                      end = padding;
                  demux_packet_set_padding(dp, start, end);
@@ -854,7 +867,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
              }
              if (block_info->additions) {
                  for (int n = 0; n < block_info->additions->n_block_more; n++) {
-@@ -3264,7 +3305,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
+@@ -3264,7 +3317,7 @@ static int handle_block(demuxer_t *demuxer, struct block_info *block_info)
              mkv_d->v_skip_to_keyframe = 0;
              mkv_d->skip_to_timecode = INT64_MIN;
              mkv_d->subtitle_preroll = 0;
@@ -863,7 +876,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
              mkv_d->a_skip_to_keyframe = 0;
          }
  
-@@ -3617,6 +3658,93 @@ static struct mkv_index *seek_with_cues(struct demuxer *demuxer, int seek_id,
+@@ -3617,6 +3670,93 @@ static struct mkv_index *seek_with_cues(struct demuxer *demuxer, int seek_id,
      return index;
  }
  
@@ -909,7 +922,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
 +
 +    for (int i = 0; i < mkv_d->num_tracks; i++) {
 +        mkv_track_t *track = mkv_d->tracks[i];
-+        track->has_index = false;
++        track->num_lines = 0;
 +        track->gap = from == INT64_MIN ? INFINITY : from / 1e9;
 +        // (The sound of a time may be a little before its picture.)
 +        if (read_from > mkv_d->first_cluster)
@@ -932,7 +945,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
 +                if (!track)
 +                    continue;
 +            }
-+            track->has_index = true;
++            track->num_lines++;
 +            if (index->filepos >= read_from || index->filepos < reach)
 +                continue;
 +            double start = index->timecode * mkv_d->tc_scale / 1e9;
@@ -948,7 +961,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
 +            continue;
 +        double gap = track->gap;
 +        if (track->type == MATROSKA_TRACK_SUBTITLE && isfinite(gap) &&
-+            (!track->has_index || track->index_lacks_lines))
++            !index_has_all_lines(track))
 +            gap += DEMUX_SUB_UNKNOWN_SECS;
 +        demux_set_stream_gap(demuxer, track->stream, gap);
 +    }
@@ -957,7 +970,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
  {
      mkv_demuxer_t *mkv_d = demuxer->priv;
-@@ -3703,6 +3831,7 @@ static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
+@@ -3703,6 +3843,7 @@ static void demux_mkv_seek(demuxer_t *demuxer, double seek_pts, int flags)
      mkv_d->v_skip_to_keyframe = st_active[STREAM_VIDEO];
      mkv_d->a_skip_to_keyframe = st_active[STREAM_AUDIO];
      mkv_d->a_skip_preroll = mkv_d->a_skip_to_keyframe;
