@@ -104,9 +104,9 @@ private fun Note(words: String, modifier: Modifier = Modifier) {
 }
 
 /** Suggested songs as rows of a list, each with its own Get. [numbers]: 1, 2, 3 down the list. */
-internal fun LazyListScope.discoverSongs(cards: List<DiscoverCard>, gets: Gets.Now, canGet: Boolean, key: String, numbers: Boolean = false) {
-    items(cards.size, key = { key + ":" + cards[it].name + ":" + it }, contentType = { "suggestion" }) { i ->
-        DiscoverSongRow(cards[i], gets.of(cards[i]), canGet, Modifier.songRow(), lead = if (numbers) (i + 1).toString() else null)
+internal fun LazyListScope.discoverSongs(/** How many lie beside each other ([songsAcross]). */ across: Int, cards: List<DiscoverCard>, gets: Gets.Now, canGet: Boolean, key: String, numbers: Boolean = false) {
+    songLines(cards.size, across, key = { key + ":" + cards[it].name + ":" + it }, contentType = "suggestion") { i, row ->
+        DiscoverSongRow(cards[i], gets.of(cards[i]), canGet, row, lead = if (numbers) (i + 1).toString() else null)
     }
 }
 
@@ -148,6 +148,7 @@ internal fun MusicDiscoverBody(
         // The row the page shows alone (a chip pressed, or the row whose arrow led here); null: all of them.
         var only by rememberSaveable { mutableStateOf(row) }
         val shown = rows.filter { only == null || rows.none { r -> r.key == only } || it.key == only }
+        val across = songsAcross()
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-discover"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("Discover", "Songs you do not have yet", Icons.Outlined.Explore) }
             sourceWords(d.source)?.let { words -> item(key = "problem") { Note(words) } }
@@ -156,7 +157,7 @@ internal fun MusicDiscoverBody(
                     RowHead("Being fetched", Icons.Outlined.Schedule, count = open.size)
                     (gets.limits ?: d.limits)?.let { Text(limitsWords(it), fontSize = MusicType.small, color = look.soft, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp).testTag("discover-limits")) }
                 }
-                items(open.size, key = { "get:" + open[it].id }, contentType = { "get" }) { GetRow(open[it], nowMs = nowMs) }
+                lines(open.size, across, 0.dp, key = { "get:" + open[it].id }, contentType = "get") { i, row -> GetRow(open[i], row, nowMs = nowMs) }
                 item(key = "gets-foot") { androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp)) }
             }
             if (rows.size > 1) item(key = "chips") {
@@ -168,7 +169,7 @@ internal fun MusicDiscoverBody(
                 val songs = r.items.filter { it.kind == "song" }
                 val places = r.items.filter { it.kind != "song" }
                 item(key = "head:" + r.key) { RowHead(r.title, discoverRowIcon(r.key), count = r.items.size, modifier = Modifier.padding(top = 4.dp)) }
-                discoverSongs(songs, gets, d.source.canGet, key = r.key)
+                discoverSongs(across, songs, gets, d.source.canGet, key = r.key)
                 if (places.isNotEmpty()) item(key = "cards:" + r.key) { DiscoverCards(places, gets, d.source.canGet, Modifier.padding(bottom = 16.dp)) }
                 else item(key = "foot:" + r.key) { androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp)) }
             }
@@ -176,7 +177,7 @@ internal fun MusicDiscoverBody(
                 // The server is still making the rows: said, with the rows' places under it. Else there is nothing to suggest, and why.
                 if (d.making) Column(modifier = Modifier.testTag("discover-making")) {
                     Note("Looking for songs you do not have yet…")
-                    repeat(4) { Bone(Modifier.fillMaxWidth().padding(bottom = SongRowGap).height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
+                    SongsWaiting(4)
                 } else Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp).testTag("discover-none")) {
                     Text("Nothing to suggest yet", fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                     Text(
@@ -194,7 +195,7 @@ internal fun MusicDiscoverBody(
 private fun DiscoverSkeleton() {
     Column(modifier = Modifier.fillMaxSize().testTag("music-page-loading")) {
         Bone(Modifier.padding(start = PhonePad, bottom = 22.dp).fillMaxWidth(0.5f).height(54.dp), shape = MusicShape.cover)
-        repeat(6) { Bone(Modifier.fillMaxWidth().padding(bottom = SongRowGap).height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
+        SongsWaiting(6)
     }
 }
 
@@ -240,11 +241,12 @@ internal fun MusicDiscoverArtistBody(state: Read<DiscoverArtistPage>, gets: Gets
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton(round = true) }) { d ->
         val a = d.artist
         val similar = shown(d.similar)
+        val across = songsAcross()
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-discover-artist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageHead(a.art, a.title, null, facts = if (a.inLibrary) "Some of their songs are in your library" else "Not in your library", round = true, suggested = true) }
             if (d.songs.isNotEmpty()) {
                 item(key = "songs-head") { RowHead("Top songs", Icons.Outlined.MusicNote, count = d.songs.size) }
-                discoverSongs(d.songs, gets, d.canGet, key = "top", numbers = true)
+                discoverSongs(across, d.songs, gets, d.canGet, key = "top", numbers = true)
                 item(key = "songs-foot") { androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp)) }
             }
             if (d.singles.isNotEmpty()) item(key = "singles") {
@@ -291,12 +293,13 @@ internal fun MusicDiscoverAlbumBody(state: Read<DiscoverAlbumPage>, gets: Gets.N
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }, banner = !tv.roxy.tv.ui.phone.titleWide()) { d ->
         val al = d.album
         val artist = al.artists.firstOrNull { !it.ref.isNullOrEmpty() }?.ref
+        val across = songsAcross()
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-discover-album"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 PageHead(al.art, al.title, al.credit, facts = discoverAlbumFacts(d), suggested = true, onSecond = if (artist != null && hands != null) ({ hands.go.artist(artist) }) else null)
             }
             if (d.canGet && d.songs.any { it.track == null }) item(key = "note") { Note("Songs are fetched one at a time: each has its own Get.") }
-            discoverSongs(d.songs, gets, d.canGet, key = "album", numbers = true)
+            discoverSongs(across, d.songs, gets, d.canGet, key = "album", numbers = true)
         }
     }
 }
@@ -319,9 +322,10 @@ internal fun MusicDiscoverLikeBody(state: Read<DiscoverSimilar>, gets: Gets.Now,
     val look = LocalMusicLook.current
     ReadPage(state, onBack, onRetry, skeleton = { DiscoverSkeleton() }) { d ->
         val items = shown(d.items)
+        val across = songsAcross()
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-discover-like"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("More like " + d.song.title, if (items.isEmpty()) null else plural(items.size, "song"), Icons.Outlined.AutoAwesome) }
-            discoverSongs(items, gets, d.canGet, key = "like")
+            discoverSongs(across, items, gets, d.canGet, key = "like")
             if (items.isEmpty()) item(key = "none") {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp).testTag("discover-none")) {
                     Text("Nothing more like it that you do not have", fontSize = 19.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = look.text, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

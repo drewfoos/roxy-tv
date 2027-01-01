@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -81,9 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.History
 import tv.roxy.tv.ui.readsAlbum
-import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
-import tv.roxy.tv.ui.phone.TabHeader
 
 /** What the search page shows under its field. */
 sealed interface Found {
@@ -341,9 +338,7 @@ internal fun MusicSearchBody(
             else when (found) {
                 Found.Nothing -> if (recent.isEmpty) Hint("Search your music", "A name half typed or spelled wrong is found too.")
                 else RecentPanel(recent, bottomInset, onType, onSearchWords, onHoldWords, onOpenRecent, onHoldRecent, onClearRecent)
-                Found.Searching -> Column(modifier = Modifier.fillMaxSize().testTag("music-search-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
-                    repeat(6) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
-                }
+                Found.Searching -> SongsWaiting(6, Modifier.fillMaxSize().testTag("music-search-loading"))
                 is Found.Failed -> MusicLoadError(found.message, onRetry = onAgain)
                 is Found.Results -> {
                     val r = found.found
@@ -372,7 +367,8 @@ internal fun MusicSearchBody(
                             }
                         }
                         tv.roxy.tv.ui.components.ReadAs(r.corrected, soft = look.soft, strong = look.text, modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 8.dp), fontSize = MusicType.medium)
-                        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+                        val across = songsAcross()
+                        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-search-results"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
                             if (r.albums.isNotEmpty() && showsKind(only, "albums")) item(key = "albums") {
                                 RowHead("Albums", Icons.Outlined.Album, count = r.albums.size)
                                 LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 16.dp)) {
@@ -387,14 +383,14 @@ internal fun MusicSearchBody(
                             }
                             if (tracks.isNotEmpty() && showsKind(only, "songs")) {
                                 item(key = "songs-head") { RowHead("Songs", Icons.Outlined.MusicNote, count = tracks.size) }
-                                songs(tracks, null, marked, pressed = onPlayed)
+                                songs(across, tracks, null, marked, pressed = onPlayed)
                             }
                             // Under the library's own: what the music source has for the words that the library lacks. Songs
                             // each with their own Get; albums and artists lead to their pages at the source.
                             if (more != null && showsKind(only, BEYOND_KIND)) {
                                 item(key = "beyond-head") { RowHead("Not in your library", Icons.Outlined.Explore, modifier = Modifier.padding(top = if (none) 0.dp else 14.dp).testTag("found-beyond-head"), count = more.size) }
                                 // (Whether the source fetches comes with what it found: a source that only suggests shows no Get.)
-                                discoverSongs(more.songs, gets, more.canGet, key = "beyond")
+                                discoverSongs(across, more.songs, gets, more.canGet, key = "beyond")
                                 if (more.albums.isNotEmpty()) item(key = "beyond-albums") { DiscoverCards(more.albums, gets, more.canGet, modifier = Modifier.padding(top = 12.dp), tag = "found-beyond-albums") }
                                 if (more.artists.isNotEmpty()) item(key = "beyond-artists") { DiscoverCards(more.artists, gets, more.canGet, modifier = Modifier.padding(top = 12.dp), tag = "found-beyond-artists") }
                             }

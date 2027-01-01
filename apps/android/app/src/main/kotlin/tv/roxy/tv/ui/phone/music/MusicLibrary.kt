@@ -9,14 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,20 +50,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import tv.roxy.tv.RoxyApp
-import tv.roxy.tv.api.AlbumsQuery
-import tv.roxy.tv.api.ArtistsQuery
 import tv.roxy.tv.api.MusicAlbum
 import tv.roxy.tv.api.MusicApi
 import tv.roxy.tv.api.MusicArtist
 import tv.roxy.tv.api.MusicGenre
 import tv.roxy.tv.api.MusicTrack
-import tv.roxy.tv.api.TracksQuery
 import tv.roxy.tv.ui.readsAlbum
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Across
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
-import tv.roxy.tv.ui.phone.TabHeader
 
 /**
  * What a list is sorted by and which way it runs. [dir] null is the sort's own way (names
@@ -344,12 +338,11 @@ private fun SongsList(reader: ListReader<MusicTrack>, bottomInset: Dp) {
     ) { songs ->
         // The whole library in the order shown is the queue a press starts; it is not one thing that plays.
         val marked = rememberMarked(songs, null)
-        val state = androidx.compose.foundation.lazy.rememberLazyListState()
-        CoversAhead(songs, songs.size, reach = SONGS_ON_SCREEN, shows = { state.onScreen }) { i -> songCovers(songs, i) }
+        val across = songsAcross()
+        val state = rememberSongList(across) { id -> songs.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+        CoversAhead(songs, songs.size, reach = SONGS_ON_SCREEN * across, shows = { state.onScreen?.let { songsOn(it, across) } }) { i -> songCovers(songs, i) }
         LazyColumn(state = state, modifier = Modifier.fillMaxSize().testTag("library-songs"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
-            itemsIndexed(songs, key = { _, t -> t.id }, contentType = { _, _ -> "song" }) { i, _ ->
-                SongRow(songs, i, marked, null, modifier = Modifier.songRow())
-            }
+            songLines(songs.size, across, key = { songs[it].id }) { i, row -> SongRow(songs, i, marked, null, modifier = row) }
         }
     }
 }
@@ -404,16 +397,17 @@ private fun ArtistsGrid(reader: ListReader<MusicArtist>, bottomInset: Dp, onOpen
 @Composable
 private fun GenresList(reader: ListReader<MusicGenre>, bottomInset: Dp, onOpen: (MusicGenre) -> Unit) {
     ListFrame(reader, emptyList(), "genre", "No genres yet", "Genres come from the songs' own tags. None of the songs here names one.", skeleton = { CardListSkeleton() }) { genres ->
+        val across = songsAcross()
         LazyColumn(modifier = Modifier.fillMaxSize().testTag("library-genres"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(genres, key = { it.name }, contentType = { "genre" }) { g -> GenreCard(g, onClick = { onOpen(g) }) }
+            lines(genres.size, across, 8.dp, key = { genres[it].name }, contentType = "genre") { i, card -> GenreCard(genres[i], card, onClick = { onOpen(genres[i]) }) }
         }
     }
 }
 
 @Composable
-private fun GenreCard(g: MusicGenre, onClick: () -> Unit) {
+private fun GenreCard(g: MusicGenre, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val look = LocalMusicLook.current
-    Row(modifier = Modifier.fillMaxWidth().tile(onClick).cardShape(look).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().tile(onClick).cardShape(look).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text(g.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(plural(g.trackCount, "song") + (if (g.albumCount > 0) "  ·  " + plural(g.albumCount, "album") else ""), fontSize = 12.sp, color = look.soft, modifier = Modifier.padding(start = 12.dp))
     }
@@ -422,9 +416,7 @@ private fun GenreCard(g: MusicGenre, onClick: () -> Unit) {
 /** A list of cards before it is read. */
 @Composable
 private fun CardListSkeleton() {
-    Column(modifier = Modifier.fillMaxSize().testTag("library-loading"), verticalArrangement = Arrangement.spacedBy(SongRowGap)) {
-        repeat(9) { Bone(Modifier.fillMaxWidth().height(SongRowHeight), shape = androidx.compose.ui.graphics.RectangleShape) }
-    }
+    SongsWaiting(9, Modifier.fillMaxSize().testTag("library-loading"))
 }
 
 /** A grid of covers before it is read. */

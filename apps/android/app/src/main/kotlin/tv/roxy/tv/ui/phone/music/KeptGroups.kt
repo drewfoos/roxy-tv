@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.LibraryAddCheck
 import androidx.compose.material.icons.outlined.PhonelinkErase
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -347,17 +346,20 @@ fun ListKeepButton(ref: GroupRef, songs: Int, read: (suspend () -> List<MusicTra
  * The groups on the page of what is on the phone: each with its picture, its name and how
  * it stands (here of all, and how big), a press to its page and a way to let it go whole.
  */
-internal fun LazyListScope.keptGroups(groups: List<KeptGroup>, index: KeptIndex, onOpen: (KeptGroup) -> Unit, onLetGo: (KeptGroup) -> Unit) {
+internal fun LazyListScope.keptGroups(across: Int, groups: List<KeptGroup>, index: KeptIndex, onOpen: (KeptGroup) -> Unit, onLetGo: (KeptGroup) -> Unit) {
     if (groups.isEmpty()) return
     item(key = "groups-head") { RowHead("Albums and playlists", MusicIcons.Playlists, count = groups.size) }
-    for (g in groups) item(key = "group:" + g.key) { KeptGroupRow(g, index.progressOf(g.key), onOpen = { onOpen(g) }, onLetGo = { onLetGo(g) }) }
+    lines(groups.size, across, 0.dp, key = { "group:" + groups[it].key }, contentType = "group") { i, row ->
+        val g = groups[i]
+        KeptGroupRow(g, index.progressOf(g.key), row, onOpen = { onOpen(g) }, onLetGo = { onLetGo(g) })
+    }
     item(key = "groups-foot") { androidx.compose.foundation.layout.Spacer(Modifier.height(14.dp)) }
 }
 
 @Composable
-private fun KeptGroupRow(g: KeptGroup, p: GroupProgress, onOpen: () -> Unit, onLetGo: () -> Unit) {
+private fun KeptGroupRow(g: KeptGroup, p: GroupProgress, modifier: Modifier, onOpen: () -> Unit, onLetGo: () -> Unit) {
     val look = LocalMusicLook.current
-    Row(modifier = Modifier.fillMaxWidth().tile(onOpen).padding(start = PhonePad, end = 4.dp, top = 6.dp, bottom = 6.dp).testTag("kept-group"), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().tile(onOpen).padding(start = PhonePad, end = 4.dp, top = 6.dp, bottom = 6.dp).testTag("kept-group"), verticalAlignment = Alignment.CenterVertically) {
         if (groupKind(g.key) == GROUP_LIKED) {
             Box(modifier = Modifier.size(52.dp).clip(MusicShape.smallCover).background(look.pill), contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Favorite, contentDescription = null, tint = look.accent, modifier = Modifier.size(24.dp))

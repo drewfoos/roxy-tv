@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -155,9 +154,9 @@ private fun BatchRow(batch: tv.roxy.tv.music.BatchProgress, paused: Boolean, onP
  * no reason and nothing to press). Remove when it is kept for its own sake.
  */
 @Composable
-private fun NotKeptRow(song: KeptSong, onTryAgain: () -> Unit, onRemove: (() -> Unit)?) {
+private fun NotKeptRow(song: KeptSong, modifier: Modifier, onTryAgain: () -> Unit, onRemove: (() -> Unit)?) {
     val look = LocalMusicLook.current
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).clip(MusicShape.card).background(look.card).padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).testTag("kept-failed-row"), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp).clip(MusicShape.card).background(look.card).padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp).testTag("kept-failed-row"), verticalAlignment = Alignment.CenterVertically) {
         Cover(song.track.art, song.track.title, 46.dp, shape = MusicShape.smallCover)
         Column(modifier = Modifier.weight(1f).padding(start = 10.dp, end = 4.dp)) {
             Text(song.track.title.ifBlank { "A song" }, fontSize = MusicType.medium, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = look.mid, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -185,7 +184,8 @@ internal fun MusicKeptBody(
     val tracks = remember(index.kept.map { it.track.id }) { index.kept.map { it.track } }
     ReadPage(Read.Ready(index), onBack, onRetry = {}, skeleton = {}) { now ->
         val marked = rememberMarked(tracks, null)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-kept"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        val across = songsAcross()
+        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-kept"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") {
                 Column(modifier = Modifier.padding(start = PhonePad, end = PhonePad, bottom = 20.dp)) {
                     Text("On this phone", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = look.text)
@@ -203,13 +203,14 @@ internal fun MusicKeptBody(
                         if (failed.size > 1) WordButton("Try all again", "Try all again", "kept-again-all", onTryAll)
                     }
                 }
-                for (f in failed) item(key = "failed-" + f.track.id) {
-                    NotKeptRow(f, onTryAgain = { onTryAgain(f.track.id) }, onRemove = if (KEPT_ALONE in f.groups) ({ onRemove(f.track.id) }) else null)
+                lines(failed.size, across, 0.dp, key = { "failed-" + failed[it].track.id }, contentType = "failed") { i, row ->
+                    val f = failed[i]
+                    NotKeptRow(f, row, onTryAgain = { onTryAgain(f.track.id) }, onRemove = if (KEPT_ALONE in f.groups) ({ onRemove(f.track.id) }) else null)
                 }
             }
-            keptGroups(groups, now, onOpenGroup, onLetGoGroup)
+            keptGroups(across, groups, now, onOpenGroup, onLetGoGroup)
             if (groups.isNotEmpty() && tracks.isNotEmpty()) item(key = "songs-head") { RowHead("Songs", androidx.compose.material.icons.Icons.Outlined.MusicNote, count = tracks.size) }
-            songs(tracks, null, marked)
+            songs(across, tracks, null, marked)
             if (now.songs.isEmpty()) item(key = "none") {
                 Text(
                     "Nothing is kept on this phone yet. A song's menu, an album's and a playlist's have \"Keep on the phone\": what is kept plays with the server away too.",

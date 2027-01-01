@@ -1,7 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,17 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -66,7 +60,6 @@ import tv.roxy.tv.music.PlayedFrom
 import tv.roxy.tv.ui.components.OnServerBack
 import tv.roxy.tv.ui.phone.Bone
 import tv.roxy.tv.ui.phone.PhonePad
-import tv.roxy.tv.ui.phone.TabHeader
 
 /* The music side's Playlists tab, a playlist's page, and the liked songs. All of it is the profile's own. */
 
@@ -127,10 +120,11 @@ internal fun MusicPlaylistsBody(
             androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
             when (state) {
                 Read.Loading -> if (rememberMusicAway()) MusicAwayPage(onRetry) else Column(modifier = Modifier.fillMaxSize().padding(horizontal = PhonePad).testTag("music-page-loading"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(6) { Bone(Modifier.fillMaxWidth().height(72.dp), shape = MusicShape.card) }
+                    val across = songsAcross()
+                    repeat(6) { Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) { repeat(across) { Bone(Modifier.weight(1f).height(72.dp), shape = MusicShape.card) } } }
                 }
                 is Read.Failed -> MusicLoadError(state.message, onRetry = onRetry)
-                is Read.Ready -> LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                is Read.Ready -> { val across = songsAcross(); LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlists"), contentPadding = PaddingValues(start = PhonePad, end = PhonePad, bottom = bottomInset + 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // As the reference's tab begins: a bar that says how many lists there are, with the way to a new one at
                     // its end; then the lists that are always there, two across, each with a picture in a colour of its
                     // own and how many songs it holds at its end.
@@ -176,8 +170,9 @@ internal fun MusicPlaylistsBody(
                             }
                         }
                     }
-                    items(state.value.playlists, key = { it.id }) { p ->
-                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }, keep = {
+                    lines(state.value.playlists.size, across, 18.dp, key = { state.value.playlists[it].id }, contentType = "playlist") { i, row ->
+                        val p = state.value.playlists[i]
+                        ListCard(p.name, listOf(plural(p.trackCount, "song"), longDuration(p.durationMs)).joinToString("  ·  "), onClick = { onOpenPlaylist(p) }, modifier = row, keep = {
                             ListKeepButton(GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, p.id), p.name, p.art), p.trackCount, read = readList?.takeIf { !onPhone }?.let { r -> { r(p) } }, modifier = Modifier.offset(x = 11.dp))
                         }) { Collage(p.art, p.name, it, shape = MusicShape.smallCover) }
                     }
@@ -187,7 +182,7 @@ internal fun MusicPlaylistsBody(
                             fontSize = 14.sp, lineHeight = 20.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 36.dp),
                         )
                     }
-                }
+                } }
             }
         }
     }
@@ -312,6 +307,7 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
         var takenOut by remember(d) { mutableStateOf(setOf<Long>()) }
         val tracks = remember(d, takenOut) { d.tracks.filter { it.entryId == null || it.entryId !in takenOut } }
         val marked = rememberMarked(tracks, from)
+        val across = songsAcross()
         val keep = remember(d.playlist.id, d.playlist.name, d.playlist.art) { GroupRef(tv.roxy.tv.music.groupKey(tv.roxy.tv.music.GROUP_PLAYLIST, d.playlist.id), d.playlist.name, d.playlist.art) }
         val kept = rememberKept(keep.key)
         // A playlist's own things to do (Rename, Delete) are at the end of its page's menu, not a row of their own (the owner,
@@ -325,12 +321,12 @@ internal fun MusicPlaylistBody(state: Read<PlaylistDetail>, bottomInset: Dp, onB
                 MoreButton("More for " + d.playlist.name, size = 46.dp, tag = "page-more") { menus.sheet.show(SheetAsk(d.playlist.name, null, own)) }
             }
         }
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-playlist"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead(d.playlist.name, holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }, buttons = buttons) { Collage(d.playlist.art, d.playlist.name, it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             if (!wide) item(key = "play") { buttons() }
             songs(
-                tracks, from, marked,
+                across, tracks, from, marked,
                 extra = { _, t -> t.entryId?.takeIf { !onPhone }?.let { id -> menus?.takeOut(d.playlist.id, id, removed = { takenOut = takenOut + id }, back = { takenOut = takenOut - id }, changed = onRetry) }?.let(::listOf) ?: emptyList() },
                 lead = { i, _ -> (i + 1).toString() },
             )
@@ -372,15 +368,16 @@ internal fun MusicLikedBody(state: Read<List<MusicTrack>>, bottomInset: Dp, onBa
     val likedKey = LocalMenus.current?.keep?.groups?.likedKey()
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { tracks ->
         val marked = rememberMarked(tracks, null)
+        val across = songsAcross()
         val keep = remember(likedKey) { likedKey?.let { GroupRef(it, "Liked songs") } }
         val kept = keep?.let { rememberKept(it.key) }
         val wide = tv.roxy.tv.ui.phone.titleWide()
         val buttons = @Composable { PlayButtons(tracks, null, keep = keep.takeIf { !onPhone }, inHead = wide) }
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-liked"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { ListHead("Liked songs", holds(tracks), arts = tracks.mapNotNull { it.art }.distinct(), kept = kept?.let { (on, p) -> keptLine(on, p) }, buttons = buttons) { LikedCover(it, shape = androidx.compose.foundation.shape.RoundedCornerShape(15.dp)) } }
             if (onPhone) item(key = "away") { AwayNote(Modifier.padding(bottom = 6.dp)) }
             if (!wide) item(key = "play") { buttons() }
-            songs(tracks, null, marked)
+            songs(across, tracks, null, marked)
             if (tracks.isEmpty()) item(key = "none") {
                 Text("Songs you give a heart show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }

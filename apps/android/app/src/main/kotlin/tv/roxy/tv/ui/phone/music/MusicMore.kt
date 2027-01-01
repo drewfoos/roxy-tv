@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -34,7 +33,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -129,11 +127,12 @@ internal fun MusicSongsBody(what: String, state: Read<List<MusicTrack>>, bottomI
     val look = LocalMusicLook.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { tracks ->
         val marked = rememberMarked(tracks, null)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-songs-$what"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        val across = songsAcross()
+        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-songs-$what"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName(songsPageName(what), plural(tracks.size, "song"), if (what == "added") Icons.Outlined.LibraryAdd else Icons.AutoMirrored.Outlined.TrendingUp) }
             item(key = "play") { PlayButtons(tracks, null) }
             // The most played say how often, in their cover's corner.
-            songs(tracks, null, marked, lead = { _, t -> if (what == "added") null else t.playCount.takeIf { it > 0 }?.let { "$it×" } })
+            songs(across, tracks, null, marked, lead = { _, t -> if (what == "added") null else t.playCount.takeIf { it > 0 }?.let { "$it×" } })
             if (tracks.isEmpty()) item(key = "none") {
                 Text(if (what == "added") "Songs show up here as they come in." else "Songs you listen to show up here.", fontSize = 14.sp, color = look.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(32.dp))
             }
@@ -199,16 +198,24 @@ internal fun MusicHistoryBody(state: Read<List<MusicPlay>>, bottomInset: Dp, onB
         // What a press plays: the listens as a list, from the one pressed (a song heard twice is in it twice, as it was heard).
         val tracks = remember(plays) { plays.map { it.track } }
         val rows = remember(plays, nowMs) { historyRows(plays, nowMs) }
+        val across = songsAcross()
+        // Where its days begin among the listens: each begins a line of its own.
+        val days = remember(rows) { rows.indices.filter { rows[it] is HistoryRow.Day } }
+        val starts = remember(rows) { days.map { (rows[it + 1] as HistoryRow.Listen).place } }
         val marked = rememberMarked(tracks, null)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-history"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        LazyColumn(state = rememberSongList(across, starts), modifier = Modifier.fillMaxSize().testTag("music-history"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("History", if (plays.size >= HISTORY_LISTENS) "The last " + plural(plays.size, "listen") else plural(plays.size, "listen"), Icons.Outlined.History) }
-            items(rows.size, key = { "h$it" }, contentType = { if (rows[it] is HistoryRow.Day) "day" else "song" }) { n ->
-                when (val row = rows[n]) {
-                    is HistoryRow.Day -> Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 12.dp, bottom = 8.dp).testTag("history-day"), verticalAlignment = Alignment.CenterVertically) {
-                        Text(row.name, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text)
-                        Text("  •  " + row.listens, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.soft)
+            days.forEachIndexed { k, at ->
+                item(key = "h$at", contentType = "day") {
+                    val day = rows[at] as HistoryRow.Day
+                    Row(modifier = Modifier.fillMaxWidth().padding(start = PhonePad, end = PhonePad, top = 12.dp, bottom = 8.dp).testTag("history-day"), verticalAlignment = Alignment.CenterVertically) {
+                        Text(day.name, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text)
+                        Text("  •  " + day.listens, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.soft)
                     }
-                    is HistoryRow.Listen -> SongRow(tracks, row.place, marked, null, row.time, Modifier.songRow())
+                }
+                songLines((days.getOrNull(k + 1) ?: rows.size) - at - 1, across, key = { SONG_KEY + (starts[k] + it) }) { i, row ->
+                    val listen = rows[at + 1 + i] as HistoryRow.Listen
+                    SongRow(tracks, listen.place, marked, null, listen.time, row)
                 }
             }
             if (plays.isEmpty()) item(key = "none") {
@@ -269,7 +276,8 @@ internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () 
     val go = LocalMusicGoTo.current
     ReadPage(state, onBack, onRetry, skeleton = { PageSkeleton() }) { d ->
         val marked = rememberMarked(d.most, null)
-        LazyColumn(modifier = Modifier.fillMaxSize().testTag("music-stats"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
+        val across = songsAcross()
+        LazyColumn(state = rememberSongList(across), modifier = Modifier.fillMaxSize().testTag("music-stats"), contentPadding = PaddingValues(bottom = bottomInset + 20.dp)) {
             item(key = "head") { PageName("Stats", "Your music in figures", MusicIcons.Chart) }
             items(statFigures(d, kept).chunked(2), key = { it.first().first }) { pair ->
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = PhonePad).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -281,7 +289,7 @@ internal fun MusicStatsBody(state: Read<StatsData>, bottomInset: Dp, onBack: () 
             if (go != null) item(key = "wrapped") { WrappedCard(WrappedSeason.yearOf(LocalTheme.current.now.toLocalDate()), modifier = Modifier.padding(top = 16.dp, bottom = 10.dp)) { go(MusicPlace.Wrapped) } }
             if (d.most.isNotEmpty()) {
                 item(key = "most-head") { RowHead("Most played", Icons.AutoMirrored.Outlined.TrendingUp, modifier = Modifier.padding(top = 14.dp)) }
-                songs(d.most, null, marked, lead = { _, t -> t.playCount.takeIf { it > 0 }?.let { "$it×" } })
+                songs(across, d.most, null, marked, lead = { _, t -> t.playCount.takeIf { it > 0 }?.let { "$it×" } })
             }
         }
     }

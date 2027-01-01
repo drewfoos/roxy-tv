@@ -576,6 +576,52 @@ class MusicShots {
         shot(name)
     }
 
+    // ---- a tablet, beside its rail: songs lie beside each other there (ui/phone/music/SongLines.kt)
+
+    private fun tabletShot(name: String, tab: Tab = Tab.MusicLibrary, page: @androidx.compose.runtime.Composable () -> Unit) = withCovers { settle ->
+        compose.mainClock.autoAdvance = false
+        val hands = discoverHands()
+        compose.setContent {
+            PhoneTheme {
+                CompositionLocalProvider(
+                    LocalSideSwitch provides SideSwitch(Side.Music, listOf(Side.Video, Side.Music)) {}, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides warm,
+                    tv.roxy.tv.ui.phone.music.LocalHearts provides tv.roxy.tv.music.Hearts(kotlinx.coroutines.MainScope()) { _, _, _ -> },
+                    tv.roxy.tv.ui.phone.music.LocalNowPlaying provides tv.roxy.tv.music.NowPlaying(track = manySongs[1], playing = true, index = 1, count = manySongs.size, from = tv.roxy.tv.music.PlayedFrom.album("al1")),
+                    tv.roxy.tv.ui.phone.music.LocalDiscover provides hands, tv.roxy.tv.ui.phone.music.LocalKeptIds provides setOf("t1", "t5"),
+                    tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides { _: tv.roxy.tv.ui.phone.music.MusicPlace -> }, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides {},
+                ) {
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        MusicColors { tv.roxy.tv.ui.phone.TabRail(Side.Music, tab, covered = false, profileName = "Sam", avatarUrl = null, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current, onSelect = {}) }
+                        tv.roxy.tv.ui.phone.BesideRail { page() }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(900)
+        settle()
+        shot(name)
+    }
+
+    private val manySongs = (1..40).map { i ->
+        track(i, listOf("Blue Hour", "Glasshouse", "A Song With A Title That Runs To A Second Line", "Lanterns", "1985", "Northern Line", "Quiet Hours")[i % 7], listOf("Mara Voss", "Kite", "Low Tide", "The Long Named Collective")[i % 4])
+            .copy(art = "cover${i % 9}", album = listOf("Tidelands", "Paper Boats")[i % 2], year = 2021, favorite = i % 3 == 0, disc = if (i <= 10) 1 else 2, track = if (i <= 10) i else i - 10, playCount = 60 - i)
+    }
+    private val tidelands = album(1, "Tidelands", "Mara Voss").copy(year = 2021, artistId = "ar1", art = "cover1")
+    private fun songsPage(name: String) = tabletShot(name) { tv.roxy.tv.ui.phone.music.MusicLibraryBody(tv.roxy.tv.ui.phone.music.LibrarySection.Songs, manySongs, emptyList(), emptyList(), emptyList()) }
+    private fun albumOf(name: String) = tabletShot(name) { tv.roxy.tv.ui.phone.music.MusicAlbumBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.api.AlbumDetail(tidelands, manySongs.take(17))), bottomInset = 0.dp) }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun songsOnATablet() = songsPage("tablet-songs")
+    @Test @Config(qualifiers = "w800dp-h1280dp-port-hdpi") fun songsOnATabletUpright() = songsPage("tablet-songs-up")
+    @Test @Config(qualifiers = "w707dp-h823dp-port-hdpi") fun songsOnAFold() = songsPage("fold-songs")
+    @Test @Config(qualifiers = "w384dp-h832dp-port-xxhdpi") fun songsOnAPhone() = songsPage("phone-songs")
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun anAlbumOnATablet() = albumOf("tablet-album")
+    @Test @Config(qualifiers = "w800dp-h1280dp-port-hdpi") fun anAlbumOnATabletUpright() = albumOf("tablet-album-up")
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun playlistsOnATablet() = tabletShot("tablet-playlists", Tab.MusicPlaylists) {
+        val lists = listOf("Late drives", "Sunday", "2020 vibes", "A Playlist With A Name That Runs Far Past Its Card", "Rain").mapIndexed { i, n -> MusicPlaylist(id = "p$i", name = n, trackCount = 24 + i, durationMs = 5_400_000, art = listOf("cover1", "cover2", "cover3", "cover4").map { it + i }) }
+        tv.roxy.tv.ui.phone.music.MusicPlaylistsBody(tv.roxy.tv.ui.phone.music.Read.Ready(tv.roxy.tv.ui.phone.music.PlaylistsData(liked = 12, playlists = lists, played = 205)), bottomInset = 0.dp)
+    }
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun discoverOnATablet() = tabletShot("tablet-discover", Tab.MusicHome) { tv.roxy.tv.ui.phone.music.MusicDiscoverBody(discoverPageOf(), getsNow, bottomInset = 0.dp, nowMs = shotNow) }
+
     /** Home with Discover's rows under what the library took in: a card in each state of its get. */
     @Test @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun discoverOnHome() = discoverShot("music-discover-home") {
