@@ -415,7 +415,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { api.http }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { api.http }, cacheStrategy = { tv.roxy.tv.ui.PicturesKept }))
                 // An image is the same image at each of the server's addresses: one copy on disk.
                 add(coil3.intercept.Interceptor { chain -> picturesAhead.load(chain.request) { chain.proceed() } })
                 add(coil3.intercept.Interceptor { chain -> chain.withRequest(withServerImageKey(chain.request, api::imageCacheKey)).proceed() })
