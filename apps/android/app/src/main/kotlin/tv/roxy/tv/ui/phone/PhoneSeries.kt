@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -544,6 +545,7 @@ fun TitlePageScaffold(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to RoxyColors.background.copy(alpha = 0.96f), 1f to RoxyColors.background))
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
             PlayAndSaveRow(playLabel, item, api, onPlay = onPlay, onSaved = onSaved)
         }
@@ -607,7 +609,8 @@ internal val HeaderRow = 52.dp
 fun TitleBanner(item: Item, api: RoxyApi, listState: LazyListState) {
     // Start from whichever rendition of this art a list already loaded (Home's slide, the
     // card's poster), so the banner is never a grey box mid-slide.
-    TitleBannerArt(item.title, listState, warm = PhoneBanner.warm(api, item)) { w, h -> PhoneBanner.of(api, item, w, h) }
+    val wide = PhoneBanner.wide(LocalConfiguration.current.screenWidthDp, bannerHeight().value.toInt())
+    TitleBannerArt(item.title, listState, warm = PhoneBanner.warm(api, item, wide)) { w, h -> PhoneBanner.of(api, item, w, h) }
 }
 
 /**
@@ -784,7 +787,9 @@ fun TitleLogoColumn(logo: String?, title: String, badge: String? = null, content
         }
         // Solid from here down: the pinned picture is still fading behind the page, and
         // only the gradient above the logo is meant to show it.
-        Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.background).padding(horizontal = PhonePad), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        Box(modifier = Modifier.fillMaxWidth().background(RoxyColors.background).padding(horizontal = PhonePad), contentAlignment = Alignment.TopCenter) {
+            Column(modifier = Modifier.widthIn(max = Across.Measure).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        }
     }
 }
 

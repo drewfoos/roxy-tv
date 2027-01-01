@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -387,7 +388,7 @@ fun PlayButton(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = modifier.height(height).clip(RoundedCornerShape(if (pill) height / 2 else corner)).background(container).clickable(onClick = onClick).padding(horizontal = 14.dp),
+        modifier = modifier.noWiderThanWords().height(height).clip(RoundedCornerShape(if (pill) height / 2 else corner)).background(container).clickable(onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -412,7 +413,7 @@ val OnBrand = Color(0xFF07182B)
  */
 @Composable
 fun PlayAndSaveRow(label: String?, item: Item, api: RoxyApi, modifier: Modifier = Modifier, onPlay: () -> Unit, onSaved: () -> Unit = {}) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(modifier = modifier.widthIn(max = Across.Measure).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         PlayButton(label, modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onPlay)
         SaveButton(item, api, onSaved = onSaved)
     }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -453,7 +454,7 @@ private fun HeroCarousel(heroes: List<HeroPick>, api: RoxyApi, onPlay: (HeroPick
                 HeroSlide(heroes[page], api, onOpen = { onOpen(heroes[page]) }, onPlay = { onPlay(heroes[page]) })
             }
             // 90 % of the Start watching button (the row minus the save circle and its gap).
-            val buttonWidth = maxWidth - PhonePad * 2 - 44.dp - 14.dp
+            val buttonWidth = (maxWidth - PhonePad * 2).coerceAtMost(Across.Measure) - 44.dp - 14.dp
             if (count > 1) TimerBars(count = count, current = pager.currentPage, progress = progress.value, width = buttonWidth * 0.9f, modifier = Modifier.align(Alignment.BottomStart))
         }
     }
@@ -485,7 +486,7 @@ private fun HeroSlide(hero: HeroPick, api: RoxyApi, onOpen: () -> Unit, onPlay: 
             // Everything flush left: the logo, then the facts line close under it, the
             // synopsis close under that, and a clear gap before the button; 34 dp from the
             // button down to the timer bars (bars are 9 dp + 10 dp padding).
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = PhonePad, end = PhonePad, bottom = 34.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = PhonePad, end = PhonePad, bottom = 34.dp).widthIn(max = Across.Measure).fillMaxWidth(),
             horizontalAlignment = Alignment.Start,
         ) {
             val logo = api.imageUrl(title, "logo", widthPx(320.dp))

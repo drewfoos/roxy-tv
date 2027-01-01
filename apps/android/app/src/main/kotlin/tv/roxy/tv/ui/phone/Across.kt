@@ -3,6 +3,8 @@ package tv.roxy.tv.ui.phone
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -30,8 +32,25 @@ internal object Across {
     /** Columns on a screen [width] dp wide where a phone has [phone]. */
     fun columns(phone: Int, width: Int): Int = if (width <= WIDEST_PHONE) phone else (phone * width / USUAL).roundToInt().coerceAtLeast(phone)
 
+    /**
+     * As wide as a page's words and its buttons get, whatever the screen: a line to read and
+     * a button to press are no better a tablet's width long. Wider than every phone.
+     */
+    val Measure = 560.dp
+
     /** The width the cards of a sideways row are measured from. */
     fun cardsFrom(width: Int): Dp = (if (width <= WIDEST_PHONE) width else CARDS_OF).dp
+}
+
+/**
+ * A button no wider than [Across.Measure], in the middle of the place it is given: one that
+ * fills its row would be as long as a tablet is wide.
+ */
+internal fun Modifier.noWiderThanWords(): Modifier = layout { measurable, c ->
+    val most = Across.Measure.roundToPx().coerceAtMost(c.maxWidth)
+    val placed = measurable.measure(c.copy(minWidth = c.minWidth.coerceAtMost(most), maxWidth = most))
+    val width = placed.width.coerceAtLeast(c.minWidth)
+    layout(width, placed.height) { placed.placeRelative((width - placed.width) / 2, 0) }
 }
 
 /** Columns here where a phone has [phone]. */

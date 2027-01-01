@@ -62,6 +62,8 @@ import tv.roxy.tv.ui.setup.SetupWizard
 import tv.roxy.tv.ui.nav.Route
 import tv.roxy.tv.ui.nav.openPage
 import tv.roxy.tv.ui.phone.PhoneRoot
+import tv.roxy.tv.ui.phone.Turning
+import tv.roxy.tv.ui.phone.onBigScreen
 import tv.roxy.tv.ui.profiles.ProfilePicker
 import tv.roxy.tv.ui.theme.RoxyColors
 import tv.roxy.tv.ui.theme.RoxyTheme
@@ -449,8 +451,8 @@ class MainActivity : ComponentActivity() {
             if (DownloadService.opensDownloads(intent?.data)) pendingDownloads = true
         }
         // The TV UI is a landscape, D-pad layout; the phone browses in portrait like Netflix
-        // (the player is landscape on both, set in the manifest).
-        requestedOrientation = if (tv) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // (the player is landscape on both, set in the manifest). On a tablet: Turning.
+        requestedOrientation = if (tv) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else Turning.resting(onBigScreen())
         if (!tv) enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         setContent {
             RoxyTheme {

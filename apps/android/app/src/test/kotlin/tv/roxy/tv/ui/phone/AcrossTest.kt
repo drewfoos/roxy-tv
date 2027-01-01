@@ -1,6 +1,13 @@
 package tv.roxy.tv.ui.phone
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,6 +90,18 @@ class AcrossTest {
         assertEquals(133, episodeThumb(320, 1f).value.toInt())
         assertEquals(123, episodeThumb(384, 1.3f).value.toInt())
         assertEquals("never too small to see", 112.dp, episodeThumb(320, 2f))
+    }
+
+    /** A button that fills its row was as long as a tablet is wide. On a phone it fills it, as ever. */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun aButtonIsNotATabletLong() = assertEquals(Across.Measure to 360.dp, buttons())
+
+    @Test fun onAPhoneItFillsItsRow() = assertEquals(384.dp to 360.dp, buttons())
+
+    /** How wide a button is that fills the page, and one in a place of 360 dp. */
+    private fun buttons(): Pair<Dp, Dp> {
+        compose.setContent { Column { PlayButton("Play", Modifier.fillMaxWidth()) {}; Row(Modifier.width(360.dp)) { PlayButton("Save", Modifier.weight(1f)) {} } } }
+        fun wide(words: String) = compose.onNodeWithText(words).getBoundsInRoot().let { it.right - it.left }
+        return wide("Play") to wide("Save")
     }
 
     /** The pages ask for their columns and never count on a phone's own. (A sign-in code in threes and figures in pairs are no columns of cards.) */

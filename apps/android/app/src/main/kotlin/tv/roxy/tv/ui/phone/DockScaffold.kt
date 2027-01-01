@@ -257,10 +257,13 @@ internal fun DockScaffold(
         val top = statusBars.getTop(this).toFloat()
         val foot = maxOf(bottomInset(), navigationBars.getBottom(this), keyboard.getBottom(this)).toFloat()
         val room = DockRoom(0f, top, w.toFloat(), (h - foot).coerceAtLeast(top))
-        val open = DockLayout.open(w.toFloat(), top, aspect)
-        val rest = DockLayout.mini(motion.corner, w.toFloat(), room, marginPx, aspect)
+        // The page under the picture, or on a tablet lying on its side beside it.
+        val beside = DockLayout.beside(w.toFloat(), h.toFloat(), top, aspect, density.density)
+        val open = DockLayout.open(w.toFloat(), top, aspect, h.toFloat(), beside)
+        val cardOf = minOf(w.toFloat(), DockLayout.MiniOf.toPx())
+        val rest = DockLayout.mini(motion.corner, cardOf, room, marginPx, aspect)
         motion.open = open; motion.rest = rest; motion.room = room
-        motion.screenW = w.toFloat(); motion.margin = marginPx; motion.aspect = aspect
+        motion.screenW = cardOf; motion.margin = marginPx; motion.aspect = aspect
         val moved = motion.moved
         val frame = if (full) DockFrame(0f, 0f, w.toFloat(), h.toFloat()) else DockLayout.between(open, rest.movedBy(moved.x, moved.y), p)
         // An opening player comes up from below; a closed card goes out the way it is nearest to.
@@ -272,13 +275,16 @@ internal fun DockScaffold(
         val fy = frame.y.roundToInt() + rise + out
         fun slot(s: DockSlot) = measurables.firstOrNull { it.layoutId == s }
         val groundP = slot(DockSlot.Ground)?.measure(Constraints.fixed(w, h))
-        val pageP = slot(DockSlot.Page)?.measure(Constraints.fixed(w, (h - open.bottom.roundToInt()).coerceAtLeast(0)))
+        val pageP = slot(DockSlot.Page)?.measure(
+            if (beside > 0f) Constraints.fixed(beside.roundToInt(), (h - top.roundToInt()).coerceAtLeast(0))
+            else Constraints.fixed(w, (h - open.bottom.roundToInt()).coerceAtLeast(0)),
+        )
         val videoP = slot(DockSlot.Video)?.measure(Constraints.fixed(fw, fh))
         val cardP = slot(DockSlot.Card)?.measure(Constraints.fixed(fw, fh))
         layout(w, h) {
             // Docked, the ground and the page are not there at all: the app under them is drawn and touched as usual.
             if (full || p < 1f) groundP?.place(0, rise)
-            if (!full && DockLayout.pageAlpha(p) > 0f) pageP?.place(0, fy + fh)
+            if (!full && DockLayout.pageAlpha(p) > 0f) if (beside > 0f) pageP?.place(w - beside.roundToInt(), fy) else pageP?.place(0, fy + fh)
             videoP?.place(fx, fy)
             cardP?.place(fx, fy)
         }

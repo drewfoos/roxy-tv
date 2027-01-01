@@ -121,6 +121,26 @@ class PhoneBannerTest {
         assertEquals("a title with a vertical banner shows it, at the width it is drawn ($b)", listOf("hero" to serverWidth(maxOf(b.width, b.height * 2 / 3))), kinds)
     }
 
+    /** Across a tablet the vertical banner was a strip of its middle, without the heads. */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun acrossATabletItIsTheWideOne() {
+        titlePage(Item(id = "s1", type = "series", title = "Show", images = images("s1", "poster", "backdrop", "hero", "logo")))
+        waitFor("the banner") { it.any { a -> a.path.startsWith("/v1/items/s1/images/") } }
+        compose.waitForIdle()
+        assertEquals(listOf("backdrop"), synchronized(asked) { asked.map { it.path.substringAfterLast('/') } })
+    }
+
+    @Test fun everyPhonesBannersStandUpright() {
+        for ((width, screen) in listOf(320 to 693, 344 to 882, 360 to 640, 384 to 832, 411 to 923, 448 to 997)) {
+            assertEquals("a title's at $width dp", false, PhoneBanner.wide(width, bannerHeight(screen.dp).value.toInt()))
+            assertEquals("Home's at $width dp", false, PhoneBanner.wide(width, heroHeight(screen.dp).value.toInt()))
+        }
+        assertEquals(true, PhoneBanner.wide(707, 520))
+        val both = Item(id = "s1", type = "series", title = "Show", images = images("s1", "poster", "backdrop", "hero"))
+        assertEquals("hero" to "backdrop", PhoneBanner.kindOf(both) to PhoneBanner.kindOf(both, wide = true))
+        val tallOnly = Item(id = "s1", type = "series", title = "Show", images = images("s1", "poster", "hero"))
+        assertEquals("one without a wide picture keeps what it has", "hero", PhoneBanner.kindOf(tallOnly, wide = true))
+    }
+
     @Test fun aFilmWithNoVerticalBannerKeepsItsBackdropAtTheWidthItIsDrawn() {
         val film = Item(id = "m1", type = "movie", title = "Film", images = images("m1", "poster", "backdrop"))
         titlePage(film)

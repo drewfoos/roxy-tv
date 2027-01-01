@@ -190,4 +190,36 @@ class PlayerLayerTest {
         assertTrue("its page is the new one's: $texts", texts.any { "Episode e2" in it })
         assertFalse("and nothing of the one before it: $texts", texts.any { "Episode e1" in it })
     }
+
+    /**
+     * A tablet on its side does not turn when it is asked (Android 16). The player went by
+     * the window alone: every video was in fullscreen, and Back, which asked for an upright
+     * screen, led nowhere. Now it opens with its page beside the picture, and Back docks it.
+     */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun onATabletLyingOnItsSideAVideoOpensWithItsPageAndBackDocksIt() {
+        start()
+        assertEquals("its pages lie as the tablet does", ActivityInfo.SCREEN_ORIENTATION_FULL_USER, compose.activity.requestedOrientation)
+        play("e1")
+        until("the open player") { there("dock-video") && box("dock-video").let { it.left <= 1f && it.top < screen.height / 4 } && shown("dock-page") }
+        val picture = box("dock-video")
+        val page = box("dock-page")
+        assertTrue("the picture leaves the page its room: $picture, $page", picture.width < screen.width * 0.75f && page.left >= picture.right - 1f && page.right >= screen.width - 1f)
+        back()
+        until("the docked player") { there("dock-card") && !shown("dock-ground") }
+        assertTrue("a card in the corner, not half the page: ${box("dock-video")}", box("dock-video").width < screen.width * 0.3f)
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_FULL_USER, compose.activity.requestedOrientation)
+        compose.onNodeWithTag("dock-close").performClick()
+        until("the player gone") { !there("dock-video") }
+        assertEquals("nothing holds the tablet upright", ActivityInfo.SCREEN_ORIENTATION_FULL_USER, compose.activity.requestedOrientation)
+    }
+
+    /** Half a phone's screen, beside another app, counts as lying on its side and does not turn either: Back led nowhere there too. */
+    @Test @Config(qualifiers = "w384dp-h364dp-land-xxhdpi") fun inHalfAScreenAVideoOpensWithItsPageAndBackDocksIt() {
+        org.robolectric.Shadows.shadowOf(compose.activity).setInMultiWindowMode(true)
+        start()
+        play("e1")
+        until("the open player") { there("dock-video") && box("dock-video").let { it.left <= 1f && it.width >= screen.width - 1f } && shown("dock-page") && box("dock-page").top >= box("dock-video").bottom - 1f }
+        back()
+        until("the docked player") { there("dock-card") && !shown("dock-ground") }
+    }
 }

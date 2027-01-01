@@ -79,7 +79,9 @@ import tv.roxy.tv.manga.Zone
 import tv.roxy.tv.manga.chapterAt
 import tv.roxy.tv.manga.openingOf
 import tv.roxy.tv.manga.pageWords
+import tv.roxy.tv.ui.phone.Turning
 import tv.roxy.tv.ui.phone.findActivity
+import tv.roxy.tv.ui.phone.onBigScreen
 import tv.roxy.tv.ui.components.LoadError
 import tv.roxy.tv.ui.components.LoadingCircle
 import tv.roxy.tv.ui.components.OnServerBack
@@ -169,12 +171,12 @@ internal fun later(at: Long, readAt: String?): Boolean =
 private fun WholeScreen() {
     val view = LocalView.current
     val activity = LocalContext.current.findActivity()
-    DisposableEffect(activity) {
+    DisposableEffect(activity, onBigScreen()) {
         view.keepScreenOn = true
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         onDispose {
             view.keepScreenOn = false
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = Turning.resting(activity.onBigScreen())
             activity?.window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) }
         }
     }

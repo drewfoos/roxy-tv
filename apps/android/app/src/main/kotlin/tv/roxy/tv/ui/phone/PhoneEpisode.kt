@@ -112,8 +112,13 @@ fun PhoneEpisode(
     // page's: on the way to the dock it changes with every frame.
     val pictureBounds = remember { kotlinx.coroutines.flow.MutableStateFlow<android.graphics.Rect?>(null) }
     val view = LocalView.current
-    // Fullscreen is the window lying sideways, except in the PiP window, which always is.
-    val windowLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // Fullscreen is the window lying sideways, except in the PiP window, which always is. Where
+    // the window does not turn for us (a tablet, a window beside another app) it is what was
+    // asked for here, [asked]: see Turning.
+    val big = onBigScreen()
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val windowLandscape = if (activity?.turnsWhenAsked() != false) sideways else asked
     // (A page that opens in the PiP window, by a link, starts as the upright page it will be.)
     // Docked, the picture floats over upright pages: there is no fullscreen to be in.
     val landscape = remember { tv.roxy.tv.player.FullscreenMemory(windowLandscape && !inPip) }.now(windowLandscape, inPip) && !mini
@@ -138,16 +143,18 @@ fun PhoneEpisode(
     val pageScroll = rememberScrollState()
 
     fun setFullscreen(on: Boolean) {
-        activity?.requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        asked = on
+        if (activity?.turnsWhenAsked() != false) activity?.requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
     }
     // Back (and a swipe down): to the dock, with the video playing on. With nothing to play
     // (an error to read) there is nothing to dock, and the player closes.
     fun leave() { if (session == null && error != null) dock.close() else dock.minimize() }
 
     // The open player follows the phone (within the system's rotation lock); docked, and
-    // once it has gone, the app is upright as it always is.
-    DisposableEffect(activity) { onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT } }
-    LaunchedEffect(activity, mini) { activity?.requestedOrientation = if (mini) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_FULL_USER }
+    // once it has gone, the app is upright as it always is (on a tablet: as that lies).
+    DisposableEffect(activity) { onDispose { activity?.requestedOrientation = Turning.resting(activity.onBigScreen()) } }
+    LaunchedEffect(activity, mini, big) { activity?.requestedOrientation = if (mini) Turning.resting(big) else ActivityInfo.SCREEN_ORIENTATION_FULL_USER }
+    LaunchedEffect(mini) { if (mini) asked = false }
     // A fullscreen/exit button locks the orientation to get there. The lock is released
     // only once the phone is physically held the way the button asked AND the screen has
     // got there (YouTube's rule), and only with auto-rotate on. Two bugs before: the check

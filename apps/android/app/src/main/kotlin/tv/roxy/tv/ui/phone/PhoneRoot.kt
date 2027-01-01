@@ -147,6 +147,11 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // The player: kept with the activity's saved state, so it is back where it was (open or
     // docked) when the system ended the app meanwhile.
     val dock = androidx.compose.runtime.saveable.rememberSaveable(saver = PlayerDock.Saver) { PlayerDock() }
+    // Upright on a phone; a tablet's pages lie as it does (Turning). A fold that opens or shuts
+    // changes between the two. (First of the effects: an open video or book asks for its own after it.)
+    val big = onBigScreen()
+    val turned = LocalContext.current.findActivity()
+    androidx.compose.runtime.DisposableEffect(big) { turned?.requestedOrientation = Turning.resting(big); onDispose { } }
     // A TV's sign-in link opened in the app goes to Account > Sign in a TV; the code is NOT filled
     // in (PhoneLinkTv asks for the one on the TV's screen), only the "opened from a link" note.
     val linkActivity = LocalContext.current as? tv.roxy.tv.MainActivity

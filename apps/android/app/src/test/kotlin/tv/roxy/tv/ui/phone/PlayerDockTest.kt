@@ -178,4 +178,21 @@ class PlayerDockTest {
         // Square while open, round from half way.
         assertEquals(listOf(0f, 0.5f, 1f, 1f), listOf(0f, 0.25f, 0.5f, 1f).map { DockLayout.rounding(it) })
     }
+
+    /** A tablet lying on its side: the picture at the screen's width left the page a strip of 50 dp. (Pixels are dp here.) */
+    @Test fun onATabletLyingOnItsSideThePageStandsBesideThePicture() {
+        val wide = 16f / 9f
+        fun beside(w: Int, h: Int, aspect: Float = wide) = DockLayout.beside(w.toFloat(), h.toFloat(), 24f, aspect, 1f)
+        for ((w, h) in listOf(320 to 693, 384 to 832, 448 to 997, 707 to 823, 800 to 1280)) assertEquals("upright, $w x $h: under it", 0f, beside(w, h))
+        for ((w, h) in listOf(384 to 380, 640 to 360, 780 to 360)) assertEquals("half a phone's screen, $w x $h: as ever", 0f, beside(w, h))
+        for ((w, h) in listOf(1280 to 800, 1024 to 768, 823 to 707)) for (aspect in listOf(wide, 2.39f, 4f / 3f)) {
+            val page = beside(w, h, aspect)
+            val picture = DockLayout.open(w.toFloat(), 24f, aspect, h.toFloat(), page)
+            if (page == 0f) { assertTrue("$w x $h at $aspect: room under it", h - picture.bottom >= h * 0.35f); continue }
+            assertTrue("the page is as wide as a phone's: $page", page in 340f..420f)
+            assertTrue("the picture ends where the page begins, and above the foot: $picture", picture.right <= w - page + 0.5f && picture.bottom <= h + 0.5f)
+            assertEquals("and has its own shape", aspect, picture.w / picture.h, 0.01f)
+        }
+        assertEquals(420f, beside(1280, 800))
+    }
 }

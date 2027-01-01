@@ -117,8 +117,36 @@ object DockLayout {
     /** How far ahead (seconds) a thrown card is looked for when its corner is chosen. */
     const val THROW_S = 0.15f
 
-    /** The open player's picture: the screen's width under the status bar, as tall as its shape makes it. */
-    fun open(screenW: Float, top: Float, aspect: Float): DockFrame = DockFrame(0f, top, screenW, screenW / aspect.coerceAtLeast(0.1f))
+    /** The widest screen (dp) the docked picture goes by: on a tablet it is a card in a corner too, not half the page. */
+    val MiniOf = 640.dp
+
+    /** The player's page beside the picture: this much of the screen, and no narrower or wider than a phone's page (dp). */
+    const val BESIDE = 0.34f
+    val BesideLeast = 340.dp
+    val BesideMost = 420.dp
+
+    /**
+     * How wide the player's page is beside the picture, or 0 where it stands under it, which
+     * is anywhere but on a big screen lying on its side: there the picture at the screen's
+     * width left the page a strip at the foot. [dp]: pixels to a dp.
+     */
+    fun beside(screenW: Float, screenH: Float, top: Float, aspect: Float, dp: Float): Float {
+        val under = screenH - top - screenW / aspect.coerceAtLeast(0.1f)
+        if (screenW <= screenH || screenW < 800f * dp || under >= screenH * 0.35f) return 0f
+        return (screenW * BESIDE).coerceIn(BesideLeast.value * dp, BesideMost.value * dp)
+    }
+
+    /**
+     * The open player's picture: the screen's width under the status bar, as tall as its
+     * shape makes it; with the page [beside] it, the width that leaves (and no taller than the screen).
+     */
+    fun open(screenW: Float, top: Float, aspect: Float, screenH: Float = Float.MAX_VALUE, beside: Float = 0f): DockFrame {
+        val shape = aspect.coerceAtLeast(0.1f)
+        val room = screenW - beside
+        if (beside == 0f) return DockFrame(0f, top, room, room / shape)
+        val w = minOf(room, (screenH - top) * shape)
+        return DockFrame((room - w) / 2f, top, w, w / shape)
+    }
 
     /** The docked picture: [MINI_WIDTH] of the screen wide, of the picture's own shape, [margin] inside the [corner] of its [room]. */
     fun mini(corner: DockCorner, screenW: Float, room: DockRoom, margin: Float, aspect: Float): DockFrame {

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.horizontalScroll
@@ -759,6 +760,7 @@ fun PhoneDiscoverDetail(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to RoxyColors.background.copy(alpha = 0.96f), 1f to RoxyColors.background))
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
+            contentAlignment = Alignment.TopCenter,
         ) {
             val missing = d.missingSeasons
             // Who asked, or an admin, takes a request away, whatever became of it (the server
@@ -766,7 +768,7 @@ fun PhoneDiscoverDetail(
             val mayRemove = d.request != null && (d.request.userId.isNotBlank() || app.prefs.session.value.isAdmin)
             // Refusals show right over the button that caused them (notice too when the card is not there).
             val message = requestError ?: notice?.takeIf { !cardShown }
-            Column {
+            Column(Modifier.widthIn(max = Across.Measure).fillMaxWidth()) {
                 if (message != null) Text(
                     message.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp,
                     color = if (requestError != null) RoxyColors.error else RoxyColors.muted, textAlign = TextAlign.Center,
