@@ -5,11 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -95,7 +91,6 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -112,6 +107,7 @@ import androidx.tv.material3.Text
 import tv.roxy.tv.api.MediaSegment
 import tv.roxy.tv.ui.components.showsItScrolls
 import tv.roxy.tv.ui.components.tapClick
+import tv.roxy.tv.ui.detectSlides
 import tv.roxy.tv.ui.theme.RoxyColors
 
 /**
@@ -854,32 +850,22 @@ private fun SeekBar(state: PlayerUiState, length: Double, position: () -> Player
                         else -> false
                     }
                 }
+                // Sideways only, and a finger on the bar is the bar's: the player under it is not put away.
                 .pointerInput(video, inset) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        var from = 0f
-                        fun slide(by: Float) {
-                            if (lengthNow.value <= 0) return
-                            val now = dragFraction ?: playhead.value().let { ((it.scrubSec ?: it.positionSec) / lengthNow.value).toFloat().coerceIn(0f, 1f) }.also { from = it }
-                            dragFraction = slidTo(now, by, size.width.toFloat(), inset.toPx())
-                        }
-                        held = true
-                        try {
-                            // Sideways only, by how it begins: up or down it is the page's (the
-                            // player put away), or nobody's, however it goes on.
-                            var upright = false
-                            val first = awaitTouchSlopOrCancellation(down.id) { change, over ->
-                                if (upright || kotlin.math.abs(over.y) > kotlin.math.abs(over.x)) upright = true
-                                else { change.consume(); slide(over.x) }
-                            } ?: return@awaitEachGesture
-                            val letGo = horizontalDrag(first.id) { change -> slide(change.positionChange().x); change.consume() }
+                    var from = 0f
+                    detectSlides(
+                        onDown = { held = true },
+                        onEnd = { letGo ->
                             val to = dragFraction
                             val all = lengthNow.value
-                            if (letGo && to != null && all > 0 && kotlin.math.abs(to - from) * all >= SLID_NOWHERE_S) onSeek(to * all)
-                        } finally {
                             dragFraction = null
                             held = false
-                        }
+                            if (letGo && to != null && all > 0 && kotlin.math.abs(to - from) * all >= SLID_NOWHERE_S) onSeek(to * all)
+                        },
+                    ) { _, by ->
+                        if (lengthNow.value <= 0) return@detectSlides
+                        val now = dragFraction ?: playhead.value().let { ((it.scrubSec ?: it.positionSec) / lengthNow.value).toFloat().coerceIn(0f, 1f) }.also { from = it }
+                        dragFraction = slidTo(now, by, size.width.toFloat(), inset.toPx())
                     }
                 },
         ) {

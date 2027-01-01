@@ -1,7 +1,6 @@
 package tv.roxy.tv.ui.phone.music
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import tv.roxy.tv.api.MusicTrack
 import tv.roxy.tv.music.NowPlaying
 import tv.roxy.tv.music.PlayQueue
+import tv.roxy.tv.ui.detectSlides
 
 /** How many bars the song's shape is drawn as. */
 const val WAVE_BARS = 80
@@ -85,12 +85,13 @@ fun barsPlayed(at: Float, n: Int = WAVE_BARS): Int = (at.coerceIn(0f, 1f) * n + 
  * Where the song is, drawn as the song: upright bars with round ends about a middle
  * line, the played ones in the look's pale tone and the rest faint, as the reference
  * draws its player. A press or a drag along it moves the song ([onDrag] while the finger
- * is down, [onLetGo] when it lifts). The bars stand as they are from the moment the shape is
+ * is down, [onLetGo] when it lifts; onDrag with null when the touch was taken away or was no
+ * drag, and the song stays where it is). The bars stand as they are from the moment the shape is
  * there: they used to rise from flat, 0.6 s at every song and every opening of the player
  * (the owner, 2026-12-27: "the seek expanding is honestly annoying").
  */
 @Composable
-fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float) -> Unit, onLetGo: () -> Unit, modifier: Modifier = Modifier, mirrored: MirroredBars? = null) {
+fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float?) -> Unit, onLetGo: () -> Unit, modifier: Modifier = Modifier, mirrored: MirroredBars? = null) {
     val look = LocalMusicLook.current
     val drag by rememberUpdatedState(onDrag)
     val letGo by rememberUpdatedState(onLetGo)
@@ -104,9 +105,7 @@ fun WaveSeek(bars: List<Float>, at: Float, enabled: Boolean, onDrag: (Float) -> 
             }
             .pointerInput(enabled) { if (enabled) detectTapGestures { o -> drag((o.x / size.width).coerceIn(0f, 1f)); letGo() } }
             .pointerInput(enabled) {
-                if (enabled) detectHorizontalDragGestures(onDragStart = { o -> drag((o.x / size.width).coerceIn(0f, 1f)) }, onDragEnd = { letGo() }, onDragCancel = { letGo() }) { change, _ ->
-                    drag((change.position.x / size.width).coerceIn(0f, 1f))
-                }
+                if (enabled) detectSlides(onEnd = { lifted -> if (lifted) letGo() else drag(null) }) { finger, _ -> drag((finger.position.x / size.width).coerceIn(0f, 1f)) }
             },
     ) {
         val n = bars.size

@@ -159,14 +159,27 @@ class SeekBarDragTest {
         assertTrue("nothing was sought: $seeks", seeks.isEmpty())
     }
 
-    // Down is the player put away, up is the system's: neither is a place in the video.
-    @Test fun aSwipeUpOrDownOverTheBarIsNotItsOwn() {
+    // Neither is a place in the video, and a thumb does not go down in a straight line.
+    @Test fun aSwipeUpOrDownOverTheBarMovesNothing() {
         show()
         for (by in listOf(300f, -300f)) {
-            bar().performTouchInput { down(Offset(width * 0.7f, centerY)); moveBy(Offset(0f, by / 2)); moveBy(Offset(30f, by / 2)); moveBy(Offset(200f, 0f)); up() }
+            bar().performTouchInput { down(Offset(width * 0.7f, centerY)); moveBy(Offset(0f, by / 3)); moveBy(Offset(30f, by / 3)); moveBy(Offset(110f, by / 3)); up() }
             letGo()
         }
         assertTrue("nothing was sought: $seeks", seeks.isEmpty())
+    }
+
+    // The bar keeps such a finger (the page under it is not put away), so it can still slide:
+    // from where it turned, and only once it goes clearly sideways.
+    @Test fun aFingerThatTurnsSidewaysSlidesFromThere() {
+        show()
+        bar().performTouchInput { down(Offset(width * 0.4f, centerY)); moveBy(Offset(0f, 150f)) }
+        compose.waitForIdle()
+        assertEquals("down is no slide", 0, previews())
+        bar().performTouchInput { repeat(5) { moveBy(Offset(width * 0.05f, 0f)) }; up() }
+        letGo()
+        assertEquals(1, seeks.size)
+        assertEquals("a quarter of the bar on", 420.0, seeks.single(), SLOP_S)
     }
 
     // The finger is on the first episode's bar when the second begins: what it lets go of is
