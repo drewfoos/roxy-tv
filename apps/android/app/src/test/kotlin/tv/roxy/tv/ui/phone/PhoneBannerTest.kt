@@ -230,10 +230,13 @@ class PhoneBannerTest {
             assertTrue("$name does not go by PhoneBanner", "PhoneBanner." in code)
             assertTrue("$name chooses a picture kind itself", Regex(""""(backdrop|poster|hero)"""").find(code.replace("\"thumb\"", "")) == null)
         }
-        // Every TitleBannerArt of the phone is handed PhoneBanner's choice.
+        // Every TitleBannerArt of the phone, and every WideTitleHero that picks for itself (a tablet's), is handed
+        // PhoneBanner's choice: on the line, or as the "picture" its page chose for the two of them.
         phone.walk().filter { it.extension == "kt" }.forEach { f ->
-            f.readLines().filter { "TitleBannerArt(" in it && "fun TitleBannerArt(" !in it && !it.trimStart().startsWith("*") && !it.trimStart().startsWith("//") }.forEach { line ->
-                assertTrue("${f.name}: a banner that does not go by PhoneBanner: ${line.trim()}", "PhoneBanner." in line)
+            val lines = f.readLines()
+            val named = lines.any { it.trimStart().startsWith("val picture = ") && "PhoneBanner.of" in it }
+            lines.filter { ("TitleBannerArt(" in it || "WideTitleHero(" in it && "pick = " in it) && "fun TitleBannerArt(" !in it && !it.trimStart().startsWith("*") && !it.trimStart().startsWith("//") }.forEach { line ->
+                assertTrue("${f.name}: a banner that does not go by PhoneBanner: ${line.trim()}", if ("pick = picture" in line) named else "PhoneBanner.of" in line)
             }
         }
         // The film's page draws the same banner as the series' page.
