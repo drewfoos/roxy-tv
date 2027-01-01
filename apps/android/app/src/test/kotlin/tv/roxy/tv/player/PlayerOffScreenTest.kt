@@ -88,6 +88,14 @@ class PlayerOffScreenTest {
         return s to activity
     }
 
+    // (Of the stand-in: a test that waited for its events just as the app ended it waited 10 s, and failed.)
+    @Test fun aPlayerThatEndedHasNothingLeftToBeHeard() {
+        closedSession()
+        val ended = MPVLib.made.last()
+        assertTrue("it has ended", ended.destroyed)
+        ended.settle()
+    }
+
     @Test fun aClosedSessionHoldsNothingOfItsActivity() {
         val (s, activity) = closedSession()
         assertTrue(s.destroyed)

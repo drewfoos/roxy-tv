@@ -164,11 +164,15 @@ class MPVLib private constructor() {
     fun send(id: Int) = events.put { synchronized(observers) { for (o in observers.toList()) o.event(id) } }
     fun log(prefix: String, level: Int, text: String) = events.put { synchronized(logObservers) { for (o in logObservers.toList()) o.logMessage(prefix, level, text) } }
 
-    /** Waits until every event on its way has been heard. */
+    /** Waits until every event on its way has been heard. (The app ends a player on a thread of its own, perhaps just now: nobody hears anything then.) */
     fun settle() {
         val done = CountDownLatch(1)
         events.put { done.countDown() }
-        check(done.await(10, TimeUnit.SECONDS)) { "the stand-in's events did not settle" }
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!done.await(20, TimeUnit.MILLISECONDS)) {
+            if (!alive && thread?.isAlive != true) return
+            check(System.nanoTime() < until) { "the stand-in's events did not settle" }
+        }
     }
 
     private fun tracksText(): String = JsonArray(tracks.map { t -> JsonObject(t.mapValues { (_, v) -> when (v) { is Boolean -> JsonPrimitive(v); is Number -> JsonPrimitive(v); else -> JsonPrimitive(v.toString()) } }) }).toString()
