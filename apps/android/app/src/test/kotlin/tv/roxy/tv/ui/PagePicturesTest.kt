@@ -121,6 +121,23 @@ class PagePicturesTest {
         assertEquals("the logo's box, both ways", serverWidth(logo.width.toInt()) to logo.height.toInt(), picture("s1", "logo").let { it.width to it.height })
     }
 
+    /** On a wide page the picture is the wide one, at the width it stands there, and the logo's box is another. */
+    private fun aSeriesOnAWidePage() {
+        app.items.put(item)
+        open(app.pages.of(item), listOf("/v1/items/s1/page"), "s1" to "backdrop", "s1" to "logo", "e1" to "thumb", "e2" to "thumb", "e3" to "thumb") { PhoneSeries("s1", "The Show", onBack = {}, onOpenMovie = {}, onOpenSeries = {}) }
+        val drawn = box(hasTestTag("title-banner"))
+        assertEquals("the picture", serverWidth(maxOf(drawn.width, drawn.height * 16 / 9).toInt()), picture("s1", "backdrop").width)
+        val logo = box(hasTestTag("title-logo"))
+        assertEquals("the logo's box, both ways", serverWidth(logo.width.toInt()) to logo.height.toInt(), picture("s1", "logo").let { it.width to it.height })
+    }
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun aSeriesOnATablet() = aSeriesOnAWidePage()
+    @Test @Config(qualifiers = "w800dp-h1280dp-port-xhdpi") fun aSeriesOnATabletHeldUpright() = aSeriesOnAWidePage()
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    fun aTitleOnATablet() {
+        open(app.pages.title("tv", 7), listOf("/v1/discover/tv/7/page"), "d7" to "backdrop", "d7" to "logo") { PhoneDiscoverDetail("tv", 7, onBack = {}, onOpenSeries = { _, _ -> }, onOpenMovie = { _, _ -> }) }
+    }
+
     @Test @Config(qualifiers = "w960dp-h540dp-land-television-xhdpi")
     fun aTitleOnTheTv() {
         aTv()

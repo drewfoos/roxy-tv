@@ -46,6 +46,9 @@ internal object PhoneBanner {
     /** The kind of picture a title's banner is, or null for none. */
     fun kindOf(item: Item, wide: Boolean = false): String? = (if (wide) KINDS_WIDE else KINDS).firstOrNull { item.images[it] != null }
 
+    /** The kind a title of Discover has for a [TitleWide] page: its wide picture, else an upright one. */
+    fun kindOf(d: DiscoverDetail): String = if (!d.backdrop.isNullOrBlank()) "backdrop" else "hero"
+
     /** A library title's banner in a [boxW] x [boxH] px box, asked for at the width it is drawn. */
     fun of(api: RoxyApi, item: Item, boxW: Int, boxH: Int): String? =
         kindOf(item, wide(boxW, boxH))?.let { api.imageUrl(item, it, drawnWidth(boxW, boxH, aspect(it))) }

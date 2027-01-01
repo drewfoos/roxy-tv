@@ -198,6 +198,9 @@ fun PhoneSeries(
     val label = seriesPlayLabel(state, next)
     val listState = rememberLazyListState()
     val alike = columnsFor(2) // (as DiscoverGridRow has them)
+    val wide = titleWide()
+    val across = if (wide) TitleWide.episodesAcross(LocalConfiguration.current.screenWidthDp) else 1
+    EpisodesStay(listState, state.episodes, across)
     val logo = titleLogo(app.api, series)
     remember(logo) { tv.roxy.tv.ui.PageClock.names(seriesId, "logo", logo) }
     tv.roxy.tv.ui.PageMarks(
@@ -226,13 +229,19 @@ fun PhoneSeries(
         LaunchedEffect(moreLike, series.id, similar == null) { if (moreLike && similar == null) askedSimilar = runCatching { app.api.similar(series.id) }.getOrDefault(emptyList()) }
         val selectedTab = if (moreLike) 1 else 0
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
-            item(key = "banner") { TitleBanner(series, app.api, listState) }
-            item(key = "info") {
+            val badge = audioBadge(series) ?: audioBadge(playable.firstOrNull())
+            // The provider's count (3 for KonoSuba) even when the library holds fewer; known from the list item, so it never pops in.
+            val seasonCount = tvdbSeasons ?: series.seasonCount ?: state.seasons.size
+            if (wide) item(key = "wide") {
+                WideTitleHero(series, app.api) {
+                    WideSeriesWords(series, app.api, badge, seasonCount, pending = state.loading, playLabel = label, onPlay = { next?.let { play(it) } }, onSaved = { vm.load() }, onMoreDetails = { onOpenDetails(series) })
+                }
+            }
+            if (!wide) item(key = "banner") { TitleBanner(series, app.api, listState) }
+            if (!wide) item(key = "info") {
                 TitleInfo(
                     item = series, api = app.api,
-                    badge = audioBadge(series) ?: audioBadge(playable.firstOrNull()),
-                    // The provider's count (3 for KonoSuba) even when the library holds fewer; known from the list item, so it never pops in.
-                    seasons = tvdbSeasons ?: series.seasonCount ?: state.seasons.size,
+                    badge = badge, seasons = seasonCount,
                     pending = state.loading,
                     onMoreDetails = { onOpenDetails(series) },
                 )
@@ -301,7 +310,12 @@ fun PhoneSeries(
                 val extra = extraSeasons.firstOrNull { it.number == selectedExtra }
                 if (state.showExtras && selectedExtra == null) {
                     item(key = "extras-top") { Spacer(Modifier.height(6.dp)) }
-                    items(state.extras, key = { "extra:" + it.id }) { x ->
+                    if (wide) items(state.extras.chunked(across), key = { "extras:" + it.first().id }) { row ->
+                        EpisodeCards(row, across) { x, place ->
+                            EpisodeCard(x, app.api, place, onClick = { scope.launch { playItem(context, x) } }, onDownload = { download(listOf(x)) }, onMarkWatched = { on -> scope.launch { app.markWatched(x.id, on) } })
+                        }
+                    }
+                    else items(state.extras, key = { "extra:" + it.id }) { x ->
                         PhoneEpisodeRow(
                             x, app.api,
                             onClick = { scope.launch { playItem(context, x) } },
@@ -331,7 +345,7 @@ fun PhoneSeries(
                         }
                     } else if (state.episodesLoading && state.episodes.isEmpty()) {
                         // On their way (a season picked, a retry): rows of shimmer, not a blank.
-                        items(3, key = { "eps-skeleton-$it" }) { EpisodeRowSkeleton() }
+                        items(if (wide) 2 else 3, key = { "eps-skeleton-$it" }) { if (wide) EpisodeCardsWaiting(across) else EpisodeRowSkeleton() }
                     } else if (!state.episodesLoading && !state.loading && state.episodes.isEmpty() && !state.episodesIncomplete) {
                         item(key = "eps-empty") { Text("No episodes in this season.", color = RoxyColors.muted, modifier = Modifier.padding(PhonePad)) }
                     } else if (state.episodes.isNotEmpty() && state.episodes.none { it.isPlayable }) {
@@ -347,7 +361,18 @@ fun PhoneSeries(
                             Text("Try again", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ShowsColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { vm.retryEpisodes() }.padding(vertical = 4.dp))
                         }
                     }
-                    items(state.episodes, key = { it.id }) { ep ->
+                    if (wide) items(state.episodes.chunked(across), key = ::episodesKey) { row ->
+                        EpisodeCards(row, across) { ep, place ->
+                            EpisodeCard(
+                                ep, app.api, place,
+                                onClick = { if (ep.isPlayable) onOpenEpisode(ep) },
+                                onDownload = { download(listOf(ep)) },
+                                onMarkWatched = { on -> scope.launch { app.markWatched(ep.id, on) } },
+                                number = state.rowNumber(ep),
+                            )
+                        }
+                    }
+                    else items(state.episodes, key = { it.id }) { ep ->
                         PhoneEpisodeRow(
                             ep, app.api,
                             onClick = { if (ep.isPlayable) onOpenEpisode(ep) },
@@ -468,7 +493,7 @@ fun TitlePageScaffold(
     markAll: Boolean = true,
     /** After the admin picked new art: reload so the page shows it. */
     onArtChanged: () -> Unit = {},
-    /** False: the page has its buttons in itself (a film's), and nothing stands at its foot. */
+    /** False: the page has its buttons in itself (a film's), and nothing stands at its foot. (A [TitleWide] page's are beside its picture; once they are scrolled away, Play is in the strip.) */
     bar: Boolean = true,
     content: @Composable (bottomInset: Dp) -> Unit,
 ) {
@@ -479,28 +504,31 @@ fun TitlePageScaffold(
     pickArt?.let { type -> ArtPickerDialog(item, type, onDismiss = { pickArt = null }, onChanged = { cache.touch(); onArtChanged() }) }
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = 44.dp + 24.dp
+    val wide = titleWide()
     // The strip is clear over the banner and only goes solid as the picture itself goes
     // black (it fades into it); the name fades in once the logo block has scrolled under it.
     val density = LocalDensity.current
     // The strip stays clear (over the banner's top fade) until the logo reaches it, then
     // goes solid over a short scroll, just before the name fades in (Crunchyroll's).
-    val banner = bannerHeight()
+    val banner = if (wide) titleWideHeight() else bannerHeight()
     val titleFromPx = with(density) { (banner - LogoOverlap + 30.dp).toPx() }
-    val stripPx = with(density) { 70.dp.toPx() }
-    val stripFromPx = titleFromPx - stripPx
-    val headerAlpha by remember {
+    val stripPx = with(density) { (if (wide) 44.dp else 70.dp).toPx() }
+    val stripFromPx = if (wide) 0f else titleFromPx - stripPx // (a wide page's words begin right under the strip)
+    val headerAlpha by remember(stripFromPx, stripPx) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f else ((listState.firstVisibleItemScrollOffset - stripFromPx) / stripPx).coerceIn(0f, 1f)
         }
     }
     val titleOverPx = with(density) { 70.dp.toPx() }
-    val titleAlpha by remember {
+    val titleAlpha by remember(titleFromPx, titleOverPx) {
         derivedStateOf {
             if (listState.firstVisibleItemIndex > 0) 1f else ((listState.firstVisibleItemScrollOffset - titleFromPx) / titleOverPx).coerceIn(0f, 1f)
         }
     }
+    val headPx = with(density) { (banner - HeaderRow).toPx() }
+    val playAway by remember(headPx) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > headPx } }
     Box(modifier = Modifier.fillMaxSize()) {
-        content((if (bar) barHeight else 0.dp) + navInset + 8.dp)
+        content((if (bar && !wide) barHeight else 0.dp) + navInset + 8.dp)
         // Crunchyroll's header: a plain white X at the left, Cast and the three-dot menu
         // at the right, over the banner's top fade; the strip turns solid once scrolled.
         // A short fade under the solid strip, so text slides under it instead of being cut.
@@ -517,6 +545,7 @@ fun TitlePageScaffold(
                 item.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp).alpha(titleAlpha),
             )
+            if (wide && playAway && playLabel != null) PlayButton(playLabel, modifier = Modifier.padding(end = 8.dp).testTag("strip-play"), height = 36.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = onPlay)
             Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) { CastIcon() }
             if (onMarkWatched != null) {
                 Box {
@@ -541,7 +570,7 @@ fun TitlePageScaffold(
             }
         }
         // Sticky actions: the same pill + bookmark as the hero, on a dark pane over the list.
-        if (bar) Box(
+        if (bar && !wide) Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to RoxyColors.background.copy(alpha = 0.96f), 1f to RoxyColors.background))
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
@@ -753,7 +782,8 @@ private val LogoTall = 84.dp
 
 /** That box on this [screen], in px. */
 internal fun titleLogoBox(screen: android.util.DisplayMetrics): Pair<Int, Int> =
-    ((screen.widthPixels - 2 * PhonePad.value * screen.density) * LOGO_ACROSS).roundToInt() to (LogoTall.value * screen.density).roundToInt()
+    if (TitleWide.on(minOf(screen.widthPixels, screen.heightPixels) / screen.density)) (TitleWide.LogoWide.value * screen.density).roundToInt() to (TitleWide.LogoTall.value * screen.density).roundToInt()
+    else ((screen.widthPixels - 2 * PhonePad.value * screen.density) * LOGO_ACROSS).roundToInt() to (LogoTall.value * screen.density).roundToInt()
 
 /** A library title's logo as its page asks for it: no larger than it is drawn. */
 @Composable
@@ -796,6 +826,7 @@ fun TitleLogoColumn(logo: String?, title: String, badge: String? = null, content
 /** Title page while it loads: banner, centred title lines and three episode rows as shimmer. */
 @Composable
 fun DetailSkeleton(onBack: () -> Unit) {
+    if (titleWide()) return WideSkeleton(onBack)
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             Bone(Modifier.fillMaxWidth().height(bannerHeight()), shape = RoundedCornerShape(0.dp))
@@ -826,57 +857,73 @@ private fun EpisodeRowSkeleton() {
 
 /** Netflix's episode row: thumb with a play badge, "N. Title", runtime and a watched tick, the download control, then the synopsis. */
 @Composable
-internal fun PhoneEpisodeRow(ep: Item, api: RoxyApi, onClick: () -> Unit, onDownload: () -> Unit, onMarkWatched: (Boolean) -> Unit, number: Int? = ep.indexAired ?: ep.indexAbsolute) {
+internal fun PhoneEpisodeRow(
+    ep: Item, api: RoxyApi, onClick: () -> Unit, onDownload: () -> Unit, onMarkWatched: (Boolean) -> Unit, number: Int? = ep.indexAired ?: ep.indexAbsolute,
+    /** What the row says instead of "3. Its name", where the season is not over it. */
+    name: String? = null,
+) {
     val thumbWidth = episodeThumb()
     val placeholder = !ep.isPlayable
-    val watched = ep.isWatched
-    val positionMs = ep.userData?.positionMs ?: 0L
-    val runtimeMs = ep.runtimeMs ?: 0L
-    val badge = when (ep.availability) {
-        "missing" -> "Not in your library"
-        "unaired" -> ep.airDate?.let { friendlyDate(it) }?.let { "Not released · $it" } ?: "Not released yet"
-        else -> null
-    }
-    // Crunchyroll's thumbnail tag: the length, "7m left" once started, "Watched" when done.
-    val tag = when {
-        watched -> "Watched"
-        positionMs > 0 && runtimeMs > positionMs -> "${((runtimeMs - positionMs) / 60000L + 1).coerceAtLeast(1)}m left"
-        else -> ep.runtimeMinutes?.let { "${it}m" }
-    }
     Column(
         modifier = Modifier.fillMaxWidth().clickable(enabled = !placeholder, onClick = onClick).padding(horizontal = PhonePad, vertical = 10.dp).alpha(if (placeholder) 0.45f else 1f),
     ) {
         // Crunchyroll's row: the name with the audio, download and menu line just under it,
         // centred on the thumbnail; no synopsis in the list.
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(modifier = Modifier.width(thumbWidth).aspectRatio(16f / 9f).clip(RoundedCornerShape(4.dp)).background(RoxyColors.surfaceHigh)) {
-                RoxyImage(api.imageUrl(ep, "thumb", widthPx(thumbWidth)) ?: api.imageUrl(ep, "backdrop", widthPx(thumbWidth)), ep.episodeCode.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f), placeholderTextSize = 12)
-                if (!placeholder) {
-                    if (watched) ReplayBadge(size = 34.dp, modifier = Modifier.align(Alignment.Center)) else PlayBadge(size = 34.dp, modifier = Modifier.align(Alignment.Center))
-                    if (!watched) ProgressBar(ep.progressFraction, modifier = Modifier.align(Alignment.BottomCenter))
-                    if (tag != null) ThumbTag(tag, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
-                }
-            }
+            EpisodeStill(ep, api, thumbWidth, mark = 34.dp)
             // The name and the audio/download line as one block, centred on the thumbnail
             // (Crunchyroll's), rather than the name at the top and the line at the bottom.
-            Column(modifier = Modifier.weight(1f).heightIn(min = thumbWidth * 9f / 16f), verticalArrangement = Arrangement.Center) {
-                val n = number?.let { "$it. " } ?: ""
-                Text(n + ep.title, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(
-                    badge,
-                    if (placeholder && ep.availability == "missing") ep.airDate?.let { friendlyDate(it) }?.let { "Aired $it" } else null,
-                ).joinToString("  ·  ")
-                if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 3.dp))
-                if (!placeholder) {
-                    Spacer(Modifier.height(2.dp))
-                    // Crunchyroll's line: the audio ("Dub | Sub") at the left, the download and
-                    // the menu at the right, all on one centre line.
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(rowAudioLabel(ep) ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        DownloadButton(ep, onDownload = onDownload, size = 24.dp)
-                        EpisodeMenu(ep, api, onMarkWatched = onMarkWatched)
-                    }
-                }
+            EpisodeWords(ep, api, number, onDownload, onMarkWatched, modifier = Modifier.weight(1f).heightIn(min = thumbWidth * 9f / 16f), name = name)
+        }
+    }
+}
+
+/** An episode's picture [width] wide: play or watch again ([mark] large), how far it was watched, and its length. */
+@Composable
+internal fun EpisodeStill(ep: Item, api: RoxyApi, width: Dp, mark: Dp) {
+    val watched = ep.isWatched
+    val positionMs = ep.userData?.positionMs ?: 0L
+    val runtimeMs = ep.runtimeMs ?: 0L
+    // Crunchyroll's thumbnail tag: the length, "7m left" once started, "Watched" when done.
+    val tag = when {
+        watched -> "Watched"
+        positionMs > 0 && runtimeMs > positionMs -> "${((runtimeMs - positionMs) / 60000L + 1).coerceAtLeast(1)}m left"
+        else -> ep.runtimeMinutes?.let { "${it}m" }
+    }
+    Box(modifier = Modifier.width(width).aspectRatio(16f / 9f).clip(RoundedCornerShape(4.dp)).background(RoxyColors.surfaceHigh)) {
+        RoxyImage(api.imageUrl(ep, "thumb", widthPx(width)) ?: api.imageUrl(ep, "backdrop", widthPx(width)), ep.episodeCode.ifEmpty { ep.title }, modifier = Modifier.fillMaxSize().alpha(if (watched) 0.45f else 1f), placeholderTextSize = 12)
+        if (ep.isPlayable) {
+            if (watched) ReplayBadge(size = mark, modifier = Modifier.align(Alignment.Center)) else PlayBadge(size = mark, modifier = Modifier.align(Alignment.Center))
+            if (!watched) ProgressBar(ep.progressFraction, modifier = Modifier.align(Alignment.BottomCenter))
+            if (tag != null) ThumbTag(tag, modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp))
+        }
+    }
+}
+
+/** An episode's number and name, and under them why it cannot be played or its audio, the download and the menu. */
+@Composable
+internal fun EpisodeWords(ep: Item, api: RoxyApi, number: Int?, onDownload: () -> Unit, onMarkWatched: (Boolean) -> Unit, modifier: Modifier = Modifier, name: String? = null) {
+    val placeholder = !ep.isPlayable
+    val badge = when (ep.availability) {
+        "missing" -> "Not in your library"
+        "unaired" -> ep.airDate?.let { friendlyDate(it) }?.let { "Not released · $it" } ?: "Not released yet"
+        else -> null
+    }
+    Column(modifier = modifier, verticalArrangement = Arrangement.Center) {
+        Text(name ?: ((number?.let { "$it. " } ?: "") + ep.title), fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, color = RoxyColors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val sub = listOfNotNull(
+            badge,
+            if (placeholder && ep.availability == "missing") ep.airDate?.let { friendlyDate(it) }?.let { "Aired $it" } else null,
+        ).joinToString("  ·  ")
+        if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 3.dp))
+        if (!placeholder) {
+            Spacer(Modifier.height(2.dp))
+            // Crunchyroll's line: the audio ("Dub | Sub") at the left, the download and
+            // the menu at the right, all on one centre line.
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(rowAudioLabel(ep) ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.onBackground.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                DownloadButton(ep, onDownload = onDownload, size = 24.dp)
+                EpisodeMenu(ep, api, onMarkWatched = onMarkWatched)
             }
         }
     }

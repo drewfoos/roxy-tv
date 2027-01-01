@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,6 +34,7 @@ import tv.roxy.tv.RoxyApp
 import tv.roxy.tv.api.Item
 import tv.roxy.tv.ui.components.ReadsWhenShown
 import tv.roxy.tv.ui.detail.MovieViewModel
+import tv.roxy.tv.ui.filmPlayLabel
 import tv.roxy.tv.ui.playItem
 import tv.roxy.tv.ui.theme.RoxyColors
 
@@ -76,9 +78,10 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
     val startDownload = rememberDownloadStarter()
     fun play(item: Item) { scope.launch { playItem(context, item).onFailure { Timber.w(it, "play failed") } } }
 
+    val wide = titleWide()
     TitlePageScaffold(
         item = movie, api = app.api, listState = listState, onBack = onBack,
-        playLabel = null, onPlay = {}, onSaved = {}, bar = false,
+        playLabel = filmPlayLabel(movie), onPlay = { if (movie.isPlayable) play(movie) }, onSaved = {}, bar = false,
         onMarkWatched = { on -> scope.launch { app.markWatched(movie.id, on) } },
         markAll = false,
         onArtChanged = { vm.load() },
@@ -88,9 +91,18 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
         var tab by rememberSaveable(movie.id) { mutableStateOf(0) }
         val shown = tab.coerceIn(0, tabs.size - 1)
         val across = alikeAcross()
+        val cards = TitleWide.episodesAcross(LocalConfiguration.current.screenWidthDp)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomInset)) {
-            item(key = "banner") { TitleBanner(movie, app.api, listState) }
-            item(key = "info") {
+            if (wide) item(key = "wide") {
+                WideTitleHero(movie, app.api) {
+                    WideFilmWords(
+                        movie, app.api, details = sides.details, detailsKnown = sides.detailsKnown, pending = state.loading,
+                        onPlay = { play(movie) }, onDownload = { startDownload(listOf(movie), movie, null) }, onDetails = { onOpenDetails(movie) },
+                    )
+                }
+            }
+            if (!wide) item(key = "banner") { TitleBanner(movie, app.api, listState) }
+            if (!wide) item(key = "info") {
                 FilmInfo(
                     movie, app.api, details = sides.details, detailsKnown = sides.detailsKnown, pending = state.loading,
                     onPlay = { play(movie) }, onDownload = { startDownload(listOf(movie), movie, null) }, onDetails = { onOpenDetails(movie) },
@@ -99,7 +111,10 @@ fun PhoneMovie(movieId: String, fallbackTitle: String, onBack: () -> Unit, onOpe
             item(key = "tabs") { SectionTabs(tabs, shown, modifier = Modifier.background(RoxyColors.background).padding(top = 14.dp)) { tab = it } }
             if (tabs[shown] == "Extras") {
                 item(key = "extras-top") { Spacer(Modifier.height(8.dp)) }
-                items(sides.extras, key = { "extra:" + it.id }) { x ->
+                if (wide) items(sides.extras.chunked(cards), key = { "extras:" + it.first().id }) { row ->
+                    EpisodeCards(row, cards) { x, place -> EpisodeCard(x, app.api, place, onClick = { play(x) }, onDownload = { startDownload(listOf(x), movie, null) }, onMarkWatched = { on -> scope.launch { app.markWatched(x.id, on) } }) }
+                }
+                else items(sides.extras, key = { "extra:" + it.id }) { x ->
                     PhoneEpisodeRow(
                         x, app.api,
                         onClick = { play(x) },

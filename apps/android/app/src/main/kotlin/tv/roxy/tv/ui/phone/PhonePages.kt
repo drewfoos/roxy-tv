@@ -28,8 +28,9 @@ class PhonePagePictures(private val api: RoxyApi, private val screen: () -> Disp
     private fun titlePictures(item: Item): List<PictureAsk> {
         val s = screen()
         val (w, h) = titleLogoBox(s)
+        val (across, high) = bannerBox(s) { PhoneBanner.kindOf(item, wide = true) }
         return listOfNotNull(
-            PhoneBanner.of(api, item, s.widthPixels, tall(s))?.let { PictureAsk(it, s.widthPixels, tall(s)) },
+            PhoneBanner.of(api, item, across, high)?.let { PictureAsk(it, across, high) },
             api.imageUrl(item, "logo", w, h)?.let { PictureAsk(it, w, h, fills = false) },
         )
     }
@@ -37,8 +38,9 @@ class PhonePagePictures(private val api: RoxyApi, private val screen: () -> Disp
     override fun title(title: DiscoverDetail): List<PictureAsk> {
         val s = screen()
         val (w, h) = titleLogoBox(s)
+        val (across, high) = bannerBox(s) { PhoneBanner.kindOf(title) }
         return listOfNotNull(
-            PhoneBanner.ofDiscover(api, title, s.widthPixels, tall(s))?.let { PictureAsk(it, s.widthPixels, tall(s)) },
+            PhoneBanner.ofDiscover(api, title, across, high)?.let { PictureAsk(it, across, high) },
             title.logo?.let { PictureAsk(it, w, h, fills = false) },
         )
     }
@@ -48,6 +50,10 @@ class PhonePagePictures(private val api: RoxyApi, private val screen: () -> Disp
         val high = with(Density(s.density)) { albumBannerHeight(s.widthPixels.toDp(), s.heightPixels.toDp()).roundToPx() }
         return listOfNotNull(artFrom(album.art, s.widthPixels, online = true, kept = kept, server = api.music::artUrl).address?.let { PictureAsk(it, s.widthPixels, high) })
     }
+
+    /** The box a title's picture stands in, in px: the page's width, or on a wide one what its [kind] of picture takes ([TitleWide]). */
+    private fun bannerBox(s: DisplayMetrics, kind: () -> String?): Pair<Int, Int> =
+        if (TitleWide.on(minOf(s.widthPixels, s.heightPixels) / s.density)) TitleWide.box(s, PhoneBanner.aspect(kind() ?: "backdrop")) else s.widthPixels to tall(s)
 
     private fun tall(s: DisplayMetrics) = (bannerHeight((s.heightPixels / s.density).dp).value * s.density).roundToInt()
 }

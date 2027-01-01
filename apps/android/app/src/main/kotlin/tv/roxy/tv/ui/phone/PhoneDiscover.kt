@@ -599,18 +599,203 @@ fun PhoneDiscoverDetail(
     // its faded foot. The header strip goes solid as the art fades, and the name takes it
     // over once the logo has scrolled under it.
     val density = LocalDensity.current
-    val banner = bannerHeight()
+    val wide = titleWide()
+    val banner = if (wide) titleWideHeight() else bannerHeight()
     val titleFromPx = with(density) { (banner - LogoOverlap + 30.dp).toPx() }
-    val stripPx = with(density) { 70.dp.toPx() }
-    val stripFromPx = titleFromPx - stripPx
-    val headerAlpha by remember { derivedStateOf { if (listState.firstVisibleItemIndex > 0) 1f else ((listState.firstVisibleItemScrollOffset - stripFromPx) / stripPx).coerceIn(0f, 1f) } }
-    val pinned by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > titleFromPx } }
+    val stripPx = with(density) { (if (wide) 44.dp else 70.dp).toPx() }
+    val stripFromPx = if (wide) 0f else titleFromPx - stripPx // (a wide page's words begin right under the strip)
+    val headerAlpha by remember(stripFromPx, stripPx) { derivedStateOf { if (listState.firstVisibleItemIndex > 0) 1f else ((listState.firstVisibleItemScrollOffset - stripFromPx) / stripPx).coerceIn(0f, 1f) } }
+    val pinned by remember(titleFromPx) { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > titleFromPx } }
+    val lines = if (wide) TextAlign.Start else TextAlign.Center
+    // What the page has under its name and facts: the seasons, where a request stands, the download.
+    val rest: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+        if (d.seasons.isNotEmpty()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 22.dp)) {
+                // The films are read apart from the page and how many will come is not
+                // known: a loading circle beside the heading says they are on their way.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Seasons", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
+                    if (filmsPending) {
+                        Spacer(Modifier.width(12.dp))
+                        tv.roxy.tv.ui.components.LoadingCircle(14.dp, tag = "films-pending")
+                        Spacer(Modifier.width(8.dp))
+                        Text("Looking for films", fontSize = 12.sp, color = RoxyColors.muted)
+                    }
+                }
+                val placed = placeFilms(films?.films.orEmpty(), d.seasons.map { it.number })
+                val filmRows: @Composable (List<tv.roxy.tv.api.DiscoverFilm>) -> Unit = { list ->
+                    list.forEach { f ->
+                        DiscoverFilmRow(
+                            f, requestsEnabled = films?.requestsEnabled == true,
+                            onOpen = {
+                                val lib = f.libraryItemId
+                                if (!lib.isNullOrEmpty()) onOpenMovie(lib, f.title) else f.tmdbId?.let { onOpenDiscover("movie", it) }
+                            },
+                            onRequest = { requestFilm(f) },
+                        )
+                    }
+                }
+                filmRows(placed.before)
+                d.seasons.forEach { sn ->
+                    val reqId = d.request?.takeIf { it.status == "sent" }?.id
+                    SeasonRow(
+                        sn, tmdbId = d.tmdbId, refreshKey = d.download?.updatedAt,
+                        canSearchAgain = d.download?.canSearch == true,
+                        onRequest = { requestSeasons(listOf(sn.number)) },
+                        onRequestEpisode = { code ->
+                            if (!d.requestsEnabled) setupPrompt = true
+                            else if (!busy) { busy = true; requestError = null; scope.launch { runCatching { app.api.discoverRequest(d.type, d.tmdbId, episodes = listOf(code)) }.onFailure(::failed); reload(); busy = false } }
+                        },
+                        // One episode: search for it again, or (admin) replace its failed / stalled download.
+                        episodeAction = if (reqId == null) null else { code, retry ->
+                            if (!busy) {
+                                busy = true
+                                scope.launch {
+                                    runCatching { if (retry) app.api.tryAnotherRelease(reqId, listOf(code)) else app.api.searchAgain(reqId, listOf(code)) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }
+                                    reload(); busy = false
+                                }
+                            }
+                        },
+                        admin = app.prefs.session.value.isAdmin,
+                    )
+                    filmRows(placed.after[sn.number].orEmpty())
+                }
+                if (placed.more.isNotEmpty()) {
+                    Text("More films", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
+                    filmRows(placed.more)
+                }
+                if (films?.auto == true) Text(
+                    "Story films of the seasons you requested are requested as they are announced.",
+                    fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        }
+        val dl = d.download
+        if (cardShown && dl != null && d.request != null) {
+            DownloadStatusCard(
+                dl, isMovie = d.isMovie, admin = app.prefs.session.value.isAdmin, busy = busy,
+                onSearchAgain = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.searchAgain(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
+                onTryAnother = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.tryAnotherRelease(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
+                modifier = Modifier.padding(top = 18.dp),
+            )
+            notice?.let { Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, textAlign = lines, modifier = Modifier.padding(top = 8.dp)) }
+        } else d.request?.let { r ->
+            val line = when (r.status) {
+                "sent" -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  sent to ${if (d.isMovie) "Radarr" else "Sonarr"}"
+                "failed" -> "Request failed  ·  ${r.error ?: "unknown error"}"
+                "approval" -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  waiting for an admin to approve"
+                "declined" -> "Request declined" + (r.error?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: "")
+                else -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  waiting for ${if (d.isMovie) "Radarr" else "Sonarr"}"
+            }
+            Text(line, fontSize = 12.sp, color = if (r.status == "failed" || r.status == "declined") RoxyColors.error else RoxyColors.muted, textAlign = lines, modifier = Modifier.padding(top = 16.dp))
+            // Admin: approve or decline a basic user's request right here.
+            if (r.status == "approval" && app.prefs.session.value.isAdmin) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 10.dp)) {
+                    GreyButton("Decline", modifier = Modifier.height(40.dp), onClick = {
+                        if (!busy) { busy = true; scope.launch { runCatching { app.api.declineRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
+                    })
+                    PlayButton("Approve", icon = Icons.Filled.Check, height = 40.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = {
+                        if (!busy) { busy = true; scope.launch { runCatching { app.api.approveRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
+                    })
+                }
+            }
+        }
+        if (!d.requestsEnabled && (!d.inLibrary || d.missingSeasons.isNotEmpty())) {
+            Text(
+                "Requests are off until ${if (d.isMovie) "Radarr" else "Sonarr"} is connected to Roxy Server.",
+                fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, textAlign = lines, modifier = Modifier.padding(top = 12.dp),
+            )
+        }
+    }
+    // Watch, Request, Remove: at the page's foot, on a wide page beside its picture.
+    val actions: @Composable (Modifier) -> Unit = { spot ->
+        val missing = d.missingSeasons
+        // Who asked, or an admin, takes a request away, whatever became of it (the server
+        // names who asked to those two only).
+        val mayRemove = d.request != null && (d.request.userId.isNotBlank() || app.prefs.session.value.isAdmin)
+        // Refusals show right over the button that caused them (notice too when the card is not there).
+        val message = requestError ?: notice?.takeIf { !cardShown }
+        Column(spot) {
+            if (message != null) Text(
+                message.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp,
+                color = if (requestError != null) RoxyColors.error else RoxyColors.muted, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            )
+            val openLibrary = { val id = d.libraryItemId; if (id != null) { if (d.isMovie) onOpenMovie(id, d.title) else onOpenSeries(id, d.title) } }
+            val ask: @Composable (Modifier) -> Unit = { place ->
+                if (!d.requestsEnabled) PlayButton(
+                    if (app.prefs.session.value.isAdmin) "Set up requests" else "Requests aren't set up",
+                    modifier = place, icon = Icons.Outlined.Settings, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White,
+                    onClick = { setupPrompt = true },
+                )
+                else PlayButton(
+                    when {
+                        busy -> "Requesting…"
+                        d.request?.status == "failed" || d.request?.status == "declined" -> "Request again"
+                        missing.isNotEmpty() && missing.size < d.seasons.count { !it.special } -> "Request ${missing.size} more season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}"
+                        else -> "Request${filmsSuffix(mainFilms.size)}"
+                    },
+                    modifier = place, icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
+                    // What this button sends is not known until the films are: no words yet, and no press.
+                    loading = filmsPending && !busy,
+                    onClick = {
+                        if (busy || filmsPending) return@PlayButton
+                        busy = true
+                        requestError = null
+                        scope.launch {
+                            runCatching { app.api.discoverRequest(d.type, d.tmdbId, films = mainFilms) }.onFailure(::failed)
+                            reload(); title.lookAgain(); busy = false
+                        }
+                    },
+                )
+            }
+            when {
+                d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
+                d.inLibrary -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
+                    GreyButton(if (busy) "…" else "Request ${missing.size} season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}", modifier = Modifier.height(44.dp), loading = filmsPending && !busy, onClick = { if (!filmsPending) requestSeasons(missing.map { it.number }, mainFilms) })
+                }
+                d.request != null && d.request.status != "failed" && d.request.status != "declined" && missing.isEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PlayButton(if (d.request.status == "approval") "Waiting for approval" else "Requested", modifier = Modifier.weight(1f), icon = Icons.Filled.Check, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White, onClick = {})
+                    if (mayRemove) GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
+                }
+                // One that failed, was declined or lacks seasons: asked for again, or taken away.
+                mayRemove -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ask(Modifier.weight(1f))
+                    GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
+                }
+                else -> ask(Modifier.fillMaxWidth())
+            }
+            // (Beside Watch and the seasons there is no room for a third.)
+            if (d.inLibrary && mayRemove) TextButton(onClick = { if (!busy) removing = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Remove request", fontSize = 13.sp, color = RoxyColors.muted)
+            }
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 120.dp)) {
             // TMDB's art: its vertical banner the server keeps (PhoneBanner), else TMDB's
             // backdrop; nothing is saved, and there is no art picker here.
-            item(key = "banner") { TitleBannerArt(d.title, listState) { w, h -> PhoneBanner.ofDiscover(app.api, d, w, h).also { tv.roxy.tv.ui.PageClock.names(clockId, "picture", it) } } }
-            item(key = "info") {
+            val picture = { w: Int, h: Int -> PhoneBanner.ofDiscover(app.api, d, w, h).also { tv.roxy.tv.ui.PageClock.names(clockId, "picture", it) } }
+            if (wide) item(key = "wide") {
+                WideTitleHero(d.logo, d.title, PhoneBanner.aspect(PhoneBanner.kindOf(d)), pick = picture) {
+                    FactsLine(
+                        age = d.officialRating?.takeIf { it.isNotBlank() }?.let { ageLabel(it) },
+                        facts = listOfNotNull(
+                            d.year?.toString(),
+                            d.seasonCount.takeIf { it > 0 }?.let { if (it == 1) "1 Season" else "$it Seasons" },
+                            d.runtimeMinutes.takeIf { it > 0 && d.isMovie }?.let { "${it / 60}h ${it % 60}m".removePrefix("0h ") },
+                        ),
+                    )
+                    WideAbout(d.rating, null, d.genres)
+                    d.overview?.takeIf { it.isNotBlank() }?.let { WideStory(it, lines = if (d.isMovie) 5 else 3, opens = clockId.takeIf { d.isMovie }) } // (a series' whole text is on "More details")
+                    if (!d.isMovie) Text("More details", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, modifier = Modifier.padding(top = 6.dp).clickable { onMoreDetails(d.title) }.padding(vertical = 6.dp))
+                    actions(Modifier.padding(top = 14.dp).widthIn(max = 380.dp).fillMaxWidth())
+                }
+            }
+            if (wide) item(key = "rest") { Column(modifier = Modifier.padding(horizontal = PhonePad).widthIn(max = WideRest).fillMaxWidth(), content = rest) }
+            if (!wide) item(key = "banner") { TitleBannerArt(d.title, listState, pick = picture) }
+            if (!wide) item(key = "info") {
                 TitleLogoColumn(logo = d.logo, title = d.title) {
                     FactsLine(
                         age = d.officialRating?.takeIf { it.isNotBlank() }?.let { ageLabel(it) },
@@ -637,103 +822,7 @@ fun PhoneDiscoverDetail(
                             modifier = Modifier.padding(top = 10.dp).clickable { onMoreDetails(d.title) }.padding(vertical = 4.dp, horizontal = 8.dp),
                         )
                     }
-                    if (d.seasons.isNotEmpty()) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(top = 22.dp)) {
-                            // The films are read apart from the page and how many will come is not
-                            // known: a loading circle beside the heading says they are on their way.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Seasons", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground)
-                                if (filmsPending) {
-                                    Spacer(Modifier.width(12.dp))
-                                    tv.roxy.tv.ui.components.LoadingCircle(14.dp, tag = "films-pending")
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Looking for films", fontSize = 12.sp, color = RoxyColors.muted)
-                                }
-                            }
-                            val placed = placeFilms(films?.films.orEmpty(), d.seasons.map { it.number })
-                            val filmRows: @Composable (List<tv.roxy.tv.api.DiscoverFilm>) -> Unit = { list ->
-                                list.forEach { f ->
-                                    DiscoverFilmRow(
-                                        f, requestsEnabled = films?.requestsEnabled == true,
-                                        onOpen = {
-                                            val lib = f.libraryItemId
-                                            if (!lib.isNullOrEmpty()) onOpenMovie(lib, f.title) else f.tmdbId?.let { onOpenDiscover("movie", it) }
-                                        },
-                                        onRequest = { requestFilm(f) },
-                                    )
-                                }
-                            }
-                            filmRows(placed.before)
-                            d.seasons.forEach { sn ->
-                                val reqId = d.request?.takeIf { it.status == "sent" }?.id
-                                SeasonRow(
-                                    sn, tmdbId = d.tmdbId, refreshKey = d.download?.updatedAt,
-                                    canSearchAgain = d.download?.canSearch == true,
-                                    onRequest = { requestSeasons(listOf(sn.number)) },
-                                    onRequestEpisode = { code ->
-                                        if (!d.requestsEnabled) setupPrompt = true
-                                        else if (!busy) { busy = true; requestError = null; scope.launch { runCatching { app.api.discoverRequest(d.type, d.tmdbId, episodes = listOf(code)) }.onFailure(::failed); reload(); busy = false } }
-                                    },
-                                    // One episode: search for it again, or (admin) replace its failed / stalled download.
-                                    episodeAction = if (reqId == null) null else { code, retry ->
-                                        if (!busy) {
-                                            busy = true
-                                            scope.launch {
-                                                runCatching { if (retry) app.api.tryAnotherRelease(reqId, listOf(code)) else app.api.searchAgain(reqId, listOf(code)) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }
-                                                reload(); busy = false
-                                            }
-                                        }
-                                    },
-                                    admin = app.prefs.session.value.isAdmin,
-                                )
-                                filmRows(placed.after[sn.number].orEmpty())
-                            }
-                            if (placed.more.isNotEmpty()) {
-                                Text("More films", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = RoxyColors.muted, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
-                                filmRows(placed.more)
-                            }
-                            if (films?.auto == true) Text(
-                                "Story films of the seasons you requested are requested as they are announced.",
-                                fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, modifier = Modifier.padding(top = 10.dp),
-                            )
-                        }
-                    }
-                    val dl = d.download
-                    if (cardShown && dl != null && d.request != null) {
-                        DownloadStatusCard(
-                            dl, isMovie = d.isMovie, admin = app.prefs.session.value.isAdmin, busy = busy,
-                            onSearchAgain = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.searchAgain(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
-                            onTryAnother = { val id = d.request.id; busy = true; scope.launch { runCatching { app.api.tryAnotherRelease(id) }.onFailure { t -> notice = tv.roxy.tv.data.friendlyError(t) }; reload(); busy = false } },
-                            modifier = Modifier.padding(top = 18.dp),
-                        )
-                        notice?.let { Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp)) }
-                    } else d.request?.let { r ->
-                        val line = when (r.status) {
-                            "sent" -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  sent to ${if (d.isMovie) "Radarr" else "Sonarr"}"
-                            "failed" -> "Request failed  ·  ${r.error ?: "unknown error"}"
-                            "approval" -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  waiting for an admin to approve"
-                            "declined" -> "Request declined" + (r.error?.takeIf { it.isNotBlank() }?.let { "  ·  $it" } ?: "")
-                            else -> "Requested by ${r.userName.ifEmpty { "someone" }}  ·  waiting for ${if (d.isMovie) "Radarr" else "Sonarr"}"
-                        }
-                        Text(line, fontSize = 12.sp, color = if (r.status == "failed" || r.status == "declined") RoxyColors.error else RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
-                        // Admin: approve or decline a basic user's request right here.
-                        if (r.status == "approval" && app.prefs.session.value.isAdmin) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 10.dp)) {
-                                GreyButton("Decline", modifier = Modifier.height(40.dp), onClick = {
-                                    if (!busy) { busy = true; scope.launch { runCatching { app.api.declineRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
-                                })
-                                PlayButton("Approve", icon = Icons.Filled.Check, height = 40.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = {
-                                    if (!busy) { busy = true; scope.launch { runCatching { app.api.approveRequest(r.id) }.onFailure(::failed); reload(); busy = false } }
-                                })
-                            }
-                        }
-                    }
-                    if (!d.requestsEnabled && (!d.inLibrary || d.missingSeasons.isNotEmpty())) {
-                        Text(
-                            "Requests are off until ${if (d.isMovie) "Radarr" else "Sonarr"} is connected to Roxy Server.",
-                            fontSize = 12.sp, lineHeight = 16.sp, color = RoxyColors.muted, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp),
-                        )
-                    }
+                    rest()
                 }
             }
             // On solid black like everything under the logo: the banner stays pinned behind the
@@ -741,7 +830,7 @@ fun PhoneDiscoverDetail(
             if (d.isMovie) item(key = "details") {
                 Column(modifier = Modifier.fillMaxWidth().background(RoxyColors.background)) {
                     val m = title.details
-                    if (m != null) DetailsSections(m, onOpenPerson = onOpenPerson, showTagline = false) // the tagline is under the title already
+                    if (m != null) DetailsSections(m, onOpenPerson = onOpenPerson, showTagline = false, showStory = !wide) // the tagline is under the title already
                     else Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         BoneLine(width = 120.dp, height = 16.dp); repeat(4) { BoneLine(width = 300.dp, height = 12.dp) }
                     }
@@ -756,77 +845,19 @@ fun PhoneDiscoverDetail(
             if (pinned) Text(d.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 10.dp))
         }
         if (setupPrompt) RequestsSetupDialog(if (d.isMovie) "movie" else "tv", onDismiss = { setupPrompt = false })
-        Box(
+        if (!wide) Box(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to RoxyColors.background.copy(alpha = 0.96f), 1f to RoxyColors.background))
                 .navigationBarsPadding().padding(start = PhonePad, end = PhonePad, top = 24.dp, bottom = 12.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            val missing = d.missingSeasons
-            // Who asked, or an admin, takes a request away, whatever became of it (the server
-            // names who asked to those two only).
-            val mayRemove = d.request != null && (d.request.userId.isNotBlank() || app.prefs.session.value.isAdmin)
-            // Refusals show right over the button that caused them (notice too when the card is not there).
-            val message = requestError ?: notice?.takeIf { !cardShown }
-            Column(Modifier.widthIn(max = Across.Measure).fillMaxWidth()) {
-                if (message != null) Text(
-                    message.replaceFirstChar { c -> c.uppercase() }, fontSize = 13.sp, lineHeight = 18.sp,
-                    color = if (requestError != null) RoxyColors.error else RoxyColors.muted, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                )
-                val openLibrary = { val id = d.libraryItemId; if (id != null) { if (d.isMovie) onOpenMovie(id, d.title) else onOpenSeries(id, d.title) } }
-                val ask: @Composable (Modifier) -> Unit = { place ->
-                    if (!d.requestsEnabled) PlayButton(
-                        if (app.prefs.session.value.isAdmin) "Set up requests" else "Requests aren't set up",
-                        modifier = place, icon = Icons.Outlined.Settings, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White,
-                        onClick = { setupPrompt = true },
-                    )
-                    else PlayButton(
-                        when {
-                            busy -> "Requesting…"
-                            d.request?.status == "failed" || d.request?.status == "declined" -> "Request again"
-                            missing.isNotEmpty() && missing.size < d.seasons.count { !it.special } -> "Request ${missing.size} more season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}"
-                            else -> "Request${filmsSuffix(mainFilms.size)}"
-                        },
-                        modifier = place, icon = Icons.Outlined.AddCircleOutline, height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent,
-                        // What this button sends is not known until the films are: no words yet, and no press.
-                        loading = filmsPending && !busy,
-                        onClick = {
-                            if (busy || filmsPending) return@PlayButton
-                            busy = true
-                            requestError = null
-                            scope.launch {
-                                runCatching { app.api.discoverRequest(d.type, d.tmdbId, films = mainFilms) }.onFailure(::failed)
-                                reload(); title.lookAgain(); busy = false
-                            }
-                        },
-                    )
-                }
-                when {
-                    d.inLibrary && (d.seasons.isEmpty() || missing.isEmpty()) -> PlayButton("Watch", modifier = Modifier.fillMaxWidth(), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
-                    d.inLibrary -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayButton("Watch", modifier = Modifier.weight(1f), height = 44.dp, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = openLibrary)
-                        GreyButton(if (busy) "…" else "Request ${missing.size} season${if (missing.size == 1) "" else "s"}${filmsSuffix(mainFilms.size)}", modifier = Modifier.height(44.dp), loading = filmsPending && !busy, onClick = { if (!filmsPending) requestSeasons(missing.map { it.number }, mainFilms) })
-                    }
-                    d.request != null && d.request.status != "failed" && d.request.status != "declined" && missing.isEmpty() -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PlayButton(if (d.request.status == "approval") "Waiting for approval" else "Requested", modifier = Modifier.weight(1f), icon = Icons.Filled.Check, height = 44.dp, pill = true, container = ButtonGrey, content = Color.White, onClick = {})
-                        if (mayRemove) GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
-                    }
-                    // One that failed, was declined or lacks seasons: asked for again, or taken away.
-                    mayRemove -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ask(Modifier.weight(1f))
-                        GreyButton("Remove", modifier = Modifier.height(44.dp), onClick = { if (!busy) removing = true })
-                    }
-                    else -> ask(Modifier.fillMaxWidth())
-                }
-                // (Beside Watch and the seasons there is no room for a third.)
-                if (d.inLibrary && mayRemove) TextButton(onClick = { if (!busy) removing = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("Remove request", fontSize = 13.sp, color = RoxyColors.muted)
-                }
-            }
+            actions(Modifier.widthIn(max = Across.Measure).fillMaxWidth())
         }
     }
 }
+
+/** The widest the seasons and a request's state get on a wide page: a row's words and its button belong together. */
+private val WideRest = 720.dp
 
 /**
  * A film of the series in the season list: its title with what it is ("Side story",

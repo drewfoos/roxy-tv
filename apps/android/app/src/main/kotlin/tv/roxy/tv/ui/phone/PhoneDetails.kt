@@ -135,7 +135,7 @@ fun PhoneDetails(itemId: String, fallbackTitle: String, onBack: () -> Unit, onOp
  * room for the details itself).
  */
 @Composable
-internal fun DetailsSections(d: ItemDetails, onOpenPerson: (CastMember) -> Unit = {}, showTagline: Boolean = true) {
+internal fun DetailsSections(d: ItemDetails, onOpenPerson: (CastMember) -> Unit = {}, showTagline: Boolean = true, showStory: Boolean = true) {
     val context = LocalContext.current
     val item = d.item
     val x = d.tmdb
@@ -144,7 +144,7 @@ internal fun DetailsSections(d: ItemDetails, onOpenPerson: (CastMember) -> Unit 
     Column(modifier = Modifier.padding(horizontal = PhonePad)) {
         x?.tagline?.takeIf { showTagline && it.isNotBlank() }?.let { Text(it, fontSize = 14.sp, fontStyle = FontStyle.Italic, color = RoxyColors.muted, modifier = Modifier.padding(top = 8.dp)) }
 
-        item.overview?.takeIf { it.isNotBlank() }?.let {
+        item.overview?.takeIf { showStory && it.isNotBlank() }?.let {
             DetailSection("Synopsis")
             Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = RoxyColors.onBackground.copy(alpha = 0.9f))
         }

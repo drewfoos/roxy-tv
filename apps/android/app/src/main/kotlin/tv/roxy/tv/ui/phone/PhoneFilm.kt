@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -125,6 +126,34 @@ internal fun FilmInfo(
     }
 }
 
+/** What stands beside a film's picture on a wide page ([TitleWide]): [FilmInfo]'s, with the buttons in one line under them. */
+@Composable
+internal fun WideFilmWords(
+    movie: Item, api: RoxyApi, details: ItemDetails?, detailsKnown: Boolean, pending: Boolean,
+    onPlay: () -> Unit, onDownload: () -> Unit, onDetails: () -> Unit,
+) {
+    if (titleInfoPending(movie, pending)) WideWordsWaiting()
+    else {
+        FactsLine(age = movie.officialRating?.takeIf { it.isNotBlank() }?.let { ageLabel(it) }, audio = null, facts = listOfNotNull(filmYear(movie), filmLength(movie.runtimeMinutes), audioBadge(movie), filmPicture(movie)))
+        WideAbout(movie.communityRating, movie.ratingCount, movie.genres)
+        movie.overview?.takeIf { it.isNotBlank() }?.let { WideStory(it, lines = 3, opens = movie.id) }
+        Box(Modifier.widthIn(max = TitleWide.Words)) { FilmCredits(details, detailsKnown, onDetails) }
+        filmLeft(movie)?.let { left ->
+            Row(modifier = Modifier.width(WideFilmButton * 2 + 12.dp).padding(top = 12.dp).testTag("film-progress"), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp))) { ProgressBar(movie.progressFraction ?: 0f) }
+                Text(left, fontSize = 12.sp, color = FactsGrey, modifier = Modifier.padding(start = 12.dp))
+            }
+        }
+    }
+    WideButtons {
+        PlayButton(filmPlayLabel(movie), modifier = Modifier.width(WideFilmButton).testTag("film-play"), height = FilmButtonHeight, pill = true, container = ShowsColors.accent, content = ShowsColors.onAccent, onClick = { if (movie.isPlayable) onPlay() })
+        DownloadWideButton(movie, onDownload = onDownload, modifier = Modifier.width(WideFilmButton).testTag("film-download"), corner = FilmButtonHeight / 2)
+        FilmSigns(movie, onDetails, modifier = Modifier)
+    }
+}
+
+private val WideFilmButton = 210.dp
+
 internal val FilmButtonHeight = 46.dp
 internal val FilmButtonCorner = 6.dp
 
@@ -146,14 +175,14 @@ private fun FilmCredits(details: ItemDetails?, known: Boolean, onDetails: () -> 
 
 /** The small signs under the story, from the left as Netflix's: what can be done with the film beside playing it. */
 @Composable
-private fun FilmSigns(movie: Item, onDetails: () -> Unit) {
+private fun FilmSigns(movie: Item, onDetails: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
     val context = LocalContext.current
     val app = RoxyApp.get(context)
     val scope = rememberCoroutineScope()
     // Shown as pressed at once, and put back if the server did not take it (which is said by itself).
     var saved by remember(movie.id, movie.userData?.isFavorite) { mutableStateOf(movie.userData?.isFavorite == true) }
     var watched by remember(movie.id, movie.isWatched) { mutableStateOf(movie.isWatched) }
-    Row(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+    Row(modifier = modifier) {
         FilmSign(if (saved) Icons.Filled.Check else Icons.Outlined.Add, "Watchlist", if (saved) "On your Watchlist" else "Add to Watchlist") {
             val want = !saved
             saved = want

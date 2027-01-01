@@ -268,7 +268,7 @@ private fun DownloadChoices(item: Item, entry: DownloadEntry?, open: Boolean, on
 
 /** A film's Download across its page, as large as its Play: what it says is where the download stands, and a line along its foot how far it is. */
 @Composable
-internal fun DownloadWideButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modifier) {
+internal fun DownloadWideButton(item: Item, onDownload: () -> Unit, modifier: Modifier = Modifier, corner: Dp = FilmButtonCorner) {
     val app = RoxyApp.get(LocalContext.current)
     val index by app.downloads.index.collectAsStateWithLifecycle()
     val entry = index.entries[item.id]
@@ -276,7 +276,7 @@ internal fun DownloadWideButton(item: Item, onDownload: () -> Unit, modifier: Mo
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(FilmButtonHeight).clip(RoundedCornerShape(FilmButtonCorner)).background(ChipGrey)
+            modifier = Modifier.fillMaxWidth().height(FilmButtonHeight).clip(RoundedCornerShape(corner)).background(ChipGrey)
                 .drawBehind { entry?.takeIf { !it.isDone && it.fraction > 0f }?.let { val line = 3.dp.toPx(); drawRect(accent, topLeft = Offset(0f, size.height - line), size = Size(size.width * it.fraction.coerceAtMost(1f), line)) } }
                 .clickable(enabled = item.isPlayable || entry != null) { if (entry == null) onDownload() else open = true }
                 .alpha(if (item.isPlayable || entry != null) 1f else 0.5f).padding(horizontal = 14.dp),
