@@ -443,7 +443,9 @@ func (s *Service) scanFolder(ctx context.Context, folder model.MangaFolder) (Fol
 		v := parseVolume(f.name, title)
 		want := store.MangaFile{EditionID: editionID, Path: f.path, Size: f.size, Mtime: f.mtime, ReadRule: readRule,
 			Row: store.MangaVolumeRow{Unit: v.Unit, Number: v.Number, NumberEnd: v.NumberEnd, ChapterFrom: v.ChapterFrom, ChapterTo: v.ChapterTo, Title: v.Title}}
-		if had && k.Size == f.size && k.Mtime == f.mtime && k.ReadRule == readRule {
+		// (A backup has no pictures: after a restore the covers are made again.)
+		lost := k.Cover != "" && !s.art.Has(k.Cover)
+		if had && k.Size == f.size && k.Mtime == f.mtime && k.ReadRule == readRule && !lost {
 			want.ID, want.Identity = k.ID, k.Identity
 			if k.Missing || k.EditionID != editionID || !k.Row.Same(want.Row) {
 				if err := s.store.PlaceMangaVolume(ctx, want); err != nil {

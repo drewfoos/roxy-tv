@@ -3,6 +3,7 @@ package manga
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/metadata"
@@ -23,6 +24,9 @@ func (s *Service) askDetails(ctx context.Context) error {
 		return nil
 	}
 	ctx = metadata.Background(ctx)
+	if err := s.askForLostPictures(ctx); err != nil {
+		return err
+	}
 	now := time.Now()
 	list, err := s.store.MangaUnasked(ctx, now.Add(-askAgainFailed), now.Add(-askAgainUnknown))
 	if err != nil {
@@ -47,6 +51,24 @@ func (s *Service) askDetails(ctx context.Context) error {
 		}
 		if failures++; failures >= givesUpAfter {
 			return nil
+		}
+	}
+	return nil
+}
+
+// askForLostPictures puts the series whose pictures are not in the picture store among those
+// to ask for: a backup has the database alone, and after a restore nothing else would fetch
+// them again. One that is asked for in vain waits like any other (askAgainFailed).
+func (s *Service) askForLostPictures(ctx context.Context) error {
+	pictures, err := s.store.MangaPictures(ctx)
+	if err != nil {
+		return err
+	}
+	for id, hashes := range pictures {
+		if slices.ContainsFunc(hashes, func(h string) bool { return !s.art.Has(h) }) {
+			if err := s.store.MangaAskAgain(ctx, id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

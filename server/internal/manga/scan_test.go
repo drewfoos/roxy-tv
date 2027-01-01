@@ -410,6 +410,64 @@ func TestDetailsAreAskedOnce(t *testing.T) {
 	}
 }
 
+// A backup holds the database and no pictures: after a restore every cover was gone, and
+// stayed gone, as neither the files nor what was asked of them had changed.
+func TestPicturesThatAreLostAreMadeAgain(t *testing.T) {
+	w := newWorld(t)
+	w.volume("Frieren/Frieren v01.cbr", 3, 200, 300)
+	w.volume("Akira/Akira v01.cbr", 3, 200, 300)
+	w.said.known["Frieren"] = &metadata.Manga{ID: 1, Title: "Frieren", Cover: "https://pictures/cover", Banner: "https://pictures/banner"}
+	w.scan()
+	inUse := func() map[string]bool {
+		t.Helper()
+		all, err := w.st.MangaArtInUse(context.Background())
+		if err != nil || len(all) < 2 {
+			t.Fatalf("%d pictures in use, %v", len(all), err)
+		}
+		return all
+	}
+	before := inUse()
+	if err := os.RemoveAll(w.svc.art.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	if res := w.scan(); res.Updated != 2 || res.Added != 0 {
+		t.Errorf("read again: %+v", res)
+	}
+	after := inUse()
+	for hash := range before {
+		if !after[hash] || !w.svc.art.Has(hash) {
+			t.Errorf("picture %s is not there again", hash)
+		}
+	}
+	if len(w.said.asked) != 3 { // (Akira is not known there, and has no picture to lose)
+		t.Errorf("asked of %v", w.said.asked)
+	}
+	// And once they are there, nothing is read or asked again.
+	if res := w.scan(); res.Updated != 0 || len(w.said.asked) != 3 {
+		t.Errorf("read again with nothing lost: %+v, asked of %v", res, w.said.asked)
+	}
+}
+
+// With AniList away the rest is not held up, and the details in hand stay.
+func TestALostPictureAniListDoesNotGiveKeepsTheDetails(t *testing.T) {
+	w := newWorld(t)
+	w.volume("Frieren/Frieren v01.cbr", 3, 200, 300)
+	w.said.known["Frieren"] = &metadata.Manga{ID: 1, Title: "Frieren: Beyond Journey\u2019s End", Cover: "https://pictures/cover"}
+	w.scan()
+	if err := os.RemoveAll(w.svc.art.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	w.said.err = errors.New("away")
+	w.scan()
+	w.scan()
+	if len(w.said.asked) != 2 {
+		t.Errorf("asked of %v: a question that failed waits its time", w.said.asked)
+	}
+	if l := w.shelf(); len(l.Series) != 1 || l.Series[0].Title != "Frieren: Beyond Journey\u2019s End" {
+		t.Errorf("the details went with the picture: %+v", l.Series)
+	}
+}
+
 func TestDetailsThatFailAreLeftForLater(t *testing.T) {
 	w := newWorld(t)
 	for i := range 6 {

@@ -81,6 +81,7 @@ func (s *Store) MangaAny(ctx context.Context) (bool, error) {
 // MangaFile is a volume's file as the library knows it.
 type MangaFile struct {
 	ID, EditionID, Path, Identity string
+	Cover                         string // the picture kept of it ("": none)
 	Size, Mtime                   int64
 	ReadRule                      int
 	Missing                       bool
@@ -104,10 +105,10 @@ func (a MangaVolumeRow) Same(b MangaVolumeRow) bool {
 func (s *Store) MangaFiles(ctx context.Context, folder int64) ([]MangaFile, error) {
 	return all(ctx, s.db, func(rows row) (MangaFile, error) {
 		var f MangaFile
-		err := rows.Scan(&f.ID, &f.EditionID, &f.Path, &f.Identity, &f.Size, &f.Mtime, &f.ReadRule, flag(&f.Missing),
+		err := rows.Scan(&f.ID, &f.EditionID, &f.Path, &f.Identity, &f.Cover, &f.Size, &f.Mtime, &f.ReadRule, flag(&f.Missing),
 			&f.Row.Unit, realOrNone(&f.Row.Number), realOrNone(&f.Row.NumberEnd), realOrNone(&f.Row.ChapterFrom), realOrNone(&f.Row.ChapterTo), &f.Row.Title)
 		return f, err
-	}, `SELECT v.id, v.edition_id, v.path, v.identity, v.size, v.mtime, v.read_rule, v.missing_since IS NOT NULL, v.unit, v.number, v.number_end, v.chapter_from, v.chapter_to, v.title
+	}, `SELECT v.id, v.edition_id, v.path, v.identity, v.cover, v.size, v.mtime, v.read_rule, v.missing_since IS NOT NULL, v.unit, v.number, v.number_end, v.chapter_from, v.chapter_to, v.title
 		FROM manga_volumes v JOIN manga_editions e ON e.id = v.edition_id JOIN manga_series s ON s.id = e.series_id WHERE s.folder_id = ?`, folder)
 }
 
@@ -252,6 +253,30 @@ func (s *Store) MangaUnasked(ctx context.Context, failedBefore, unknownBefore ti
 	}, `SELECT id, dir, name, COALESCE(folder_year, 0) FROM manga_series
 		WHERE asked_at IS NULL OR (asked_ok = 0 AND asked_at < ?) OR (asked_ok = 1 AND anilist_id IS NULL AND asked_at < ?) ORDER BY sort_title`,
 		failedBefore.UTC().Format(TimeFormat), unknownBefore.UTC().Format(TimeFormat))
+}
+
+// MangaPictures is the pictures AniList gave of each series it knows, by the series' id.
+func (s *Store) MangaPictures(ctx context.Context) (map[string][]string, error) {
+	out := map[string][]string{}
+	err := each(ctx, s.db, func(rows row) error {
+		var id, cover, banner string
+		if err := rows.Scan(&id, &cover, &banner); err != nil {
+			return err
+		}
+		for _, hash := range []string{cover, banner} {
+			if hash != "" {
+				out[id] = append(out[id], hash)
+			}
+		}
+		return nil
+	}, `SELECT id, cover, banner FROM manga_series WHERE asked_ok = 1 AND (cover <> '' OR banner <> '')`)
+	return out, err
+}
+
+// MangaAskAgain has a series asked for anew. What is known of it stays until there is an answer.
+func (s *Store) MangaAskAgain(ctx context.Context, id string) error {
+	_, err := execSQL(ctx, s.db, `UPDATE manga_series SET asked_at = NULL WHERE id = ?`, id)
+	return err
 }
 
 // MangaDetails is what AniList says of a series.
