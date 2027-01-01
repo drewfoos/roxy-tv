@@ -103,7 +103,8 @@ class PagesAheadTest {
         waitFor("its pictures come") { disk.toList() == listOf("banner/m1", "poster/m1") }
         assertEquals("Film m1", open("m1")?.item?.title)
         assertEquals("it opens with what was read", 1, asked("m1"))
-        assertEquals("and its pictures are made ready", listOf("banner/m1", "poster/m1"), memory.toList())
+        // (By another coroutine than the one that gives the page: perhaps a moment later.)
+        waitFor("and its pictures are made ready") { memory.toList() == listOf("banner/m1", "poster/m1") }
     }
 
     // The remote rests on a card and the finger, or OK, comes to the same one: the guess is that page already.
