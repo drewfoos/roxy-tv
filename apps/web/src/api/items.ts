@@ -23,10 +23,16 @@ export function episodeCode(it: Item): string {
   return e != null ? `S${s} E${e}` : `S${s}`
 }
 
-/** "E3" style number for the episode page header. */
+/**
+ * How an episode is called wherever it stands outside its season's list: "S1 E3", "Special 2",
+ * "E120" where no season is known, null without a number. Always with the season: "E3" alone
+ * could be any season's. (The app's `shortEpisode`.)
+ */
 export function episodeNumber(it: Item): string | null {
   const e = it.indexAired ?? it.indexAbsolute
-  return e != null ? `E${e}` : null
+  if (e == null) return null
+  if (it.seasonAired == null) return `E${e}`
+  return it.seasonAired === 0 ? `Special ${e}` : `S${it.seasonAired} E${e}`
 }
 
 /** Whole minutes, or null when unknown. */

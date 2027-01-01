@@ -431,9 +431,8 @@ fun PhoneEpisode(
                     Column(modifier = Modifier.padding(horizontal = PhonePad, vertical = 14.dp)) {
                         // Series name over an episode; "Movie" over a film.
                         (ep.seriesTitle?.takeIf { it.isNotBlank() } ?: if (ep.isMovie) "Movie" else null)?.let { Text(it, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShowsColors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        val code = if (ep.isMovie) null else (ep.indexAired ?: ep.indexAbsolute)?.let { "E$it" }
                         Text(
-                            listOfNotNull(code, ep.title.takeIf { it.isNotBlank() }).joinToString(" - "),
+                            playingName(ep),
                             fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold, color = RoxyColors.onBackground, modifier = Modifier.padding(top = 4.dp),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
@@ -471,6 +470,7 @@ fun PhoneEpisode(
                             onClick = { onOpenEpisode(next) },
                             onDownload = { startDownload(listOf(next), downloadTitle(next, series), seasonName(next)) },
                             onMarkWatched = { on -> scope.launch { app.markWatched(next.id, on) } },
+                            name = playingName(next),
                         )
                     }
                     // A film's cast (the series page keeps it under More details): the player
@@ -500,6 +500,9 @@ fun PhoneEpisode(
  * Three lines of synopsis with "...Read more" inline at the end of the third, the way
  * Crunchyroll does it; tapping anywhere expands, and a synopsis that fits gets no link.
  */
+/** "S1 E3 - Its name", as an episode is called on the player's page; a film by its name. */
+internal fun playingName(ep: Item): String = listOf(tv.roxy.tv.data.downloads.shortEpisode(ep), ep.title).filter { it.isNotBlank() }.joinToString(" - ")
+
 /**
  * What an episode downloaded from its page is filed under: its series, never the episode
  * itself (filed under itself, it was a show of its own on the Downloads page and its "Find

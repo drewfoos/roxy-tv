@@ -15,12 +15,17 @@ data class UpNext(val entry: DownloadEntry, val label: String)
 internal fun playedAtMs(item: Item): Long =
     item.userData?.lastPlayedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
 
-/** "S1 E3", "Special 2", or "" for a film. */
+/**
+ * How an episode is called wherever it stands outside its season's list: "S1 E3", "Special 2",
+ * "E120" where no season is known; "" for a film. Always with the season: "E3" alone could be
+ * any season's.
+ */
 internal fun shortEpisode(item: Item): String {
     if (!item.isEpisode) return ""
     val n = item.indexAired ?: item.indexAbsolute
-    val season = item.seasonAired ?: 0
+    val season = item.seasonAired
     return when {
+        season == null -> if (n != null) "E$n" else ""
         season == 0 -> if (n != null) "Special $n" else "Special"
         n != null -> "S$season E$n"
         else -> "Season $season"

@@ -1677,12 +1677,12 @@ data class Item(
             return null
         }
 
-    /** "S01E03" for episodes ("S01" when the episode number is unknown), "" otherwise. */
+    /** "S01E03" for episodes ("S01" when the episode number is unknown, "E03" when the season is), "" otherwise. */
     val episodeCode: String
         get() {
             if (!isEpisode) return ""
             val e = indexAired ?: indexAbsolute
-            return if (e != null) "S%02dE%02d".format(seasonAired ?: 0, e) else "S%02d".format(seasonAired ?: 0)
+            return seasonAired?.let { "S%02d".format(it) }.orEmpty() + e?.let { "E%02d".format(it) }.orEmpty()
         }
 
     /** Whole minutes, rounded; null when unknown or under half a minute. */

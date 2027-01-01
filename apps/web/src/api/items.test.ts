@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageLabel, audioBadge, episodeCode, languageName, minutesLabel, nextToPlay, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, sortEpisodes, soundLike, starScore, timeLeftLabel } from './items'
+import { ageLabel, audioBadge, episodeCode, episodeNumber, languageName, minutesLabel, nextToPlay, pickAudio, pickForcedSubtitle, pickSignsSubtitle, pickSubtitle, playLabel, progressFraction, ratingCountLabel, runtimeLabel, sortEpisodes, soundLike, starScore, timeLeftLabel } from './items'
 import type { Item, MediaSource, MediaStream } from './types'
 
 const item = (p: Partial<Item>) => ({ id: 'x', type: 'episode', title: 'T', ...p }) as Item
@@ -13,6 +13,14 @@ describe('episodes', () => {
     expect(episodeCode(item({ seasonAired: 1 }))).toBe('S1')
     expect(episodeCode(item({ type: 'movie' }))).toBe('')
   })
+
+  it('names an episode with its season, also in the first', () => {
+    expect(episodeNumber(ep(1, 3))).toBe('S1 E3')
+    expect(episodeNumber(ep(0, 2))).toBe('Special 2')
+    expect(episodeNumber(item({ indexAbsolute: 120 }))).toBe('E120')
+    expect(episodeNumber(item({ seasonAired: 1 }))).toBe(null)
+  })
+
   it('sorts by season, specials last', () => {
     expect(sortEpisodes([ep(0, 1), ep(2, 1), ep(1, 2), ep(1, 1)]).map((e) => e.id)).toEqual(['s1e1', 's1e2', 's2e1', 's0e1'])
   })

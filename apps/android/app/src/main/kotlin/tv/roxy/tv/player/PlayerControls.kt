@@ -437,13 +437,13 @@ fun PlayerControls(
                 when {
                     // The mini player carries no title: the page spells it out right under the video.
                     compact -> {}
-                    // Crunchyroll's: the series on top, "E3 — Title" under it, readable at arm's length.
+                    // Crunchyroll's: the series on top, "S1 E3 — Title" under it, readable at arm's length.
                     cr -> {
                         val (series, code) = splitSubtitle(state.subtitle)
                         if (series.isNotEmpty()) Text(series, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(code, state.title.takeIf { it.isNotEmpty() }).joinToString(" — "), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    // The TV: the series over "E3 - Title", on at most 60 % of the width so the clock keeps its room.
+                    // The TV: the series over "S1 E3 - Title", on at most 60 % of the width so the clock keeps its room.
                     else -> {
                         val (series, code) = splitSubtitle(state.subtitle)
                         if (series.isNotEmpty()) Text(series, color = Muted, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.5f))
@@ -649,10 +649,11 @@ private fun TvTopBar(state: PlayerUiState, onDetails: () -> Unit, onSettings: ()
     }
 }
 
-/** "KONOSUBA ...  S01E01" -> ("KONOSUBA ...", "E1"); a movie's year stays as the series line. */
-private fun splitSubtitle(sub: String): Pair<String, String?> {
-    val m = Regex("""\s*S(\d+)E(\d+)\s*$""").find(sub) ?: return sub to null
-    return sub.substring(0, m.range.first).trim() to "E${m.groupValues[2].toInt()}"
+/** "KONOSUBA ...  S01E01" -> ("KONOSUBA ...", "S1 E1"), a special's as "Special 1"; a movie's year stays as the series line. */
+internal fun splitSubtitle(sub: String): Pair<String, String?> {
+    val m = Regex("""(?:^|\s)(?:S(\d+))?E(\d+)\s*$""").find(sub) ?: return sub to null
+    val (season, n) = m.groupValues[1].toIntOrNull() to m.groupValues[2].toInt()
+    return sub.substring(0, m.range.first).trim() to when (season) { null -> "E$n"; 0 -> "Special $n"; else -> "S$season E$n" }
 }
 
 /** True inside the page's 16:9 box: the popups shrink to fit it. */

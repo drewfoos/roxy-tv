@@ -178,16 +178,7 @@ private fun HistoryTab(memory: FocusMemory, upKey: String, onFirst: (String?) ->
 
 /** "S1 E2  ·  10/27/2026": the season and episode, and the day it was last played. */
 private fun historyLine(item: Item, dateFormat: DateFormat): String {
-    val code = if (!item.isEpisode) "" else {
-        val ep = item.indexAired ?: item.indexAbsolute
-        val season = item.seasonAired
-        when {
-            ep == null -> ""
-            season == 0 -> "Special $ep"
-            season != null -> "S$season E$ep"
-            else -> "E$ep"
-        }
-    }
+    val code = if (item.isEpisode) episodeShort(item) else ""
     val day = item.userData?.lastPlayedAt?.let { runCatching { dateFormat.format(Date.from(java.time.Instant.parse(it))) }.getOrNull() }
     return listOfNotNull(code.ifEmpty { null }, day).joinToString("  \u00b7  ")
 }

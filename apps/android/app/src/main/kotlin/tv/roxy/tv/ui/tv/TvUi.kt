@@ -358,14 +358,10 @@ fun Modifier.okPress(enabled: Boolean, onClick: () -> Unit, onLongClick: (() -> 
         }
 }
 
-/** Crunchyroll's episode code: "E2" in the first season, "S2 E1" after it; "" when unknown. */
-fun episodeShort(item: Item): String {
-    val e = item.indexAired ?: item.indexAbsolute ?: return ""
-    val s = item.seasonAired
-    return if (s == null || s <= 1) "E$e" else "S$s E$e"
-}
+/** An episode's season and number, "S1 E2" ([shortEpisode]); "" when its number is not known. */
+fun episodeShort(item: Item): String = if ((item.indexAired ?: item.indexAbsolute) == null) "" else tv.roxy.tv.data.downloads.shortEpisode(item)
 
-/** The caption's action line for an episode card: "CONTINUE: E2" part-way through, "START WATCHING: E1" otherwise. */
+/** The caption's action line for an episode card: "CONTINUE: S1 E2" part-way through, "START WATCHING: S1 E1" otherwise. */
 fun continueLabel(item: Item): String {
     val code = episodeShort(item)
     val started = (item.userData?.positionMs ?: 0L) > 0
@@ -458,14 +454,14 @@ fun UrlPosterCard(title: String, url: String?, width: Dp, captionHeight: Dp, onC
 /**
  * Continue Watching's card on the TV (Crunchyroll's TV app, not its phone app): the
  * episode's still with the time ("23m left", "23m" when not started) and our blue progress
- * bar on it, then the caption: the show's name and "CONTINUE: E2" or, for the next episode
- * not started yet, "UP NEXT: E7".
+ * bar on it, then the caption: the show's name and "CONTINUE: S1 E2" or, for the next episode
+ * not started yet, "UP NEXT: S1 E7".
  */
 @Composable
 fun ContinueCard(item: Item, api: RoxyApi, width: Dp, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null) =
     ThumbCard(item, api, width = width, captionHeight = TvDims.ContinueCaption, titleLines = 1, secondLine = continueRowLabel(item), onClick = onClick, modifier = modifier, onFocused = onFocused, onLongClick = onLongClick, lineUnderTitle = true)
 
-/** Continue Watching's action line: "CONTINUE: E2" part-way, "UP NEXT: E7" for one not started. */
+/** Continue Watching's action line: "CONTINUE: S1 E2" part-way, "UP NEXT: S1 E7" for one not started. */
 fun continueRowLabel(item: Item): String {
     val code = episodeShort(item)
     val verb = if ((item.userData?.positionMs ?: 0L) > 0) "CONTINUE" else "UP NEXT"
@@ -474,8 +470,8 @@ fun continueRowLabel(item: Item): String {
 
 /**
  * A 16:9 card: the episode's still (or a title's key art), the minutes badge and progress
- * bar on the picture, then a caption with the title and [secondLine] ("CONTINUE: E2",
- * "E2 - 10/27/2026"). [titleLines] is 1 on Home's Continue Watching row and 2 in grids.
+ * bar on the picture, then a caption with the title and [secondLine] ("CONTINUE: S1 E2",
+ * "S1 E2 - 10/27/2026"). [titleLines] is 1 on Home's Continue Watching row and 2 in grids.
  */
 @Composable
 fun ThumbCard(

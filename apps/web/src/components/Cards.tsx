@@ -304,7 +304,7 @@ export function ThumbTile({ item, width = 320 }: { item: Item; width?: number })
   )
 }
 
-/** "Continue E2", "Play E2" or "Watch again E2" (no number for a film); `shown` is the item as the card draws it. */
+/** "Continue S1 E2", "Play S1 E2" or "Watch again S1 E2" (no number for a film); `shown` is the item as the card draws it. */
 export function playCta(item: Item, shown: Item): string {
   const resuming = (shown.userData?.positionMs ?? 0) > 0
   return [resuming ? 'Continue' : isWatched(shown) ? 'Watch again' : 'Play', isMovie(item) ? null : episodeNumber(item)].filter(Boolean).join(' ')
@@ -312,7 +312,7 @@ export function playCta(item: Item, shown: Item): string {
 
 /**
  * The dark panel that slides over an episode's (or a film's) still under the mouse: the
- * show, "E2 — Title", the air date, the synopsis, then "Continue E2" and the three-dot
+ * show, "S1 E2 — Title", the air date, the synopsis, then "Continue S1 E2" and the three-dot
  * menu. `shown` is the item as the card draws it (its own copy of watched).
  */
 function EpisodeHover({ item, shown, played, onPlayedChange, onMenuOpenChange, onRemoveFromContinue, removing }: { item: Item; shown: Item; played: boolean; onPlayedChange: (v: boolean) => void; onMenuOpenChange: (open: boolean) => void; onRemoveFromContinue?: () => void; removing?: boolean }) {

@@ -85,7 +85,7 @@ class PhoneSettingsTest {
 
     @Test fun theEpisodeTitleStaysInView() {
         show()
-        val title = compose.onNodeWithText("E2 — An Explosion for This Chunchunmaru!", substring = true)
+        val title = compose.onNodeWithText("S1 E2 — An Explosion for This Chunchunmaru!", substring = true)
         title.assertIsDisplayed()
         val page = compose.onNodeWithText("Playback Settings").getUnclippedBoundsInRoot().top
         assertTrue("the page starts below the title", title.getUnclippedBoundsInRoot().bottom <= page)
@@ -175,7 +175,7 @@ class PhoneSettingsTest {
             assertEquals("still open, same list", Sheet.Quality, sheet)
         }
         // Sideways, the title bar shows over the page.
-        compose.onNodeWithText("E2 — An Explosion for This Chunchunmaru!").assertIsDisplayed()
+        compose.onNodeWithText("S1 E2 — An Explosion for This Chunchunmaru!").assertIsDisplayed()
     }
 
     @Test fun backClosesThePage() {
