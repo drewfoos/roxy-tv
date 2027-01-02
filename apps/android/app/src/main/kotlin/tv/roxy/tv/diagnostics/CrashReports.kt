@@ -18,17 +18,21 @@ import java.io.File
 object CrashReports {
     private fun file(context: Context) = File(context.filesDir, "last-crash.txt")
 
+    /** What was told of a crash before the app: told after it. Asked once, so that no handler of ours is ever behind another. */
+    private val before = Thread.getDefaultUncaughtExceptionHandler()
+
+    /** (The process keeps what it is given here, so no app is in it: a unit-test run makes one for every test, and kept them all.) */
     fun install(context: Context) {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        val to = file(context)
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
-                file(context).writeText(
+                to.writeText(
                     "Roxy TV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.APPLICATION_ID}\n" +
                         "${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
                         "thread ${thread.name}\n\n" + error.stackTraceToString().take(60_000),
                 )
             }
-            previous?.uncaughtException(thread, error)
+            before?.uncaughtException(thread, error)
         }
     }
 
