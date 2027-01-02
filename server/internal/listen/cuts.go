@@ -334,11 +334,12 @@ func (c *cuts) flight(f *model.ListenFile) (*flight, error) {
 		err := safe.DoErr("podcasts: fetching", fl.id, func() error { return c.fetch(life, fl, url) })
 		if err != nil {
 			_ = safefs.Remove(c.path(fl.id) + ".partial")
-			fl.change(func() { fl.err = err })
 			if life.Err() == nil {
 				slog.Warn("podcasts: something to play was not fetched", "file", fl.id, "err", err)
 			}
 		}
+		// It is off the list before anybody is told how it ended: who asks again after
+		// that begins anew, and is not given this one's end.
 		c.mu.Lock()
 		delete(c.flights, fl.id)
 		if delete(c.failed, fl.id); err != nil {
@@ -348,6 +349,7 @@ func (c *cuts) flight(f *model.ListenFile) (*flight, error) {
 			c.failed[fl.id] = failure{c.s.Now(), err}
 		}
 		c.mu.Unlock()
+		fl.change(func() { fl.done, fl.err = err == nil, err })
 	})
 	return fl, nil
 }
@@ -431,7 +433,6 @@ func (c *cuts) fetch(ctx context.Context, fl *flight, url string) error {
 		return err
 	}
 	c.makeRoom(ctx, 0, fl.id)
-	fl.change(func() { fl.done = true })
 	return nil
 }
 

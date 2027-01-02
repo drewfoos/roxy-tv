@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -257,6 +258,34 @@ func TestWhatIsNoSoundIsNotKept(t *testing.T) {
 			}
 			_ = again.Close()
 		})
+	}
+}
+
+// slowLog is a log that takes its time to write a line down.
+type slowLog struct{ slog.Handler }
+
+func (s slowLog) Handle(ctx context.Context, r slog.Record) error {
+	time.Sleep(60 * time.Millisecond)
+	return s.Handler.Handle(ctx, r)
+}
+
+// Whoever is told that a fetching failed may ask again in that very moment, and that is a
+// new one: it is not given the end of the one before, which may not be done being put away.
+func TestOneThatFailedIsOffTheListWhenItIsTold(t *testing.T) {
+	w := newWorld(t)
+	f := w.one()
+	w.page("/sound", func(rw http.ResponseWriter, _ *http.Request) { rw.WriteHeader(404) })
+	quick := slog.Default()
+	slog.SetDefault(slog.New(slowLog{quick.Handler()}))
+	defer slog.SetDefault(quick)
+	if _, err := w.Open(bg, f); err == nil {
+		t.Fatal("it was played")
+	}
+	w.cuts.mu.Lock()
+	flying, failed := len(w.cuts.flights), len(w.cuts.failed)
+	w.cuts.mu.Unlock()
+	if flying != 0 || failed != 1 {
+		t.Errorf("told of its end with %d under way and %d known to have failed", flying, failed)
 	}
 }
 
