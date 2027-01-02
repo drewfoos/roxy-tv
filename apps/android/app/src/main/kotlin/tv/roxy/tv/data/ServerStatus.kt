@@ -92,6 +92,9 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
     private val gate = AwayGate(now = { android.os.SystemClock.elapsedRealtime() }, probe = { api.reachableNow().also { scope.launch { if (it) markUp() else markDown() } } })
     private var probeJob: Job? = null
 
+    /** How [look] asks; a test answers in its place. */
+    internal var asks: suspend () -> Boolean = { api.reachable() }
+
     init {
         // Called on OkHttp's threads: state changes happen on the scope's (main) thread.
         // While away, an answer is not taken at its word: the probe asks whether it is Roxy
@@ -143,9 +146,6 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
         if (answers) markUp() else markDown()
         return answers && _online.value
     }
-
-    /** How [look] asks; a test answers in its place. */
-    internal var asks: suspend () -> Boolean = { api.reachable() }
 
     /** The probe is waiting for its next look (main thread only). */
     private var resting = false
