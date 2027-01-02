@@ -22,6 +22,18 @@ interface Held {
 }
 
 /**
+ * [list] with the part that was asked for behind it. One that came or went meanwhile has moved
+ * the parts: none is drawn twice, and where the last of them has been sent the list is as long
+ * as it gets, whatever number the server counts (else its end asked for more without end).
+ */
+export function joined(list: ListenItem[], r: { episodes: ListenItem[]; total: number }): { list: ListenItem[]; total: number } {
+  const here = new Set(list.map((x) => x.id))
+  const fresh = r.episodes.filter((x) => !here.has(x.id))
+  const all = [...list, ...fresh]
+  return { list: all, total: !fresh.length || list.length + r.episodes.length >= r.total ? all.length : r.total }
+}
+
+/**
  * A show's episodes, fifty at a time as the end of them comes near (a daily show has
  * thousands). `reload` asks again for as many as there are in hand: what was marked far
  * down the list is right there, not only on the first page.
@@ -75,10 +87,7 @@ export function useEpisodes(show: string, asked: Asked) {
     try {
       const r = await ask(h.list.length, PAGE)
       if (my !== turn.current) return
-      // (One came or went meanwhile, and the pages moved by it: none is drawn twice.)
-      const here = new Set(h.list.map((x) => x.id))
-      const list = [...h.list, ...r.episodes.filter((x) => !here.has(x.id))]
-      put({ ...h, list, total: r.episodes.length ? r.total : list.length, error: null, busy: false })
+      put({ ...h, ...joined(h.list, r), error: null, busy: false })
     } catch (e) {
       if (my === turn.current) put({ ...h, error: errorText(e), busy: false })
     }
