@@ -74,6 +74,9 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
     var refuses: ApiException? = null
     var answersAfter = 0L
     val chosen = ArrayList<Pair<String, ListenChange>>()
+    /** The profile each place and each choice was named for, in their order. */
+    val toldFor = ArrayList<String>()
+    val chosenFor = ArrayList<String?>()
     var asked = 0
     var home: ListenHome? = null
     var found = ListenFound()
@@ -101,6 +104,7 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
         answer()
         refuses?.let { throw it }
         told += id to p
+        toldFor += profileId
         val at = clock() - (p.agoMs ?: 0)
         val was = items[id]?.place
         // (A later word stays: the server's own rule.)
@@ -113,7 +117,13 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
     override suspend fun setNext(ids: List<String>): List<ListenItem> { answer(); next = ids; return home().next }
     override suspend fun addNext(id: String, first: Boolean): List<ListenItem> { answer(); next = if (first) listOf(id) + next else next + id; return home().next }
     override suspend fun removeNext(id: String): List<ListenItem> { answer(); next = next - id; return home().next }
-    override suspend fun choose(about: String, what: ListenChange): ListenChoices { answer(); chosen += about to what; return what.on(ListenChoices()) }
+    override suspend fun choose(about: String, what: ListenChange, profileId: String?): ListenChoices {
+        answer()
+        chosen += about to what
+        chosenFor += profileId
+        for ((id, item) in items.entries.toList()) if (item.about == about) items[id] = item.copy(choices = what.on(item.choices))
+        return items.values.firstOrNull { it.about == about }?.choices ?: what.on(ListenChoices())
+    }
     override suspend fun readList(file: ByteArray): List<ListedShow> { answer(); return String(file).lines().filter { it.isNotBlank() }.map { ListedShow(it.substringBefore('='), it.substringAfter('=')) } }
     override fun fileUrl(fileId: String): String = "http://roxy.test/v1/listen/files/$fileId"
 }

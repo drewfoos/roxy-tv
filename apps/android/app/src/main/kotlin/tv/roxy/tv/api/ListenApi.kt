@@ -58,7 +58,7 @@ class ListenApi(private val api: RoxyApi) : ListenCalls {
     override suspend fun removeNext(id: String): List<ListenItem> = api.send("DELETE", "/v1/listen/next/" + id.inPath(), null, NextLine.serializer())!!.next
 
     /** Changes only what [what] names, and answers with all of them. [about]: a show's id, or a book's. */
-    override suspend fun choose(about: String, what: ListenChange): ListenChoices = api.send("PATCH", "/v1/listen/choices/" + about.inPath(), what.asJson(), ListenChoices.serializer())!!
+    override suspend fun choose(about: String, what: ListenChange, profileId: String?): ListenChoices = api.send("PATCH", "/v1/listen/choices/" + about.inPath(), what.asJson(), ListenChoices.serializer(), profileId)!!
 
     override suspend fun readList(file: ByteArray): List<ListedShow> = api.sendFile("/v1/listen/import", file, ListedShows.serializer()).shows
 
@@ -85,7 +85,8 @@ interface ListenCalls {
     suspend fun setNext(ids: List<String>): List<ListenItem>
     suspend fun addNext(id: String, first: Boolean): List<ListenItem>
     suspend fun removeNext(id: String): List<ListenItem>
-    suspend fun choose(about: String, what: ListenChange): ListenChoices
+    /** [profileId]: the profile it is for; null: the one in use. */
+    suspend fun choose(about: String, what: ListenChange, profileId: String? = null): ListenChoices
     /** The podcasts another app's file (OPML) lists. Nothing is added by it. */
     suspend fun readList(file: ByteArray): List<ListedShow>
     fun fileUrl(fileId: String): String

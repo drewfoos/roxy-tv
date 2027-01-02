@@ -136,7 +136,8 @@ fun ListenShowView(id: String, onBack: () -> Unit) {
         val p = page.value ?: return
         page.put(p.copy(choices = what.on(p.choices)))
         scope.launch {
-            val ok = side.tried("That wasn't saved.") { app.api.listen.choose(id, what).let { c -> page.value?.let { page.put(it.copy(choices = c)) }; side.player.chosen(id, c) } }
+            // (A speed chosen in the player just now goes first: the answer names all that is chosen, and the player follows it.)
+            val ok = side.tried("That wasn't saved.") { side.player.speedSaved(); app.api.listen.choose(id, what).let { c -> page.value?.let { page.put(it.copy(choices = c)) }; side.player.chosen(id, c) } }
             if (!ok) page.put(p)
         }
     }

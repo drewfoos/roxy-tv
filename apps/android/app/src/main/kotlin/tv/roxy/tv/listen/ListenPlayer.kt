@@ -240,7 +240,9 @@ class ListenPlayer(
     private suspend fun finish() {
         val item = s.item ?: return
         val stops = s.sleep == Sleep.End || s.sleep == Sleep.Chapter
-        val my = ++turn
+        // (Something was asked for by hand and is on its way: that comes now, not the next in line.)
+        val other = s.opening != null
+        val my = if (other) turn else ++turn
         look0()
         val all = length(item).coerceAtLeast(at)
         broken = true
@@ -253,7 +255,7 @@ class ListenPlayer(
         if (my != turn) return
         keepLast()
         changed()
-        if (stops) return
+        if (stops || other) return
         val line = try {
             if (online()) calls().home().next else lineKnown()
         } catch (e: CancellationException) {
@@ -310,12 +312,13 @@ class ListenPlayer(
         val ms = at
         val of = whole
         val wrote = places.of(item.id)?.at ?: now()
-        return {
+        return word@{
             try {
                 val answer = calls().place(item.id, PlaceSaid(ms, of, finished = true.takeIf { finished }, state = how), mine)
+                places.told(mine, item.id, wrote)
+                if (profile() != mine) return@word
                 refusedSaid = false
                 taken = Taken(item.id, ms, how, instantMs(answer.heardAt))
-                places.told(mine, item.id, wrote)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -375,17 +378,21 @@ class ListenPlayer(
         measuring = null
         val mine = profile() ?: return
         set(s.copy(opening = id, error = null))
+        // (Not any more once something else was asked for, or what plays was pressed again.)
+        val wanted = { my == turn && s.opening == id }
         val item = try {
+            // (A speed chosen just now may be this show's too: it is saved before the show's choices are read.)
+            if (choosing != null) kotlinx.coroutines.withTimeoutOrNull(KEPT_ASKS_MS) { speedSaved() }
             pageOf(id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (my != turn) return
+            if (!wanted()) return
             set(s.copy(opening = null))
             say(if (e is ApiException && e.roxy) errorWords(e).text else if (!hasNetwork()) "No internet, and that isn't on this phone." else "Can't reach Roxy, and that isn't on this phone.", null)
             return
         }
-        if (my != turn || profile() != mine) return
+        if (!wanted() || profile() != mine) return
         if (item.files.isEmpty()) {
             set(s.copy(opening = null))
             say("There's nothing to play in it.", null)
@@ -500,7 +507,8 @@ class ListenPlayer(
     }
 
     private fun away() {
-        fail(if (hasNetwork()) "Roxy isn't answering. It goes on when the server is back." else "No internet. It goes on when there is some again.")
+        // (As long as the bar has room for, in its two short lines.)
+        fail(if (hasNetwork()) "Roxy isn't answering. It goes on by itself." else "No internet. It goes on by itself.")
         resumeWhenBack = true
     }
 
@@ -625,6 +633,7 @@ class ListenPlayer(
     /** Plays an item from its place, or from a moment of it. The one in the player goes on. */
     fun play(id: String, atMs: Long? = null) {
         if (s.item?.id == id) {
+            stays()
             if (atMs != null) seek(atMs)
             if (!s.playing) goOn()
             return
@@ -632,10 +641,13 @@ class ListenPlayer(
         scope.launch { open(id, play = true, atMs = atMs) }
     }
 
+    /** What is in the player was pressed: another one that is on its way is not wanted any more. */
+    private fun stays() { if (s.opening != null) set(s.copy(opening = null)) }
+
     fun toggle() {
         if (s.item == null) return
         // (Held back by a call, its button says Play: a press asks for the sound again.)
-        if (s.playing && s.held) { engine?.play(); return }
+        if (s.playing && s.held) { stays(); engine?.play(); return }
         if (s.playing) pause() else goOn()
     }
 
@@ -667,7 +679,26 @@ class ListenPlayer(
         all.getOrNull(to)?.let { seek(it.startMs) }
     }
 
-    private var choosing: Job? = null
+    /** The speed that waits for another press, with the show and the profile it is for: both may be others by the time it goes. */
+    private class Chosen(val about: String, val profile: String, val speed: Float, val waits: Job)
+    private var choosing: Chosen? = null
+    private var speedSent: Job? = null
+
+    /** Sends the speed that waits, now, after those before it. */
+    private fun sendSpeed() {
+        val c = choosing ?: return
+        choosing = null
+        c.waits.cancel()
+        if (profile() == null) return // (signed out: there is nobody to save it for)
+        val before = speedSent
+        speedSent = scope.launch {
+            before?.join()
+            try { calls().choose(c.about, ListenChange(speed = c.speed), c.profile) } catch (e: CancellationException) { throw e } catch (e: Exception) { say("The speed wasn't saved. ${errorWords(e).text}", null) }
+        }
+    }
+
+    /** Waits until the speed chosen here is saved: for a page about to change what else is chosen for the show, whose answer names them all. */
+    suspend fun speedSaved() { sendSpeed(); speedSent?.join() }
 
     /** How fast this show or book is heard, from now on and on every device of the profile. */
     fun setSpeed(speed: Float) {
@@ -677,11 +708,9 @@ class ListenPlayer(
         set(s.copy(speed = v, item = item.copy(choices = item.choices.copy(speed = v))))
         engine?.speed(v)
         keepLast()
-        choosing?.cancel()
-        choosing = scope.launch {
-            delay(600)
-            try { calls().choose(item.about, ListenChange(speed = v)) } catch (e: CancellationException) { throw e } catch (e: Exception) { say("The speed wasn't saved. ${errorWords(e).text}", null) }
-        }
+        val mine = profile() ?: return
+        choosing?.let { if (it.about != item.about || it.profile != mine) sendSpeed() else it.waits.cancel() }
+        choosing = Chosen(item.about, mine, v, scope.launch { delay(SPEED_WAIT_MS); sendSpeed() })
     }
 
     /** How a show or a book is heard was changed on its page: what is in the player of it follows. */
@@ -803,6 +832,8 @@ class ListenPlayer(
         /** Times it is loaded again by itself before the failure is said. */
         const val TRIES = 2
         const val KEPT_ASKS_MS = 2_500L
+        /** A speed waits this long for another press: what one goes through on the way to it is not sent. */
+        private const val SPEED_WAIT_MS = 600L
         private const val TICK_MS = 500L
         const val PLAYING = "playing"
         const val PAUSED = "paused"

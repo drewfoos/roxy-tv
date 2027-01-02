@@ -441,6 +441,17 @@ describe('the speed', () => {
     expect(el().playbackRate).toBe(1)
   })
 
+  it('waits for the last press, not for the first', async () => {
+    await play('a')
+    for (const v of [1.3, 1.4, 1.5]) {
+      player.setSpeed(v)
+      await vi.advanceTimersByTimeAsync(400)
+    }
+    expect(server.count('PATCH', '/choices/')).toBe(0)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(server.told('PATCH').map((x) => x.body)).toEqual([{ speed: 1.5 }])
+  })
+
   it('chosen just before the profile is switched is saved for the one who chose it', async () => {
     await play('a')
     player.setSpeed(1.5)
@@ -710,6 +721,18 @@ describe('two presses', () => {
     known()
     await settle()
     expect(player.get()).toMatchObject({ playing: true, item: { id: 'b' }, opening: null })
+  })
+
+  it('pressed twice for two moments of it, it begins at the second', async () => {
+    let go!: () => void
+    server.hold.set('GET /v1/listen/items/a', new Promise<void>((r) => (go = r)))
+    player.play('a')
+    player.play('a', 3 * MIN)
+    go()
+    await settle()
+    known()
+    await settle()
+    expect(el().currentTime).toBe(180)
   })
 
   it('what was asked for plays, also when the one before ends meanwhile', async () => {

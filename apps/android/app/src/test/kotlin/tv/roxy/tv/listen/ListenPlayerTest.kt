@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -461,6 +462,89 @@ class ListenPlayerTest {
         assertEquals("""{"speed":1.1}""", tv.roxy.tv.api.ListenChange(speed = ListenPlayer.stepped(1.1f)).asJson())
     }
 
+    private fun Rig.speeds() = server.chosen.mapIndexed { i, (about, what) -> Triple(about, what.speed, server.chosenFor[i]) }
+
+    @Test fun `it waits for the last press, not for the first`() = rig {
+        player.play("e1")
+        for (v in listOf(1.3f, 1.4f, 1.5f)) { player.setSpeed(v); pass(400) }
+        assertEquals(0, server.chosen.size)
+        pass(300)
+        assertEquals(listOf(Triple("s1", 1.5f, "p1")), speeds())
+    }
+
+    @Test fun `chosen just before the profile is switched it is saved for the one who chose it`() = rig {
+        player.profileIs("p1")
+        player.play("e1")
+        player.setSpeed(1.5f)
+        profile = "p2"
+        player.profileIs("p2")
+        pass(1000)
+        assertEquals(listOf(Triple("s1", 1.5f, "p1")), speeds())
+    }
+
+    @Test fun `of one show it is not lost when another one's is chosen right after it`() = rig {
+        player.play("e1")
+        player.setSpeed(1.5f)
+        player.play("b1")
+        player.setSpeed(2f)
+        pass(1000)
+        assertEquals(listOf(Triple("s1", 1.5f, "p1"), Triple("b1", 2f, "p1")), speeds())
+    }
+
+    @Test fun `two profiles one after the other, each with its own in the player, keep what each chose`() = rig {
+        player.profileIs("p2").also { profile = "p2" }
+        player.play("b1")
+        pass(5 * MIN)
+        profile = "p1"
+        player.profileIs("p1")
+        player.play("e1")
+        player.setSpeed(1.5f)
+        profile = "p2"
+        player.profileIs("p2") // (puts the book back, without a word to the server)
+        assertEquals("b1", now.item?.id)
+        player.setSpeed(2f)
+        pass(1000)
+        assertEquals(listOf(Triple("s1", 1.5f, "p1"), Triple("b1", 2f, "p2")), speeds())
+    }
+
+    @Test fun `chosen just before another episode of the show is played it is that one's too`() = rig {
+        player.play("e1")
+        player.setSpeed(1.5f)
+        player.play("e2")
+        assertEquals("e2", now.item?.id)
+        assertEquals(1.5f, now.speed)
+        assertEquals(1.5f, engine.speed)
+    }
+
+    @Test fun `it goes out in the order it was chosen, and a page can wait for it`() = rig {
+        player.play("e1")
+        server.answersAfter = 3_000
+        player.setSpeed(1.5f)
+        pass(700)
+        player.setSpeed(1.6f)
+        var saved = false
+        scope.launch { player.speedSaved(); saved = true }
+        pass(2_000)
+        assertEquals("nothing answered yet", 0, server.chosen.size)
+        pass(1_000)
+        assertEquals(listOf(1.5f), server.chosen.map { it.second.speed })
+        assertFalse(saved)
+        pass(3_000)
+        assertEquals(listOf(1.5f, 1.6f), server.chosen.map { it.second.speed })
+        assertTrue(saved)
+    }
+
+    @Test fun `chosen just before signing out it is nobody's any more, and no failure is said`() = rig {
+        player.profileIs("p1")
+        player.play("e1")
+        player.setSpeed(1.5f)
+        profile = null
+        player.profileIs(null)
+        pass(1000)
+        assertEquals(0, server.chosen.size)
+        assertEquals(0, said.size)
+    }
+
     // ---- when it will not play
 
     @Test fun `is tried again by itself where nothing is wrong with the file, and given up at the same spot, with the place kept`() = rig {
@@ -517,7 +601,7 @@ class ListenPlayerTest {
         server.away = true
         engine.fails()
         assertFalse(now.playing)
-        assertTrue(now.error!!.contains("goes on when the server is back"))
+        assertEquals("Roxy isn't answering. It goes on by itself.", now.error)
         pass(MIN)
         server.away = false
         player.serverBack()
@@ -596,6 +680,74 @@ class ListenPlayerTest {
         pass(10_000)
         assertEquals("e2", now.item?.id)
         assertNull(now.opening)
+    }
+
+    @Test fun `the one that plays, pressed again while another is on its way, plays on`() = rig {
+        for (there in listOf(true, false)) {
+            player.play("e1")
+            server.answersAfter = 5_000
+            player.play(if (there) "e2" else "gone")
+            pass(1_000)
+            assertNotNull(now.opening)
+            player.play("e1", atMs = 10 * MIN)
+            assertNull(now.opening)
+            pass(10_000)
+            assertEquals("e1", now.item?.id)
+            assertTrue(now.playing && engine.playing)
+            near(10 * MIN + 10_000, player.positionMs)
+            assertEquals("and nobody is told of what became of the other", 0, said.size)
+            server.answersAfter = 0
+        }
+        assertEquals("loaded once", 1, engine.loads)
+    }
+
+    @Test fun `held by a call, its Play pressed while another is on its way is for it`() = rig {
+        player.play("e1")
+        pass(5_000)
+        server.answersAfter = 5_000
+        player.play("e2")
+        engine.told?.held(true)
+        player.toggle()
+        pass(10_000)
+        assertEquals("e1", now.item?.id)
+    }
+
+    @Test fun `there and back and there again the last one plays`() = rig {
+        player.play("e1")
+        server.answersAfter = 5_000
+        player.play("e2")
+        player.play("e1")
+        player.play("e2")
+        pass(10_000)
+        assertEquals("e2", now.item?.id)
+        assertTrue(now.playing)
+    }
+
+    @Test fun `pressed twice for two moments of it, it begins at the second`() = rig {
+        server.answersAfter = 2_000
+        player.play("e1")
+        pass(1_000)
+        player.play("e1", atMs = 10 * MIN)
+        pass(1_500)
+        assertNull("the first press plays nothing any more", now.item)
+        pass(5_000)
+        near(10 * MIN + 4_500, player.positionMs)
+        assertEquals(1, engine.loads)
+    }
+
+    @Test fun `what was asked for plays, also when the one before ends meanwhile`() = rig {
+        server.items["e3"] = episode("e3")
+        server.next = listOf("e3")
+        player.play("e1", atMs = 59 * MIN)
+        server.answersAfter = 5_000
+        player.play("e2")
+        pass(1_000)
+        engine.ends()
+        assertEquals("e2", now.opening)
+        pass(20_000)
+        assertEquals("e2", now.item?.id)
+        assertTrue(now.playing)
+        assertTrue("the first was heard to its end", server.told.any { it.first == "e1" && it.second.finished == true })
     }
 
     @Test fun `takes the chapters and the length once the server has measured them, without a stop`() = rig {
