@@ -18,7 +18,8 @@ export const SETTLE_MS = 1200
 export const AGAIN_FIRST_MS = 4000
 export const AGAIN_MOST_MS = 30_000
 
-const drawer = () => 'roxy:manga-unsent:' + (session.get()?.profileId ?? '')
+const whose = () => session.get()?.profileId ?? undefined
+const drawer = (profile = whose()) => 'roxy:manga-unsent:' + (profile ?? '')
 
 function kept(in_ = drawer()): Record<string, Place> {
   try {
@@ -42,8 +43,8 @@ function keep(id: string, place: Place | null, in_ = drawer()) {
 }
 
 /** The place of a volume the server has not been told of, if there is one. */
-export function unsentPlace(id: string): Place | null {
-  const p = kept()[id]
+export function unsentPlace(id: string, in_ = drawer()): Place | null {
+  const p = kept(in_)[id]
   return p && Number.isInteger(p.page) && p.page >= 0 && Number.isFinite(p.at) ? p : null
 }
 
@@ -55,18 +56,21 @@ const isFinal = (e: unknown) => {
 
 /** Tells the server the places kept from before. Quiet: what is not taken stays for the next time. */
 export async function tellUnsent(): Promise<void> {
-  for (const id of Object.keys(kept())) {
-    const p = unsentPlace(id)
+  // (Whoever is there by the time the last of them goes: they are the places of this profile.)
+  const profile = whose()
+  const in_ = drawer(profile)
+  for (const id of Object.keys(kept(in_))) {
+    const p = unsentPlace(id, in_)
     if (!p) {
-      keep(id, null)
+      keep(id, null, in_)
       continue
     }
     try {
-      await manga.progress(id, p.page, new Date(p.at))
+      await manga.progress(id, p.page, new Date(p.at), profile)
     } catch (e) {
       if (!isFinal(e)) return
     }
-    if (unsentPlace(id)?.at === p.at) keep(id, null)
+    if (unsentPlace(id, in_)?.at === p.at) keep(id, null, in_)
   }
 }
 
@@ -88,7 +92,9 @@ export class PlaceKeeper {
   private closed = false
   private failing = false
   private readonly off: () => void
-  private readonly where = drawer()
+  /** Who reads: the place is this profile's, whoever is there when it is told. */
+  private readonly profile = whose()
+  private readonly where = drawer(this.profile)
 
   constructor(
     private readonly id: string,
@@ -132,14 +138,14 @@ export class PlaceKeeper {
     this.sending = true
     let ok = true
     try {
-      await manga.progress(this.id, p.page, new Date(p.at))
+      await manga.progress(this.id, p.page, new Date(p.at), this.profile)
     } catch (e) {
       ok = isFinal(e)
     }
     this.sending = false
     if (ok) {
       this.again = AGAIN_FIRST_MS
-      if (unsentPlace(this.id)?.at === p.at) keep(this.id, null, this.where)
+      if (unsentPlace(this.id, this.where)?.at === p.at) keep(this.id, null, this.where)
       if (this.waiting === p) this.waiting = null
       else if (this.waiting) this.closed ? void this.send() : this.later(this.waiting.page >= this.pages - 1 ? 0 : SETTLE_MS)
     } else if (!this.closed) {

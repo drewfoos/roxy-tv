@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, errorOfAnswer, NetworkError } from './client'
+import { api, ApiError, call, errorOfAnswer, NetworkError } from './client'
 import { connection } from './connection'
 import { session } from './session'
 import { CODE_WORDS, CUT_SHORT, NOT_ROXY, SERVER, splitReference, wordsFor } from './words'
@@ -158,6 +158,24 @@ describe('an error answer', () => {
     const e = (await failing) as ApiError
     expect(always).toHaveBeenCalledTimes(3)
     expect(e.message).toBe('Roxy is getting too many requests from this device. Try again in a moment.')
+  })
+
+  it('asked again after its wait it is still for the profile that made it, with another one there by then', async () => {
+    vi.useFakeTimers()
+    const one = { token: 't', userId: 'u', userName: 'alice', isAdmin: false, profileId: 'p', profileName: 'Alice', profileHasAvatar: false, profileAvatarKey: '' }
+    session.set(one)
+    const named: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_: string, init: RequestInit) => {
+      named.push((init.headers as Record<string, string>)['X-Roxy-Profile'])
+      return named.length === 1 ? answer(429, { error: 'too many requests; slow down', code: 'rate_limited' }, { 'Retry-After': '1' }) : answer(200, {})
+    }))
+    const put = call.put('/v1/me/favorite/x')
+    await vi.advanceTimersByTimeAsync(500)
+    session.set({ ...one, profileId: 'q', profileName: 'Bo' })
+    await vi.advanceTimersByTimeAsync(500)
+    await put
+    expect(named).toEqual(['p', 'p'])
+    session.set(null)
   })
 
   it('of a wrong password is never asked again by itself, and says the wait', async () => {

@@ -32,6 +32,35 @@ describe('the place in a volume', () => {
     k.close()
   })
 
+  it('is told for the one who read it, whoever is there by then', async () => {
+    const k = new PlaceKeeper('v', 100)
+    k.reached(3)
+    who.profileId = 'p2'
+    await vi.advanceTimersByTimeAsync(SETTLE_MS)
+    expect(progress.mock.calls.map((c) => [c[1], c[3]])).toEqual([[3, 'p1']])
+    who.profileId = 'p1'
+    expect(unsentPlace('v')).toBeNull()
+    k.close()
+  })
+
+  it('kept from before is told for the one who read it, also when another one is chosen meanwhile', async () => {
+    progress.mockRejectedValue(down())
+    for (const id of ['v', 'w']) {
+      const k = new PlaceKeeper(id, 100)
+      k.reached(5)
+      k.close()
+    }
+    await vi.advanceTimersByTimeAsync(0)
+    progress.mockReset().mockImplementation(async () => {
+      who.profileId = 'p2'
+      return { saved: true }
+    })
+    await tellUnsent()
+    expect(progress.mock.calls.map((c) => [c[0], c[3]])).toEqual([['v', 'p1'], ['w', 'p1']])
+    who.profileId = 'p1'
+    expect([unsentPlace('v'), unsentPlace('w')]).toEqual([null, null])
+  })
+
   it('is told at once on the last page, and when the reader closes', async () => {
     const k = new PlaceKeeper('v', 10)
     k.reached(9)
@@ -80,7 +109,7 @@ describe('the place in a volume', () => {
     progress.mockImplementation(async () => void order.push('told'))
     await afterPlaces(async () => void order.push('read'))
     expect(order).toEqual(['told', 'read'])
-    expect(progress.mock.calls[0]).toEqual(['v', 7, new Date(at)])
+    expect(progress.mock.calls[0]).toEqual(['v', 7, new Date(at), 'p1'])
   })
 
   it("is one profile's: another one's visit does not tell it as its own", async () => {

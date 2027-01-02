@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ progress: vi.fn(async (..._a: unknown[]) => unde
 vi.mock('../api/client', () => ({ api }))
 
 import { connection } from '../api/connection'
+import { session } from '../api/session'
 import { toast } from '../music/toast'
 import { KEEP_MS, placeNotSaved, placeSaves, RETRY_EVERY_MS, RETRY_FIRST_MS, type Place } from './placeSaves'
 
@@ -27,6 +28,41 @@ afterEach(() => {
   connection.reset()
   vi.useRealTimers()
   document.querySelectorAll('.mtoast').forEach((t) => t.remove())
+})
+
+const SESSION = { token: 't', userId: 'u', userName: 'alice', isAdmin: false, profileId: 'p', profileName: 'Alice', profileHasAvatar: false, profileAvatarKey: '' }
+/** [profile, position] of each report sent. */
+const sentFor = () => api.progress.mock.calls.map((c) => [c[9], c[1]])
+
+describe('who watched', () => {
+  afterEach(() => session.set(null))
+
+  it('a place sent again after another profile was chosen is still the one who watched it', async () => {
+    session.set(SESSION)
+    api.progress.mockRejectedValue(refused())
+    await placeSaves.send(place())
+    session.set({ ...SESSION, profileId: 'q', profileName: 'Bo' })
+    await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS)
+    expect(sentFor()).toEqual([['p', 87_000], ['p', 87_000]])
+  })
+
+  it('each keeps a place of its own in the same title, and hears only of that', async () => {
+    const heard: boolean[] = []
+    const off = placeSaves.listen((_, o) => heard.push(o.taken))
+    session.set(SESSION)
+    api.progress.mockRejectedValue(refused())
+    await placeSaves.send(place())
+    session.set({ ...SESSION, profileId: 'q', profileName: 'Bo' })
+    expect(placeSaves.kept('film')).toBeNull()
+    api.progress.mockImplementation(async (...a: unknown[]) => { if (a[9] === 'p') throw refused() })
+    await placeSaves.send(place({ positionMs: 5_000, reachedAt: Date.now() + 1 }))
+    api.progress.mockClear().mockImplementation(async () => undefined)
+    heard.length = 0
+    await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS)
+    expect(sentFor(), 'the first one\'s is not let go of for the other\'s').toEqual([['p', 87_000]])
+    expect(heard).toEqual([])
+    off()
+  })
 })
 
 describe('a place the server does not take', () => {

@@ -146,7 +146,7 @@ export const manga = {
   series: (id: string) => call.get<MangaSeriesPage>(at('series', id)),
   volume: (id: string) => call.get<MangaVolumePage>(at('volumes', id)),
   choose: (id: string, change: Partial<MangaChoices>) => call.patch<MangaChoices>(at('series', id) + '/choices', change),
-  progress: (id: string, page: number, readAt: Date) => call.putLast<{ saved: boolean }>(at('volumes', id) + '/progress', { page, readAt: readAt.toISOString() }),
+  progress: (id: string, page: number, readAt: Date, profile?: string) => call.putLast<{ saved: boolean }>(at('volumes', id) + '/progress', { page, readAt: readAt.toISOString() }, profile),
   mark: (volumes: string[], read: boolean) => call.post<void>('/v1/manga/read', { volumes, read }),
 
   /** A page's address (n from 0). With a width, a small copy of it. */

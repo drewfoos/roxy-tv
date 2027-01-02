@@ -441,6 +441,69 @@ describe('the speed', () => {
     expect(el().playbackRate).toBe(1)
   })
 
+  it('chosen just before the profile is switched is saved for the one who chose it', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    session.set({ ...SESSION, profileId: 'q', profileName: 'Bo' })
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.told('PATCH')).toEqual([{ url: '/v1/listen/choices/s1', body: { speed: 1.5 }, profile: 'p' }])
+  })
+
+  it('chosen just before signing out is nobody\'s any more, and no failure is said', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    session.set(null)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.count('PATCH', '/choices/')).toBe(0)
+    expect(note()).toBeNull()
+  })
+
+  it('of one show is not lost when another one\'s is chosen right after it', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    await play('k')
+    player.setSpeed(2)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.told('PATCH')).toEqual([
+      { url: '/v1/listen/choices/s1', body: { speed: 1.5 }, profile: 'p' },
+      { url: '/v1/listen/choices/k', body: { speed: 2 }, profile: 'p' },
+    ])
+  })
+
+  it('chosen just before another episode of the show is played is that one\'s too', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    player.play('b')
+    await settle()
+    known()
+    await settle()
+    expect(player.get()).toMatchObject({ item: { id: 'b' }, speed: 1.5 })
+    expect(el().playbackRate).toBe(1.5)
+  })
+
+  it('chosen just before the page is closed is saved', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    window.dispatchEvent(new Event('pagehide'))
+    expect(server.told('PATCH')).toEqual([{ url: '/v1/listen/choices/s1', body: { speed: 1.5 }, profile: 'p' }])
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.count('PATCH', '/choices/')).toBe(1)
+  })
+
+  it('goes out in the order it was chosen, one after the other', async () => {
+    let go!: () => void
+    server.hold.set('PATCH /v1/listen/choices/s1', new Promise<void>((r) => (go = r)))
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(700)
+    player.setSpeed(1.6)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.told('PATCH').map((x) => x.body)).toEqual([{ speed: 1.5 }])
+    go()
+    await settle()
+    expect(server.told('PATCH').map((x) => x.body)).toEqual([{ speed: 1.5 }, { speed: 1.6 }])
+  })
+
   it('a show without one is heard at the usual one', async () => {
     player.setUsualSpeed(1.2)
     await play('a')
@@ -572,6 +635,21 @@ describe('putting it away', () => {
     expect(player.progress().positionMs).toBe(20_000)
   })
 
+  it('a place that waits for its turn is told for the one who heard it, whoever is there by then', async () => {
+    let go!: () => void
+    await play('a')
+    server.hold.set('PUT /v1/listen/items/a/place', new Promise<void>((r) => (go = r)))
+    await plays(12) // (told, and not answered yet)
+    player.pause() // (so this one waits)
+    session.set({ ...SESSION, profileId: 'q', profileName: 'Bo' })
+    go()
+    await settle()
+    expect(server.told('PUT').map((x) => [x.body?.state, x.profile])).toEqual([
+      ['playing', 'p'],
+      ['paused', 'p'],
+    ])
+  })
+
   it('another profile does not go on with it', async () => {
     await play('a')
     session.set({ ...SESSION, profileId: 'q', profileName: 'Bo' })
@@ -598,6 +676,59 @@ describe('two presses', () => {
     await settle()
     expect(player.get().item?.id).toBe('b')
     expect(el().src).toBe('/v1/listen/files/f-b')
+  })
+
+  it('the one that plays, pressed again while another is on its way, plays on', async () => {
+    for (const answers of [true, false]) {
+      await play('a')
+      let go!: () => void
+      server.hold.set('GET /v1/listen/items/b', new Promise<void>((r) => (go = r)))
+      if (!answers) server.refuse.set('GET /v1/listen/items/b', { status: 404, message: "It isn't here any more." })
+      player.play('b')
+      await settle()
+      expect(player.get().opening).toBe('b')
+      player.play('a', 3 * MIN)
+      expect(player.get().opening).toBeNull()
+      go()
+      await settle()
+      expect(player.get()).toMatchObject({ playing: true, item: { id: 'a' }, opening: null })
+      expect(el().src).toBe('/v1/listen/files/f-a')
+      expect(el().currentTime).toBe(180)
+      expect(note()).toBeNull() // (and nobody is told of what became of the other)
+    }
+  })
+
+  it('there and back and there again: the last one plays', async () => {
+    await play('a')
+    let go!: () => void
+    server.hold.set('GET /v1/listen/items/b', new Promise<void>((r) => (go = r)))
+    player.play('b')
+    player.play('a')
+    player.play('b')
+    go()
+    await settle()
+    known()
+    await settle()
+    expect(player.get()).toMatchObject({ playing: true, item: { id: 'b' }, opening: null })
+  })
+
+  it('what was asked for plays, also when the one before ends meanwhile', async () => {
+    server.items.set('c', episode('c'))
+    server.home.next = [episode('c')]
+    await play('a')
+    let go!: () => void
+    server.hold.set('GET /v1/listen/items/b', new Promise<void>((r) => (go = r)))
+    player.play('b')
+    await settle()
+    el().finish()
+    await settle()
+    expect(server.places().at(-1)).toMatchObject({ finished: true })
+    expect(player.get()).toMatchObject({ playing: false, opening: 'b' })
+    go()
+    await settle()
+    known()
+    await settle()
+    expect(player.get()).toMatchObject({ playing: true, item: { id: 'b' }, opening: null })
   })
 })
 

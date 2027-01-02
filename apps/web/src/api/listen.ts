@@ -175,13 +175,13 @@ export const listen = {
   removeBook: (book: string) => call.del<void>('/v1/listen/books/' + id(book)),
   item: (item: string) => call.get<ListenItemPage>('/v1/listen/items/' + id(item)),
   /** `last`: said as the page closes, so it must outlive it. */
-  place: (item: string, p: { positionMs: number; ofMs?: number; finished?: boolean; agoMs?: number; state?: 'playing' | 'paused' | 'stopped' }, last = false) =>
-    (last ? call.putLast : call.put)<ListenPlace>(`/v1/listen/items/${id(item)}/place`, p),
+  place: (item: string, p: { positionMs: number; ofMs?: number; finished?: boolean; agoMs?: number; state?: 'playing' | 'paused' | 'stopped' }, last = false, profile?: string) =>
+    (last ? call.putLast : call.put)<ListenPlace>(`/v1/listen/items/${id(item)}/place`, p, profile),
   forget: (item: string) => call.del<void>(`/v1/listen/items/${id(item)}/place`),
   setNext: (ids: string[]) => call.put<{ next: ListenItem[] }>('/v1/listen/next', { ids }),
   addNext: (item: string, first = false) => call.post<{ next: ListenItem[] }>('/v1/listen/next', { id: item, first }),
   removeNext: (item: string) => call.del<{ next: ListenItem[] }>('/v1/listen/next/' + id(item)),
-  choose: (about: string, c: ListenChoices) => call.patch<ListenChoices>('/v1/listen/choices/' + id(about), c),
+  choose: (about: string, c: ListenChoices, last = false, profile?: string) => (last ? call.patchLast : call.patch)<ListenChoices>('/v1/listen/choices/' + id(about), c, profile),
   readList: (file: Blob) => call.post<{ shows: { title: string; url: string }[] }>('/v1/listen/import', file),
   folders: () => call.get<{ folders: ListenFolder[]; scan: ListenScan }>('/v1/listen/folders'),
   addFolder: (path: string) => call.post<ListenFolder>('/v1/listen/folders', { path }),

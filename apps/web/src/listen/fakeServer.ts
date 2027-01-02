@@ -56,10 +56,14 @@ export class FakeServer {
   shows = new Map<string, ListenShow>()
   episodes: ListenItem[] = []
   choices: ListenChoices = {}
+  /** What was chosen for a show or a book since, by its id. */
+  chosen = new Map<string, ListenChoices>()
   found: ListenFound = { shows: [], books: [] }
   /** What the file that is brought in lists. */
   list: { title: string; url: string }[] = []
   asked: Asked[] = []
+  /** Which profile each of them named, in the same order. */
+  askedAs: (string | undefined)[] = []
   /** No answer to anything. */
   away = false
   /** What a path answers instead: a status with the server's words. */
@@ -75,12 +79,17 @@ export class FakeServer {
 
   /** The places it was told, the oldest first. */
   places = () => this.asked.filter((a) => a.method === 'PUT' && a.url.endsWith('/place')).map((a) => a.body as { positionMs: number; state: string; finished?: boolean; ofMs?: number; agoMs?: number })
+  /** What it was told by this method, each with the profile it was told for. */
+  told = (method: string) => this.asked.flatMap((a, i) => (a.method === method ? [{ url: a.url, body: a.body, profile: this.askedAs[i] }] : []))
   count = (method: string, part: string) => this.asked.filter((a) => a.method === method && a.url.includes(part)).length
 
   private async answer(url: string, init?: RequestInit) {
     const method = init?.method ?? 'GET'
     const path = url.replace(/\?.*$/, '')
-    if (url !== '/healthz') this.asked.push({ method, url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
+    if (url !== '/healthz') {
+      this.asked.push({ method, url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
+      this.askedAs.push((init?.headers as Record<string, string> | undefined)?.['X-Roxy-Profile'])
+    }
     if (this.away) throw new TypeError('Failed to fetch')
     const wait = this.hold.get(method + ' ' + path)
     if (wait) await wait
@@ -106,7 +115,7 @@ export class FakeServer {
     if (at) {
       const item = this.items.get(at[1])
       if (!item) return reply(404, { error: { code: 'not_found', message: "It isn't here any more." } })
-      if (!at[2]) return reply(200, item)
+      if (!at[2]) return reply(200, { ...item, choices: { ...item.choices, ...this.chosen.get(item.showId ?? item.id) } })
       if (method === 'DELETE') {
         this.items.set(item.id, { ...item, place: undefined })
         return reply(204, null)
@@ -120,7 +129,11 @@ export class FakeServer {
     if (path === '/v1/listen/import') return reply(200, { shows: this.list })
     if (path === '/v1/listen/shows') return reply(200, { id: 'new' })
     if (path === '/v1/listen/books' && method === 'POST') return reply(200, { id: 'k' })
-    if (path.startsWith('/v1/listen/choices/')) return reply(200, (this.choices = { ...this.choices, ...(JSON.parse(String(init?.body)) as ListenChoices) }))
+    if (path.startsWith('/v1/listen/choices/')) {
+      const about = path.slice('/v1/listen/choices/'.length)
+      this.chosen.set(about, { ...this.chosen.get(about), ...(JSON.parse(String(init?.body)) as ListenChoices) })
+      return reply(200, (this.choices = { ...this.choices, ...(JSON.parse(String(init?.body)) as ListenChoices) }))
+    }
     const s = /^\/v1\/listen\/shows\/([^/]+)(\/\w+)?$/.exec(path)
     const show = s && this.shows.get(s[1])
     if (s && !show) return reply(404, { error: { code: 'not_found', message: "This podcast isn't here." } })

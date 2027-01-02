@@ -74,7 +74,12 @@ function Show({ show, about, choices, reload }: { show: ListenShow; about: Param
     setSaving(false)
   }
   const choose = async (c: ListenChoices, what: string) => {
-    if (!(await saveOrSay({ what, done: 'saved' }, async () => listenPlayer.chosen(show.id, await listen.choose(show.id, c))))) return
+    // (A speed chosen in the player just now goes first: the answer names all that is chosen, and the player follows it.)
+    const save = async () => {
+      await listenPlayer.speedSaved()
+      listenPlayer.chosen(show.id, await listen.choose(show.id, c))
+    }
+    if (!(await saveOrSay({ what, done: 'saved' }, save))) return
     await reload(true)
   }
   const first = useFirst(show, oldest)

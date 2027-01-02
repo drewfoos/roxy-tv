@@ -74,6 +74,16 @@ describe("a podcast's page", () => {
     expect(FakeAudio.made.at(-1)!.playbackRate).toBe(1.5)
   })
 
+  it('a speed chosen in the player a moment before something is chosen here stays', async () => {
+    await open('/podcasts/show/s1')
+    await press(named('Play latest'))
+    act(() => listenPlayer.setSpeed(1.5))
+    await press(named('Newest first'))
+    expect(asked('/choices/').map((a) => a.body)).toEqual([{ speed: 1.5 }, { oldestFirst: true }])
+    expect(listenPlayer.get().speed).toBe(1.5)
+    expect(FakeAudio.made.at(-1)!.playbackRate).toBe(1.5)
+  })
+
   it('says what is wrong with its feed, and keeps what is here', async () => {
     server.shows.set('s1', { ...SHOW, trouble: 'locked' })
     await open('/podcasts/show/s1')

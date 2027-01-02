@@ -108,3 +108,10 @@ The refusals are in `errors.md`, "Podcasts and audiobooks".
   listener moved to by hand.
 - **The speed** is the show's or the book's, else the profile's own on that device. The pitch
   stays.
+- **What is sent a moment later names its profile** (`X-Roxy-Profile`): a speed waits for the next
+  press before it is sent, a place for the one before it, and another profile may have been
+  chosen by then. One show's speed is not let go of for another's, and it is saved before
+  another item is asked for, whose answer has its choices in it.
+- **The last press counts**, also the one on what plays already: another item that is still on
+  its way is let go of then. An item that ends while another one is on its way is followed by
+  that one, not by the next in line.

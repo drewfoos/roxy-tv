@@ -314,7 +314,9 @@ async function finish() {
   const item = state.item
   if (!item) return
   const stops = state.sleep?.kind === 'end' || state.sleep?.kind === 'chapter'
-  const my = ++turn
+  // (Something was asked for by hand and is on its way: that comes now, not the next in line.)
+  const other = !!state.opening
+  const my = other ? turn : ++turn
   const whole = length()
   audio?.pause()
   // (Its end, whatever the browser's last word of its time was.)
@@ -325,7 +327,7 @@ async function finish() {
   await sayNow('stopped', { finished: true })
   if (my !== turn) return
   listenChanges.tell()
-  if (stops) return
+  if (stops || other) return
   let next: ListenItem | undefined
   try {
     next = (await listen.home()).next.find((n) => n.id !== item.id)
@@ -384,10 +386,12 @@ function sayNow(how: How, o: { finished?: boolean; last?: boolean } = {}): Promi
   const ofMs = progress.lengthMs || undefined
   const go = async () => {
     try {
-      const now = await listen.place(item.id, { positionMs, ofMs, state: how, ...(o.finished ? { finished: true } : {}) }, o.last)
+      // (Named: by the time its turn comes another profile may be there.)
+      const now = await listen.place(item.id, { positionMs, ofMs, state: how, ...(o.finished ? { finished: true } : {}) }, o.last, profile)
+      if (profileNow() !== profile) return
       refusedSaid = false
       taken = { id: item.id, positionMs, state: how, heardAt: now?.heardAt ?? '' }
-      if (state.item?.id === item.id && progress.positionMs === positionMs && profileNow() === profile) write(true)
+      if (state.item?.id === item.id && progress.positionMs === positionMs) write(true)
     } catch (e) {
       // No answer: the strip says so, and the place goes with the next word, or when the
       // server is back. A refusal is said, once.
@@ -426,6 +430,7 @@ connection.onBack(() => {
 if (typeof window !== 'undefined') {
   // Closing the page, or a phone's browser put away: the last word outlives it.
   window.addEventListener('pagehide', () => {
+    void sendSpeed(true)
     if (!state.item || over()) return
     tell()
     say('paused', true)
@@ -449,11 +454,15 @@ async function open(id: string, o: { play: boolean; atMs?: number; quiet?: boole
   const profile = profileNow()
   if (!profile) return
   if (!o.quiet) set({ opening: id, error: null })
+  // (Not any more once something else was asked for, or what plays was pressed again.)
+  const wanted = () => my === turn && (o.quiet || state.opening === id)
   let item: ListenItemPage
   try {
+    // (A speed chosen just now may be this show's too: it is saved before the show's choices are read.)
+    if (choosing) await sendSpeed()
     item = await listen.item(id)
   } catch (e) {
-    if (my !== turn) return
+    if (!wanted()) return
     const status = (e as { status?: number } | null)?.status
     // What was kept here is not there any more: forgotten, without a word.
     if (o.quiet) {
@@ -465,7 +474,7 @@ async function open(id: string, o: { play: boolean; atMs?: number; quiet?: boole
     toast.show(e instanceof Error ? e.message : "That couldn't be played.", 6000)
     return
   }
-  if (my !== turn || profileNow() !== profile) return
+  if (!wanted() || profileNow() !== profile) return
   if (!item.files.length) {
     set({ opening: null })
     if (!o.quiet) toast.show("There's nothing to play in it.", 6000)
@@ -724,6 +733,8 @@ export const listenPlayer = {
   play(id: string, atMs?: number) {
     bless()
     if (state.item?.id === id) {
+      // Another one is on its way: this press says it is not wanted any more.
+      if (state.opening) set({ opening: null })
       if (atMs != null) listenPlayer.seek(atMs)
       if (!state.playing) void goOn()
       return
@@ -770,11 +781,14 @@ export const listenPlayer = {
     if (!item || v === state.speed) return
     set({ speed: v, item: { ...item, choices: { ...item.choices, speed: v } } })
     applySpeed()
-    clearTimeout(speedTimer)
-    speedTimer = setTimeout(() => {
-      listen.choose(item.showId ?? item.id, { speed: v }).catch((e: unknown) => toast.show(`The speed wasn't saved. ${e instanceof Error ? e.message : ''}`.trim(), 6000))
-    }, 600)
+    const about = item.showId ?? item.id
+    const profile = profileNow()
+    if (choosing && (choosing.about !== about || choosing.profile !== profile)) void sendSpeed()
+    clearTimeout(choosing?.timer)
+    choosing = profile ? { about, profile, speed: v, timer: setTimeout(() => void sendSpeed(), SPEED_WAIT_MS) } : null
   },
+  /** When the speed chosen here is saved: for a page about to change what else is chosen for the show, whose answer names them all. */
+  speedSaved: () => sendSpeed(),
   /** How a show or a book is heard was changed on its page: what is in the player of it follows. */
   chosen(about: string, choices: ListenChoices) {
     const item = state.item
@@ -825,7 +839,29 @@ export const listenPlayer = {
     if (profile) writeKept(profile, null)
   },
 }
-let speedTimer: ReturnType<typeof setTimeout> | undefined
+
+// ---- the speed chosen, on its way to the server ----
+
+/** It waits this long for another press: what one goes through on the way to a speed is not sent. */
+const SPEED_WAIT_MS = 600
+/** The speed that waits, with the show and the profile it is for: both may be others by the time it goes. */
+let choosing: { about: string; profile: string; speed: number; timer: ReturnType<typeof setTimeout> } | null = null
+let speedSent: Promise<void> = Promise.resolve()
+
+/** Sends the speed that waits, now, after those before it (`last`: at once, the page is closing). Done when it is answered. */
+function sendSpeed(last = false): Promise<void> {
+  const c = choosing
+  choosing = null
+  clearTimeout(c?.timer)
+  if (!c || !session.get()) return speedSent // (signed out: there is nobody to save it for)
+  const go = () =>
+    listen.choose(c.about, { speed: c.speed }, last, c.profile).then(
+      () => undefined,
+      (e: unknown) => toast.show(`The speed wasn't saved. ${e instanceof Error ? e.message : ''}`.trim(), 6000),
+    )
+  speedSent = last ? go() : speedSent.then(go)
+  return speedSent
+}
 
 /** Empties the player. */
 function put() {
@@ -942,6 +978,9 @@ sound.join('listen', { playing: () => state.playing, pause: () => listenPlayer.p
 /** For tests: as the page finds it. */
 export function resetListenForTests() {
   put()
+  clearTimeout(choosing?.timer)
+  choosing = null
+  speedSent = Promise.resolve()
   audio = null
   at = 0
   taken = null

@@ -2,7 +2,7 @@
 // Vite dev server proxies /v1 to it. Every call carries the device token and the
 // profile; a 401 clears the session so the app returns to the login screen.
 import type { CommentSort, CommentsPage } from './comments'
-import { session, deviceName } from './session'
+import { session, deviceName, type Session } from './session'
 import { connection, connectionWords } from './connection'
 import type { AccountUser, ActiveSessions, AddressSettings, ApiKeyRow, ArrSettings, ArrTest, AvatarCharacter, BrowseResponse, DatabaseExamination, DatabaseInfo, IdentifyCandidate, LibraryFolder, ManageStatus, MediaRequest, SignedInDevice, TranscodingSettings, WebhookEvent } from './admin'
 import type { DiscoverDetail, DiscoverEpisode, DiscoverFilms, DiscoverItem, DiscoverResponse, ItemDetails, HomeResponse, Item, ItemsResponse, LegalDoc, RequestRow, LoginResponse, MediaSource, MediaTokenResponse, Profile, ProfilesResponse, RelatedResponse, SearchResponse, Section, SetupStatus, SourceFont, StandInFace, StandInTable, SystemInfo, TitlePageAnswer, TrickplayManifest, UserData, Me } from './types'
@@ -128,8 +128,14 @@ export function callLimitMs(method: string, path: string): number {
  * `left`: the caller's own signal, for a call nobody waits for any more (the page that
  * made it is gone). The call ends at once with an AbortError; that says nothing about
  * the server, so the connection is not marked.
+ *
+ * Whose call it is is settled as it is made: asked again after a wait, with the profile
+ * switched meanwhile, it is still the one's who made it. `as`: the profile it is for, where
+ * that is not the one in use (something that waited for its turn).
  */
-async function request<T>(method: string, path: string, body?: unknown, auth = true, keepalive = false, left?: AbortSignal): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, auth = true, keepalive = false, left?: AbortSignal, as?: string): Promise<T> {
+  const now = auth ? session.get() : null
+  const who = now && as ? { ...now, profileId: as } : now
   const limit = new AbortController()
   const ms = callLimitMs(method, path)
   const until = Date.now() + ms
@@ -140,7 +146,7 @@ async function request<T>(method: string, path: string, body?: unknown, auth = t
   try {
     for (let tries = 0; ; tries++) {
       try {
-        return await send<T>(method, path, body, auth, keepalive, limit.signal, left)
+        return await send<T>(method, path, body, who, keepalive, limit.signal, left)
       } catch (e) {
         // Too many requests, or the server busy for a moment: asked again after the wait it
         // named, a few times, within the call's own limit, and said only when that fails too
@@ -159,13 +165,12 @@ async function request<T>(method: string, path: string, body?: unknown, auth = t
 
 const leftError = () => new DOMException('The page that asked is gone.', 'AbortError')
 
-async function send<T>(method: string, path: string, body: unknown, auth: boolean, keepalive: boolean, signal: AbortSignal, left?: AbortSignal): Promise<T> {
+async function send<T>(method: string, path: string, body: unknown, s: Session | null, keepalive: boolean, signal: AbortSignal, left?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
   // (A file is sent as it is.)
   const file = typeof Blob !== 'undefined' && body instanceof Blob
   if (body !== undefined && !file) headers['Content-Type'] = 'application/json'
-  const s = session.get()
-  if (auth && s) {
+  if (s) {
     headers.Authorization = 'Bearer ' + s.token
     if (s.profileId) headers['X-Roxy-Profile'] = s.profileId
   }
@@ -200,10 +205,10 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
     // An error that is not JSON is not Roxy's (an HTML page: a proxy, another server on
     // that address): its words are not said. It used to read "500 POST /v1/music/playlists".
     const err = body && typeof body === 'object' ? errorOfAnswer(res.status, res.headers, body) : new ApiError(res.status, NOT_ROXY)
-    if (res.status === 401 && auth && s) session.expire(s.token, err.code === 'unauthorized' || !err.code ? err.message : SIGNED_OUT)
+    if (res.status === 401 && s) session.expire(s.token, err.code === 'unauthorized' || !err.code ? err.message : SIGNED_OUT)
     // The profile this request named is not this login's any more (deleted on another
     // device): forget it, which sends the app to "Who's watching?", saying why.
-    if (res.status === 409 && err.code === 'profile_gone' && auth && s?.profileId) session.forgetProfile(s.profileId, err.message)
+    if (res.status === 409 && err.code === 'profile_gone' && s?.profileId) session.forgetProfile(s.profileId, err.message)
     throw err
   }
   if (res.status === 204) return undefined as T
@@ -246,8 +251,9 @@ const post = <T>(path: string, body?: unknown) => request<T>('POST', path, body 
 /** A POST that may outlive the page that sent it (what a page says as it closes). */
 const postLast = <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}, true, true)
 const del = <T>(path: string, body?: unknown) => request<T>('DELETE', path, body)
-const put = <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {})
-const patch = <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {})
+// (`as`: the profile it is for, see request.)
+const put = <T>(path: string, body?: unknown, as?: string) => request<T>('PUT', path, body ?? {}, true, false, undefined, as)
+const patch = <T>(path: string, body?: unknown, as?: string) => request<T>('PATCH', path, body ?? {}, true, false, undefined, as)
 
 function q(params: Record<string, string | number | boolean | undefined>): string {
   const parts: string[] = []
@@ -260,8 +266,9 @@ function q(params: Record<string, string | number | boolean | undefined>): strin
 
 /** The request helpers, for the API's other sections (music.ts) that live in files of their own. */
 /** put, for a small change that must outlive the page that makes it. */
-const putLast = <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}, true, true)
-export const call = { get, post, postLast, del, put, putLast, patch, q }
+const putLast = <T>(path: string, body?: unknown, as?: string) => request<T>('PUT', path, body ?? {}, true, true, undefined, as)
+const patchLast = <T>(path: string, body?: unknown, as?: string) => request<T>('PATCH', path, body ?? {}, true, true, undefined, as)
+export const call = { get, post, postLast, del, put, putLast, patch, patchLast, q }
 
 /** The scripts the server has a subtitle fallback font for (GET /v1/subtitles/fallback-font?script=). */
 export type FallbackScript = 'cjk' | 'arab' | 'thai'
@@ -493,8 +500,9 @@ export const api = {
   // sourceSize: how large it is: with sourceId, which file the track numbers are of (one
   // replaced on the server while it plays goes on playing here).
   // state: what the player is doing, for the admin's "Now playing" ('stopped' = it closed).
-  progress: (itemId: string, positionMs: number, audioIndex?: number, subtitleIndex?: number, ageMs?: number, sourceId?: string, durationMs?: number, state?: 'playing' | 'paused' | 'stopped', sourceSize?: number) =>
-    request<void>('POST', '/v1/me/progress', { itemId, positionMs, audioIndex, subtitleIndex, ageMs, sourceId, sourceSize, durationMs, state }, true, true),
+  // profile: whose place it is, when it may be sent after another profile was chosen.
+  progress: (itemId: string, positionMs: number, audioIndex?: number, subtitleIndex?: number, ageMs?: number, sourceId?: string, durationMs?: number, state?: 'playing' | 'paused' | 'stopped', sourceSize?: number, profile?: string) =>
+    request<void>('POST', '/v1/me/progress', { itemId, positionMs, audioIndex, subtitleIndex, ageMs, sourceId, sourceSize, durationMs, state }, true, true, undefined, profile),
   /** What the player is doing, when there is no new position to save with it. */
   playState: (itemId: string, state: 'playing' | 'paused' | 'stopped') => request<void>('POST', '/v1/me/playing', { itemId, state }, true, true),
   setPlayed: (itemId: string, on: boolean) => (on ? post<{ userData: UserData }>(`/v1/me/played/${itemId}`) : del<{ userData: UserData }>(`/v1/me/played/${itemId}`)),
