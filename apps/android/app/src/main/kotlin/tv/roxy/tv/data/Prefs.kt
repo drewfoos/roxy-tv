@@ -236,6 +236,22 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
     val hasManga: StateFlow<Boolean> get() = _hasManga
     private val _hasManga: MutableStateFlow<Boolean>
 
+    /** The same for podcasts and audiobooks: whether the server knows of them at all. */
+    val hasListen: StateFlow<Boolean> get() = _hasListen
+    private val _hasListen: MutableStateFlow<Boolean>
+
+    /** How fast a podcast or a book without a speed of its own is heard on this phone. */
+    val listenSpeed: StateFlow<Float> get() = _listenSpeed
+    private val _listenSpeed: MutableStateFlow<Float>
+
+    /** Whether the silences between words are passed over, in podcasts and audiobooks. */
+    val listenSkipSilence: StateFlow<Boolean> get() = _listenSkipSilence
+    private val _listenSkipSilence: MutableStateFlow<Boolean>
+
+    /** Which of the two players sounded last ("music", "listen"): its bar is the one that stands, and a headset's Play is its. */
+    val lastSound: StateFlow<String> get() = _lastSound
+    private val _lastSound: MutableStateFlow<String>
+
     /** How manga is shown on this phone (manga/Look.kt). */
     val mangaLook: StateFlow<tv.roxy.tv.manga.MangaLook> get() = _mangaLook
     private val _mangaLook: MutableStateFlow<tv.roxy.tv.manga.MangaLook>
@@ -380,6 +396,30 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         write { it[KEY_HAS_MANGA] = on }
     }
 
+    suspend fun setHasListen(on: Boolean) {
+        if (_hasListen.value == on) return
+        _hasListen.value = on
+        write { it[KEY_HAS_LISTEN] = on }
+    }
+
+    suspend fun setListenSpeed(speed: Float) {
+        if (_listenSpeed.value == speed) return
+        _listenSpeed.value = speed
+        write { it[KEY_LISTEN_SPEED] = speed }
+    }
+
+    suspend fun setListenSkipSilence(on: Boolean) {
+        if (_listenSkipSilence.value == on) return
+        _listenSkipSilence.value = on
+        write { it[KEY_LISTEN_SKIP_SILENCE] = on }
+    }
+
+    suspend fun setLastSound(which: String) {
+        if (_lastSound.value == which) return
+        _lastSound.value = which
+        write { it[KEY_LAST_SOUND] = which }
+    }
+
     suspend fun setMangaLook(look: tv.roxy.tv.manga.MangaLook) {
         if (_mangaLook.value == look) return
         _mangaLook.value = look
@@ -435,6 +475,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         _side = MutableStateFlow(seed[KEY_SIDE] ?: "video")
         _hasMusic = MutableStateFlow(seed[KEY_HAS_MUSIC] ?: false)
         _hasManga = MutableStateFlow(seed[KEY_HAS_MANGA] ?: false)
+        _hasListen = MutableStateFlow(seed[KEY_HAS_LISTEN] ?: false)
+        _listenSpeed = MutableStateFlow((seed[KEY_LISTEN_SPEED] ?: 1f).coerceIn(0.5f, 3.5f))
+        _listenSkipSilence = MutableStateFlow(seed[KEY_LISTEN_SKIP_SILENCE] ?: false)
+        _lastSound = MutableStateFlow(seed[KEY_LAST_SOUND] ?: "music")
         _mangaLook = MutableStateFlow(tv.roxy.tv.manga.MangaLook.of(seed[KEY_MANGA_LOOK]))
         _musicLevelling = MutableStateFlow(tv.roxy.tv.music.levellingMode(seed[KEY_MUSIC_LEVELLING_MODE], seed[KEY_MUSIC_LEVELLING]))
         _musicAutoplay = MutableStateFlow(seed[KEY_MUSIC_AUTOPLAY] ?: true)
@@ -618,6 +662,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         // Whether there is music is the server's: the next sign-in may be to one with none.
         _hasMusic.value = false
         _hasManga.value = false
+        _hasListen.value = false
         // Everything of the session but the address, so the file says what memory says: keys
         // left behind (admin, the avatar's version and key, setup) came back at the next start,
         // on a session with no login.
@@ -641,6 +686,7 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
             it.remove(KEY_OWN_ADDRESSES)
             it.remove(KEY_HAS_MUSIC)
             it.remove(KEY_HAS_MANGA)
+            it.remove(KEY_HAS_LISTEN)
         }
     }
 
@@ -774,6 +820,10 @@ class Prefs(context: Context, private val scope: CoroutineScope) {
         val KEY_SIDE = stringPreferencesKey("app_side")
         val KEY_HAS_MUSIC = booleanPreferencesKey("server_has_music")
         val KEY_HAS_MANGA = booleanPreferencesKey("server_has_manga")
+        val KEY_HAS_LISTEN = booleanPreferencesKey("server_has_podcasts")
+        val KEY_LISTEN_SPEED = androidx.datastore.preferences.core.floatPreferencesKey("listen_speed")
+        val KEY_LISTEN_SKIP_SILENCE = booleanPreferencesKey("listen_skip_silence")
+        val KEY_LAST_SOUND = stringPreferencesKey("last_sound")
         val KEY_MANGA_LOOK = stringPreferencesKey("manga_look")
         /** What levelling was before it had a Loud: on or off. Read for [KEY_MUSIC_LEVELLING_MODE] when that is not set. */
         val KEY_MUSIC_LEVELLING = booleanPreferencesKey("music_levelling")

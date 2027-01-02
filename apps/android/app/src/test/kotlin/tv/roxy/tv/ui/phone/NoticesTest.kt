@@ -221,9 +221,9 @@ class NoticesTest {
         val system = 24.androidx_dp()
         assertEquals("above the bars (the music's bar counted in them)", bars, toastFoot(barShown = true, musicPlayerOpen = false, bars = bars, system = system))
         assertEquals("a page without the bar: only the system's own", system, toastFoot(barShown = false, musicPlayerOpen = false, bars = bars, system = system))
-        assertEquals("the music's player open over everything: not over its buttons", system, toastFoot(barShown = true, musicPlayerOpen = true, bars = bars, system = system))
+        assertEquals("a player of sound open over everything: not over its buttons", system, toastFoot(barShown = true, musicPlayerOpen = true, bars = bars, system = system))
         val root = File("src/main/kotlin/tv/roxy/tv/ui/phone/PhoneRoot.kt").readText()
-        assertTrue("ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))" in root)
+        assertTrue("ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar || listenOpen && listenBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))" in root)
     }
 
     private fun Int.androidx_dp() = androidx.compose.ui.unit.Dp(this.toFloat())

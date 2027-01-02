@@ -193,7 +193,7 @@ fun QueuePage(queue: PlayQueue, now: NowPlaying, hands: PlayerHands, onClose: ()
                         handle = Modifier.pointerInput(e.key) {
                             detectDragGestures(
                                 onDragStart = { drag.start(e.key, latest.entries); haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                                onDragEnd = { scope.launch { drag.drop({ latest }, hands.move) } },
+                                onDragEnd = { scope.launch { drag.drop({ latest.entries }, hands.move) } },
                                 onDragCancel = { drag.cancel() },
                             ) { change, by ->
                                 change.consume()

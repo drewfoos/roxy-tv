@@ -104,16 +104,20 @@ internal fun pixelsOf(data: ByteArray, side: Int = 32): IntArray? {
  * kept song's is the copy on the phone, with nothing asked for.
  */
 @Composable
-fun rememberCoverSeed(art: String?): Color? {
+fun rememberCoverSeed(
+    art: String?,
+    /** Where the small picture is asked for, and the phone's own copy of it, where [art] is none of the music's (a podcast's). */
+    address: ((String) -> String?)? = null, kept: ((String) -> java.io.File?)? = null,
+): Color? {
     val app = RoxyApp.get(LocalContext.current)
     return produceState(initialValue = art?.let(CoverSeeds::of)?.let { Color(it) }, art) {
         value = art?.let(CoverSeeds::of)?.let { Color(it) }
         // (A test run on a computer has no server to ask.)
         if (art == null || (value != null && CoverLights.of(art) != null) || RoxyApp.underUnitTest()) return@produceState
-        val url = app.api.music.artUrl(art, 96) ?: return@produceState
+        val url = (if (address != null) address(art) else app.api.music.artUrl(art, 96)) ?: return@produceState
         fun coloursOf(picture: ByteArray) = pixelsOf(picture)?.let { px -> CoverColour.mix(px)?.let { it to CoverLight.of(px, 32) } }
         val read = withContext(Dispatchers.IO) {
-            app.keptSongs.extras?.cover(art)?.let { kept -> runCatching { coloursOf(kept.readBytes()) }.getOrNull() }
+            (if (address != null) kept?.invoke(art) else app.keptSongs.extras?.cover(art))?.let { here -> runCatching { coloursOf(here.readBytes()) }.getOrNull() }
                 ?: runCatching {
                     app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp -> if (resp.isSuccessful) coloursOf(resp.body.bytes()) else null }
                 }.getOrNull()

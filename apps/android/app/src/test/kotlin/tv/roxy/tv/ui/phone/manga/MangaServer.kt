@@ -4,57 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import com.sun.net.httpserver.HttpServer
+import tv.roxy.tv.ui.phone.StandInServer
 import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.Executors
 
 /**
  * A stand-in server with manga: the JSON is what [answer] says (a text, or bytes; null: its
  * own small library, below), its pages are real pictures of the size the volume gives them.
  */
-class MangaServer(private val answer: (Asked) -> Any? = { null }) : AutoCloseable {
-    data class Asked(val method: String, val path: String, val query: String, val body: String) {
-        override fun toString() = "$method $path" + (if (query.isEmpty()) "" else "?$query") + if (body.isEmpty()) "" else " $body"
-    }
-
-    val asked = CopyOnWriteArrayList<Asked>()
-    /** Every answer is this code while it is not null: the server has trouble. */
-    @Volatile var failing: Int? = null
+class MangaServer(answer: (Asked) -> Any? = { null }) : StandInServer(answer) {
     // (Drawn here, on the test's own thread: Android's drawing first touched from another one ends the process.)
     private val pages = List(12) { picture(200, 300, it) }
     private val strips = List(12) { picture(400, 1600, it) }
     private val backs = picture(128 * 3, 480)
     private val cover = picture(200, 300)
-    private val threads = Executors.newCachedThreadPool()
-    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = threads
-        createContext("/") { ex ->
-            val a = Asked(ex.requestMethod, ex.requestURI.path, ex.requestURI.query.orEmpty(), ex.requestBody.readBytes().decodeToString())
-            asked += a
-            val known = if (a.path == "/v1/system/info") """{"product":"roxy","id":"srv-1"}""" else null
-            val given = known ?: failing ?: answer(a) ?: own(a)
-            val code = given as? Int ?: 200
-            val body = when (given) { is ByteArray -> given; is String -> given.toByteArray(); else -> """{"error":"no"}""".toByteArray() }
-            ex.responseHeaders.add("Content-Type", if (given is ByteArray) "image/webp" else "application/json")
-            runCatching {
-                ex.sendResponseHeaders(code, body.size.toLong())
-                ex.responseBody.use { it.write(body) }
-            }
-            ex.close()
-        }
-        start()
-    }
-    val url: String get() = "http://127.0.0.1:${server.address.port}"
-    /** What was asked at [path], beside the pictures. */
-    fun at(path: String): List<Asked> = asked.filter { it.path == path }
     /** The pages of [volume] asked for, in the order they were. */
     fun pages(volume: String): List<Int> = asked.mapNotNull { Regex("^/v1/manga/volumes/$volume/pages/(\\d+)$").find(it.path)?.groupValues?.get(1)?.toInt() }
 
-    override fun close() { server.stop(0); threads.shutdownNow() }
-
-    private fun own(a: Asked): Any? {
+    override fun own(a: Asked): Any? {
         if (Regex("/pages/|/art/|/backs/").containsMatchIn(a.path)) {
             val page = a.path.substringAfterLast('/').toIntOrNull()
             return if ("/backs/" in a.path) backs else if (page == null || "/pages/" !in a.path) cover else (if ("vStrip" in a.path) strips else pages)[page % 12]

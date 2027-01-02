@@ -3,7 +3,9 @@ package tv.roxy.tv.ui.phone
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import tv.roxy.tv.api.Item
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.ExitTransition
@@ -43,9 +45,12 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.runtime.Composable
@@ -99,6 +104,12 @@ internal enum class Tab(val label: String, val route: Route) {
 
     // The manga side's: its Home holds the whole library.
     MangaHome("Home", Route.MangaHome),
+
+    // Podcasts' and audiobooks'.
+    ListenHome("Home", Route.ListenHome),
+    ListenNext("Up Next", Route.ListenNext),
+    ListenLibrary("Library", Route.ListenLibrary),
+    ListenFind("Find", Route.ListenFind),
 }
 
 /**
@@ -146,7 +157,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // last used, when this server still has it; after that the hat says where it goes.
     // Each side has pages of its own, and [nav] is those of the side the app is on.
     val navs = rememberSideNavs()
-    var sideKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(sideShown(app.prefs.side.value, sidesOffered(app.prefs.hasMusic.value, app.prefs.hasManga.value)).key) }
+    var sideKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(sideShown(app.prefs.side.value, sidesOffered(app.prefs.hasMusic.value, app.prefs.hasManga.value, app.prefs.hasListen.value)).key) }
     val side = Side.entries.firstOrNull { it.key == sideKey } ?: Side.Video
     val nav = navs.getValue(side)
     // The player: kept with the activity's saved state, so it is back where it was (open or
@@ -179,7 +190,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val scope = rememberCoroutineScope()
     val hasMusic by app.prefs.hasMusic.collectAsStateWithLifecycle()
     val hasManga by app.prefs.hasManga.collectAsStateWithLifecycle()
-    val offered = remember(hasMusic, hasManga) { sidesOffered(hasMusic, hasManga) }
+    val hasListen by app.prefs.hasListen.collectAsStateWithLifecycle()
+    val offered = remember(hasMusic, hasManga, hasListen) { sidesOffered(hasMusic, hasManga, hasListen) }
     val goToSide: (Side) -> Unit = remember {
         { to ->
             if (to.key != sideKey) {
@@ -211,6 +223,14 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     }
     LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) askForManga() }
     tv.roxy.tv.ui.components.OnServerBack { scope.launch { askForManga() } }
+    // And for podcasts: there wherever the server knows of them. The answer is the side's Home, kept for when it is opened.
+    suspend fun askForListen() {
+        runCatching { app.listen.there() }
+            .onSuccess { app.prefs.setHasListen(it) }
+            .onFailure { timber.log.Timber.i("whether the server has podcasts: %s", it.message) }
+    }
+    LaunchedEffect(session.profileId, session.serverUrl) { if (session.profileId != null) askForListen() }
+    tv.roxy.tv.ui.components.OnServerBack { scope.launch { askForListen() } }
     // (Asked of the controller too: the state is a frame behind when the side has just changed.)
     val entryNow by nav.currentBackStackEntryAsState()
     val entry = entryNow ?: nav.currentBackStackEntry
@@ -226,7 +246,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val musicPage = dest != null && (dest.hasRoute<Route.MusicAlbum>() || dest.hasRoute<Route.MusicArtist>() || dest.hasRoute<Route.MusicGenre>() || dest.hasRoute<Route.MusicPlaylist>() || dest.hasRoute<Route.MusicLiked>() || dest.hasRoute<Route.MusicKept>() ||
         dest.hasRoute<Route.MusicStats>() || dest.hasRoute<Route.MusicHistory>() || dest.hasRoute<Route.MusicSongs>() ||
         dest.hasRoute<Route.MusicDiscover>() || dest.hasRoute<Route.MusicDiscoverArtist>() || dest.hasRoute<Route.MusicDiscoverAlbum>() || dest.hasRoute<Route.MusicDiscoverLike>())
-    val barTab = rememberBarTab(nav, side, onTab = currentTab, keepsBar = musicPage)
+    val listenPage = dest != null && (dest.hasRoute<Route.ListenShow>() || dest.hasRoute<Route.ListenItem>())
+    val barTab = rememberBarTab(nav, side, onTab = currentTab, keepsBar = musicPage && side == Side.Music || listenPage && side == Side.Listen)
     val online by app.server.online.collectAsStateWithLifecycle()
     // The music. Its bar shows over the bottom bar on every side while a song is in the
     // player, and only one playback bar is ever on screen: a video's player (open or docked)
@@ -236,7 +257,13 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val musicNote by music.note.collectAsStateWithLifecycle()
     // The music side's menus rise in one sheet over everything of the app's (music/Sheet.kt).
     val sheet = remember { tv.roxy.tv.ui.phone.music.SheetHost() }
-    val musicBar = tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
+    // Podcasts and audiobooks have a player and a bar of their own; the bar on the screen is the one of what sounded last.
+    val listenNow by app.listen.player.state.collectAsStateWithLifecycle()
+    val lastSound by app.prefs.lastSound.collectAsStateWithLifecycle()
+    val listenBar = tv.roxy.tv.ui.phone.listen.listenBarShown(listenNow, nowPlaying.active, lastSound, videoOpen = dock.isOpen)
+    val musicBar = !listenBar && tv.roxy.tv.ui.phone.music.musicBarShown(nowPlaying, videoOpen = dock.isOpen)
+    val anyBar = musicBar || listenBar
+    var listenOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var playerOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     // Whether the player shows the song's words in its cover's place: kept here, so the player shrunk and opened again is as it was left.
     val musicWords = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -282,16 +309,42 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // With the app out of sight nobody is asked how the gets stand; back in sight, at once.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) { app.discover.gets.looking(true) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { app.discover.gets.looking(false) }
+    // The listening side's presses (listen/ListenParts.kt), and where they lead: a page of that side, the player put away.
+    var listenGoTo by remember { mutableStateOf<Any?>(null) }
+    val listenHands = remember(app.listen) { tv.roxy.tv.ui.phone.listen.listenHands(app.listen, app.prefs, scope) { listenGoTo = it } }
+    DisposableEffect(app.listen, toast) {
+        app.listen.hearer = { said -> toast.show(said.words, said.action?.let { (label, what) -> tv.roxy.tv.ui.phone.music.ToastAction(label, what) }) }
+        onDispose { app.listen.hearer = null }
+    }
+    LaunchedEffect(listenGoTo) {
+        val to = listenGoTo ?: return@LaunchedEffect
+        listenOpen = false
+        goToSide(Side.Listen)
+        val pages = navs.getValue(Side.Listen)
+        pages.currentBackStackEntryFlow.first()
+        if (to is Tab) pages.openTab(to, Side.Listen, asLeft = false) else pages.navigate(to) { launchSingleTop = true }
+        listenGoTo = null
+    }
+    val listenLine by app.listen.line.collectAsStateWithLifecycle()
+    val listenLined = remember(listenLine) { listenLine.map { it.id }.toSet() }
+    // (How each stands, not how far it is: a download moves many times a second, and every row would be drawn again.)
+    val listenCopies by remember(app.listen) { app.listen.copies.all.map { all -> all.mapValues { it.value.state } }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(app.listen.copies.all.value.mapValues { it.value.state })
+    // The part of its library a "See all" asked for.
+    val listenAsks = remember { mutableStateOf<tv.roxy.tv.ui.phone.listen.LibraryPart?>(null) }
     // Which songs have their copy on the phone: rows mark them, and the way to their page shows while there are any.
     val keptIndex by app.keptSongs.index.collectAsStateWithLifecycle()
     val keptIds = remember(keptIndex.songs.count { it.value.state == tv.roxy.tv.music.KeptState.Kept }, keptIndex.songs.size) { keptIndex.kept.map { it.track.id }.toSet() }
     // The side's colour is the cover's of what plays; while nothing plays, or its cover is not read yet, the colour it had (Roxy's blue at first).
-    val coverSeed = tv.roxy.tv.ui.phone.music.rememberCoverSeed(nowPlaying.track?.art)
+    // (Of what sounded last: with a podcast's bar on the screen it is the podcast's.)
+    val coverSeed = if (listenBar) tv.roxy.tv.ui.phone.music.rememberCoverSeed(listenNow.item?.image, address = { app.api.listen.artUrl(it, 96) }, kept = app.listen.copies::cover)
+        else tv.roxy.tv.ui.phone.music.rememberCoverSeed(nowPlaying.track?.art)
+    val sounding = nowPlaying.active || listenNow.active
     var musicSeed by remember { mutableStateOf(tv.roxy.tv.ui.theme.RoxyColors.accent) }
-    LaunchedEffect(coverSeed, nowPlaying.active) { musicSeed = tv.roxy.tv.ui.phone.music.seedShown(musicSeed, coverSeed, nowPlaying.active) }
+    LaunchedEffect(coverSeed, sounding) { musicSeed = tv.roxy.tv.ui.phone.music.seedShown(musicSeed, coverSeed, sounding) }
     // The shows side's controls wear that colour too while the music's bar is on the screen, and Roxy's blue while it is
     // not: decided here for every page (ShowsLook.kt), never by a page.
-    val showsLook = rememberShowsLook(musicSeed, musicBar)
+    val showsLook = rememberShowsLook(musicSeed, anyBar)
     val openKept = remember(side) { { navs.getValue(Side.Music).navigate(Route.MusicKept) { launchSingleTop = true } } }
     // The music's places a head's arrow, a card or a button leads to (MusicPlace), and its search from a tab's head.
     val libraryAsks = remember { mutableStateOf<tv.roxy.tv.ui.phone.music.LibrarySection?>(null) }
@@ -328,11 +381,13 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         pages.openPage(app, to, onTop = true)
         musicGoTo = null
     }
-    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { playerOpen = false; sheet.close(); names.close() } }
+    LaunchedEffect(dock.isOpen) { if (dock.isOpen) { playerOpen = false; listenOpen = false; sheet.close(); names.close() } }
     // At every opening, and when a docked video is brought back to the front: music asked for before that and still on its way does not end it.
-    LaunchedEffect(dock.request?.key, dock.mini) { if (dock.isOpen && !dock.mini) music.giveWay() }
+    LaunchedEffect(dock.request?.key, dock.mini) { if (dock.isOpen && !dock.mini) { music.giveWay(); app.listen.player.pause() } }
     LaunchedEffect(nowPlaying.playing) { if (nowPlaying.playing && dock.isOpen) dock.close() }
+    LaunchedEffect(listenNow.playing) { if (listenNow.playing && dock.isOpen) dock.close() }
     LaunchedEffect(nowPlaying.active) { if (!nowPlaying.active) playerOpen = false }
+    LaunchedEffect(listenNow.active) { if (!listenNow.active) listenOpen = false }
     // The shapes of the song that plays and of the one after it are read now, so the player's line is there when it is opened and when the song changes.
     LaunchedEffect(music) { tv.roxy.tv.ui.phone.music.readShapesAhead(music.now, music.queue) { app.api.music.waveform(it) } }
     // The music's bar lies on the bottom bar, and so does a remote's while one is chosen: the tab pages end above them.
@@ -342,7 +397,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     // On a tablet the tabs are a rail at the side (TabRail), and only those bars are at the foot.
     val rail = railWidth()
     val bottomInset = maxOf(
-        (if (rail > 0.dp) 0.dp else BarHeight) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (musicBar) MusicBarHeight else 0.dp),
+        (if (rail > 0.dp) 0.dp else BarHeight) + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + (if (anyBar) MusicBarHeight else 0.dp),
         with(density) { barsHeight.toDp() },
     )
     val offlineNav = remember(nav) {
@@ -392,7 +447,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
     val themeOver by app.prefs.musicThemeOver.collectAsStateWithLifecycle()
     val calendarNow = tv.roxy.tv.ui.phone.music.rememberCalendarNow()
     // The theme behind the pages is not drawn while the open player or a video lies over them (six-area audit L1).
-    val themes = tv.roxy.tv.ui.phone.music.ThemeChoice(themeBehind, themeOver, calendarNow, covered = (playerOpen && musicBar) || dock.isOpen)
+    val themes = tv.roxy.tv.ui.phone.music.ThemeChoice(themeBehind, themeOver, calendarNow, covered = (playerOpen && musicBar) || (listenOpen && listenBar) || dock.isOpen)
     val themeFields = remember { tv.roxy.tv.ui.phone.music.ThemeFields() }
     // A season the calendar brings is said once, a little after the app opens, with a way to turn it off.
     LaunchedEffect(themeBehind, themeOver, calendarNow) {
@@ -411,6 +466,8 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
         androidx.compose.runtime.CompositionLocalProvider(tv.roxy.tv.ui.phone.music.LocalTheme provides themes, tv.roxy.tv.ui.phone.music.LocalThemeFields provides themeFields, tv.roxy.tv.ui.phone.music.LocalMusicPlaying provides nowPlaying.playing, LocalOfflineNav provides offlineNav, LocalSideSwitch provides sideSwitch, tv.roxy.tv.ui.phone.music.LocalPlayer provides hands, tv.roxy.tv.ui.phone.music.LocalNowPlaying provides nowPlaying, tv.roxy.tv.ui.phone.music.LocalSheet provides sheet, tv.roxy.tv.ui.phone.music.LocalHearts provides app.hearts, tv.roxy.tv.ui.phone.music.LocalMenus provides menus, tv.roxy.tv.ui.phone.music.LocalToast provides toast, tv.roxy.tv.ui.phone.music.LocalNames provides names, tv.roxy.tv.ui.phone.music.LocalKeptIds provides keptIds, tv.roxy.tv.ui.phone.music.LocalOpenKept provides openKept, tv.roxy.tv.ui.phone.music.LocalMusicSeed provides musicSeed,
             tv.roxy.tv.ui.phone.music.LocalMusicGoTo provides musicGo, tv.roxy.tv.ui.phone.music.LocalMusicSearch provides musicSearch, tv.roxy.tv.ui.phone.music.LocalLibraryAsk provides libraryAsks,
             tv.roxy.tv.ui.phone.music.LocalDiscover provides discover,
+            tv.roxy.tv.ui.phone.listen.LocalListen provides listenHands, tv.roxy.tv.ui.phone.listen.LocalListenNow provides listenNow,
+            tv.roxy.tv.ui.phone.listen.LocalListenLine provides listenLined, tv.roxy.tv.ui.phone.listen.LocalListenKept provides listenCopies,
             LocalBarsInset provides if (barTab != null) bottomInset else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
             tv.roxy.tv.ui.theme.LocalShowsAccent provides showsAccentOf(showsLook), tv.roxy.tv.ui.phone.music.LocalMusicLook provides showsLook,
         ) {
@@ -432,7 +489,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
             }
             // A tablet's tabs, under the pages: a page pushed over them covers them as it slides in.
             if (rail > 0.dp) tv.roxy.tv.ui.phone.music.MusicColors {
-                TabRail(side, barTab ?: rememberTabUnder(nav, side), covered = barTab == null, profileName, avatarUrl, homeReloading = homeReloading, updateDot = updateDot, look = railLook(side, musicBar), onSelect = select)
+                TabRail(side, barTab ?: rememberTabUnder(nav, side), covered = barTab == null, profileName, avatarUrl, homeReloading = homeReloading, updateDot = updateDot, look = railLook(side, anyBar), onSelect = select)
             }
             // The pages of the side the app is on. Every page there is can be reached on either
             // side (Account leads to the server's settings, a docked video to its title's page),
@@ -561,6 +618,29 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                             onSeries = { id -> if (nav.previousBackStackEntry?.destination?.hasRoute<Route.MangaSeries>() == true) nav.popBackStack() else nav.navigate(Route.MangaSeries(id)) { popUpTo<Route.MangaReader> { inclusive = true } } },
                         )
                     }
+                }
+                composable<Route.ListenHome> {
+                    TabPage {
+                        tv.roxy.tv.ui.phone.listen.ListenHomePage(
+                            bottomInset, onFind = { nav.openTab(Tab.ListenFind, Side.Listen) }, onAddress = { names.show(tv.roxy.tv.ui.phone.listen.addressAsk(app, "", listenHands.openShow)) },
+                            onLibrary = { listenAsks.value = it; nav.openTab(Tab.ListenLibrary, Side.Listen) },
+                        )
+                    }
+                }
+                composable<Route.ListenNext> {
+                    TabPage { tv.roxy.tv.ui.phone.listen.ListenNextPage(bottomInset, onHome = { nav.openTab(Tab.ListenHome, Side.Listen) }) }
+                }
+                composable<Route.ListenLibrary> {
+                    TabPage { tv.roxy.tv.ui.phone.listen.ListenLibraryPage(bottomInset, asked = listenAsks.value, onAsked = { listenAsks.value = null }, onFind = { nav.openTab(Tab.ListenFind, Side.Listen) }) }
+                }
+                composable<Route.ListenFind> {
+                    TabPage { tv.roxy.tv.ui.phone.listen.ListenFindPage(bottomInset, onAddress = { names.show(tv.roxy.tv.ui.phone.listen.addressAsk(app, it, listenHands.openShow)) }) }
+                }
+                composable<Route.ListenShow> { e ->
+                    TabPage(shown == Side.Listen) { tv.roxy.tv.ui.phone.listen.ListenShowView(e.toRoute<Route.ListenShow>().id, onBack = { nav.popBackStack() }) }
+                }
+                composable<Route.ListenItem> { e ->
+                    TabPage(shown == Side.Listen) { tv.roxy.tv.ui.phone.listen.ListenItemView(e.toRoute<Route.ListenItem>().id, onBack = { nav.popBackStack() }) }
                 }
                 composable<Route.MusicPlaylists> {
                     TabPage { tv.roxy.tv.ui.phone.music.MusicPlaylistsPage(bottomInset, onOpenPlaylist = { nav.openPage(app, Route.MusicPlaylist(it.id)) }, onOpenLiked = { nav.navigate(Route.MusicLiked) }) }
@@ -796,11 +876,19 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 // Every touch on the bars is theirs (takesTouches): on their margins and the strip over the system's bar a
                 // press went through to the row scrolled under them, and played a song (Drew 2026-12-16, the music's Library).
                 Column(modifier = Modifier.align(Alignment.BottomCenter).padding(start = rail).onSizeChanged { barsHeight = it.height }.takesTouches()) {
-                    RemoteBar(atFoot = rail > 0.dp && !musicBar)
+                    RemoteBar(atFoot = rail > 0.dp && !anyBar)
                     if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
                         // On the page of the side it is on: the shows' black there, the music's own page on the music's side.
                         val ground = tv.roxy.tv.ui.phone.music.musicBarGround(side, tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
                         tv.roxy.tv.ui.phone.music.MusicBar(nowPlaying, hands, note = musicNote, onDismiss = { if (music.putAway()) toast.show("Music closed", tv.roxy.tv.ui.phone.music.ToastAction("Undo") { music.bringBack() }) }, ground = ground, onOpen = { playerOpen = true })
+                        if (rail > 0.dp) Box(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(ground))
+                    }
+                    if (listenBar) tv.roxy.tv.ui.phone.music.MusicColors {
+                        val ground = tv.roxy.tv.ui.phone.music.musicBarGround(side, tv.roxy.tv.ui.phone.music.LocalMusicLook.current)
+                        tv.roxy.tv.ui.phone.listen.ListenBar(
+                            listenNow, ground, onOpen = { listenOpen = true },
+                            onDismiss = { app.listen.player.close().let { back -> toast.show("Stopped. Your place is kept.", tv.roxy.tv.ui.phone.music.ToastAction("Undo", back)) } },
+                        )
                         if (rail > 0.dp) Box(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.navigationBars).background(ground))
                     }
                     // On a tablet the tabs are at the side: what stands here is the last thing over the system's bar.
@@ -809,7 +897,7 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                     else if (side == Side.Music) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.MusicBottomBar(side.tabs, barTab, profileName, avatarUrl, updateDot = updateDot, onSelect = select) }
                     // The shows' own bar: grey with Roxy's blue. While the music's bar lies on it, it wears the music's colours, so the two are one piece
                     // (the owner's word, after seeing both: "i liked the bottom bar following the song").
-                    else if (musicBar) tv.roxy.tv.ui.phone.music.MusicColors {
+                    else if (anyBar) tv.roxy.tv.ui.phone.music.MusicColors {
                         BottomBar(current = barTab, homeReloading = homeReloading, profileName = profileName, avatarUrl = avatarUrl, updateDot = updateDot, onSelect = select, look = tv.roxy.tv.ui.phone.music.LocalMusicLook.current, tabs = side.tabs)
                     }
                     else BottomBar(
@@ -875,13 +963,20 @@ fun PhoneRoot(onUnauthorized: () -> Unit) {
                 tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.NowPlayingPage(nowPlaying, hands, note = musicNote, queue = queue, lyrics = { app.api.music.lyrics(it) }, playback = playback, wave = { app.api.music.waveform(it) }, wordsShown = musicWords, onClose = { playerOpen = false }) }
                 }
             }
+            // The open player of a podcast or a book, in the same place.
+            if (listenOpen && listenBar) {
+                BackHandler { listenOpen = false }
+                val usual by app.prefs.listenSpeed.collectAsStateWithLifecycle()
+                val skipsSilence by app.prefs.listenSkipSilence.collectAsStateWithLifecycle()
+                tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.listen.ListenPlayerPage(listenNow, usual, skipsSilence, onClose = { listenOpen = false }) }
+            }
             // The theme over the whole app: under the menus and what is said, away while a video plays.
             if (themes.overShown != tv.roxy.tv.music.Themes.NONE && !dock.isOpen) tv.roxy.tv.ui.phone.music.MusicColors { tv.roxy.tv.ui.phone.music.ThemeLayer(themes.overShown, over = true) }
             tv.roxy.tv.ui.phone.music.MusicColors {
                 tv.roxy.tv.ui.phone.music.SheetLayer(sheet)
                 tv.roxy.tv.ui.phone.music.NameLayer(names, scope)
                 // Just above what is at the screen's foot just then (toastFoot).
-                tv.roxy.tv.ui.phone.music.ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
+                tv.roxy.tv.ui.phone.music.ToastLayer(toast, toastFoot(barShown = barTab != null, musicPlayerOpen = playerOpen && musicBar || listenOpen && listenBar, bars = bottomInset, system = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()))
             }
             // The player, over everything: open it covers the pages and the bar; docked it is
             // a small picture above the bar, and the rest of the screen is the app's.
@@ -960,7 +1055,7 @@ internal fun ShowsTab(
     // The music's mark of the tab the app is on (MusicBottomBar): a pill behind its picture, in the same place.
     val pill = if (selected && look != null) look.pill else Color.Transparent
     Column(
-        modifier = modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled) { onSelect(tab) },
+        modifier = modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = enabled) { onSelect(tab) }.semantics { this.selected = selected },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
@@ -986,9 +1081,11 @@ internal fun ShowsTab(
             }
         } else {
             val icon: ImageVector = when (tab) {
-                Tab.Home, Tab.MangaHome -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                Tab.Home, Tab.MangaHome, Tab.ListenHome -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
                 Tab.Discover -> if (selected) Icons.Filled.Explore else Icons.Outlined.Explore
                 Tab.Watchlist -> Icons.Outlined.Bookmark
+                Tab.ListenNext -> Icons.AutoMirrored.Outlined.PlaylistPlay
+                Tab.ListenFind -> Icons.Outlined.Search
                 else -> Icons.Outlined.GridView
             }
             Box(

@@ -77,7 +77,7 @@ class QueueDragTest {
         compose.runOnIdle { drag.start(13L, queue.value.entries) } // the third row in view
         compose.runOnIdle { drag.drag(-2.2f * row) }
         compose.runOnIdle { assertEquals("over the first row in view", 10, drag.over) }
-        compose.runOnIdle { scope.launch { drag.drop({ queue.value }) { a, b -> queue.value = queue.value.move(a, b) } } }
+        compose.runOnIdle { scope.launch { drag.drop({ queue.value.entries }) { a, b -> queue.value = queue.value.move(a, b) } } }
         compose.waitForIdle()
         assertEquals("the list stays where it was", 10 to 0, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
         assertEquals("and the row let go is the one there", 13L, list.layoutInfo.visibleItemsInfo.first().key)
@@ -103,7 +103,7 @@ class QueueDragTest {
         compose.runOnIdle { assertTrue("held there, the list would scroll", drag.scrollSpeed(edge, 10f) > 0f) }
         val landing = drag.over
         compose.mainClock.autoAdvance = false
-        compose.runOnIdle { scope.launch { drag.drop({ queue }) { _, _ -> } } }
+        compose.runOnIdle { scope.launch { drag.drop({ queue.entries }) { _, _ -> } } }
         compose.mainClock.advanceTimeByFrame()
         compose.runOnIdle {
             assertEquals("let go: nothing scrolls under it", 0f, drag.scrollSpeed(edge, 10f))
@@ -133,7 +133,7 @@ class QueueDragTest {
         compose.runOnIdle { drag.start(14L, queue.value.entries) }
         compose.runOnIdle { drag.drag(-10f * row) } // held at the head
         compose.runOnIdle { assertEquals("over the row half under the head", 10, drag.over) }
-        compose.runOnIdle { scope.launch { drag.drop({ queue.value }) { a, b -> queue.value = queue.value.move(a, b) } } }
+        compose.runOnIdle { scope.launch { drag.drop({ queue.value.entries }) { a, b -> queue.value = queue.value.move(a, b) } } }
         compose.waitForIdle()
         val landed = list.layoutInfo.visibleItemsInfo.first { it.key == 14L }
         assertEquals("the row it landed in, whole in view", 0, landed.offset)

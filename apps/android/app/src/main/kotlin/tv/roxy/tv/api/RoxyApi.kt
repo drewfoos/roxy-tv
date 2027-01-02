@@ -169,6 +169,9 @@ class RoxyApi(private val prefs: Prefs) {
     /** The manga half of the API (docs/api/manga.md). */
     val manga = MangaApi(this)
 
+    /** The listening half of the API: podcasts and audiobooks (docs/api/listen.md). */
+    val listen = ListenApi(this)
+
     /**
      * What an image at [url] is kept under on disk: the server's id and the image's path,
      * not the address it was asked at. Null for anything that is not this server's (or
@@ -1011,6 +1014,12 @@ class RoxyApi(private val prefs: Prefs) {
         val req = request(path).method(method, sent).apply { if (profileId != null) header(PROFILE_HEADER, profileId) }.build()
         val text = answered(req)
         if (how == null) null else decoded(req, text) { json.decodeFromString(how, it) }
+    }
+
+    /** A file as it is, sent to be read by the server. */
+    internal suspend fun <T> sendFile(path: String, file: ByteArray, how: kotlinx.serialization.DeserializationStrategy<T>): T = withContext(Dispatchers.IO) {
+        val req = request(path).post(file.toRequestBody("application/octet-stream".toMediaType())).build()
+        decoded(req, answered(req)) { json.decodeFromString(how, it) }
     }
 
     /** The server's `{"error": "..."}` text when the body is one, for messages shown to people. */

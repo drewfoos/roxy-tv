@@ -41,6 +41,12 @@ class SidesTest {
         assertEquals("the manga went", Side.Video, sideShown("manga", sidesOffered(hasMusic = true)))
     }
 
+    @Test fun podcastsAreOfferedWhereTheServerKnowsOfThem() {
+        assertEquals(listOf(Side.Video, Side.Listen), sidesOffered(hasMusic = false, hasListen = true))
+        assertEquals("the last of them", listOf(Side.Video, Side.Music, Side.Manga, Side.Listen), sidesOffered(hasMusic = true, hasManga = true, hasListen = true))
+        assertEquals("a server from before them", Side.Video, sideShown("listen", sidesOffered(hasMusic = true, hasManga = true)))
+    }
+
     @Test fun theAppOpensOnTheSideLastUsedWhileItIsStillOffered() {
         assertEquals(Side.Music, sideShown("music", sidesOffered(hasMusic = true)))
         assertEquals("the music went (another server, an emptied folder)", Side.Video, sideShown("music", sidesOffered(hasMusic = false)))
@@ -70,6 +76,8 @@ class SidesTest {
         assertNull("a show's page has no bar, on either side", barTab(null, keepsBar = false, side = Side.Music, tabUnder = Tab.MusicHome))
         assertNull(barTab(null, keepsBar = false, side = Side.Video, tabUnder = Tab.Browse))
         assertNull("nor a music page that was somehow opened on the shows' side: that bar has no tab for it", barTab(null, keepsBar = true, side = Side.Video, tabUnder = Tab.Browse))
+        assertEquals("and the podcasts' pages keep theirs", Tab.ListenFind, barTab(null, keepsBar = true, side = Side.Listen, tabUnder = Tab.ListenFind))
+        assertNull("a series of manga has none", barTab(null, keepsBar = true, side = Side.Manga, tabUnder = Tab.MangaHome))
         assertEquals("a tab that is not the music's: its Home", Tab.MusicHome, barTab(null, keepsBar = true, side = Side.Music, tabUnder = Tab.Browse))
     }
 

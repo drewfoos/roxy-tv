@@ -117,6 +117,12 @@ class OfflinePagesTest {
     @Test fun aManga() { show(false) { tv.roxy.tv.ui.phone.manga.MangaSeriesView("m1", "A manga", {}, {}, {}, {}) }; isTheOfflinePage("offline", "offline-main", false) }
     @Test fun aVolume() { show(false) { tv.roxy.tv.ui.phone.manga.MangaReaderPage("v1", {}, {}) }; isTheOfflinePage("offline", "offline-main", false) }
 
+    @Test fun listenHome() { show(true) { tv.roxy.tv.ui.phone.listen.ListenHomePage(bar, {}, {}, {}) }; isTheOfflinePage("offline", "offline-main", true) }
+    @Test fun upNext() { show(true) { tv.roxy.tv.ui.phone.listen.ListenNextPage(bar, {}) }; isTheOfflinePage("offline", "offline-main", true) }
+    @Test fun listenLibrary() { show(true) { tv.roxy.tv.ui.phone.listen.ListenLibraryPage(bar, null, {}, {}) }; isTheOfflinePage("offline", "offline-main", true) }
+    @Test fun aPodcast() { show(true) { tv.roxy.tv.ui.phone.listen.ListenShowView("s1") {} }; isTheOfflinePage("offline", "offline-main", true) }
+    @Test fun anEpisode() { show(true) { tv.roxy.tv.ui.phone.listen.ListenItemView("e1") {} }; isTheOfflinePage("offline", "offline-main", true) }
+
     // ---- the page itself
 
     private fun scene(height: Dp, inset: Dp = 0.dp, onMain: () -> Unit = {}, onSecond: () -> Unit = {}) {

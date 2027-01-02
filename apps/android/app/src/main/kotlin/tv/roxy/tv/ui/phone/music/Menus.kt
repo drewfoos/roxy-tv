@@ -165,10 +165,15 @@ fun ToastLayer(host: ToastHost, bottomInset: Dp, modifier: Modifier = Modifier) 
 const val NAME_MOST = 120
 
 /** A name as it is sent: without the blanks around it; null when nothing is left to send. */
-fun nameToSend(typed: String): String? = typed.trim().take(NAME_MOST).takeIf { it.isNotEmpty() }
+fun nameToSend(typed: String, most: Int = NAME_MOST): String? = typed.trim().take(most).takeIf { it.isNotEmpty() }
 
 /** A name to ask for: for what ([title]), the button's word ([action]), what stands there to begin with, and what is done with the name. */
-class NameAsk(val title: String, val action: String, val initial: String = "", val submit: suspend (String) -> Unit)
+class NameAsk(
+    val title: String, val action: String, val initial: String = "",
+    /** What the empty field says, a sentence under the title, and the most that is taken: an address to ask for is none of a name's. */
+    val hint: String = "Name", val note: String? = null, val most: Int = NAME_MOST, val address: Boolean = false,
+    val submit: suspend (String) -> Unit,
+)
 
 class NameHost {
     var ask by mutableStateOf<NameAsk?>(null)
@@ -197,7 +202,7 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
     var typed by remember(ask) { mutableStateOf(ask.initial) }
     var refused by remember(ask) { mutableStateOf<String?>(null) }
     var busy by remember(ask) { mutableStateOf(false) }
-    val name = nameToSend(typed)
+    val name = nameToSend(typed, ask.most)
     val send = {
         if (name != null && !busy) {
             busy = true
@@ -227,10 +232,11 @@ fun NameLayer(host: NameHost, scope: CoroutineScope, modifier: Modifier = Modifi
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}.padding(22.dp),
         ) {
             Text(ask.title, fontSize = MusicType.head, fontWeight = FontWeight.Bold, color = look.text)
+            if (ask.note != null) Text(ask.note, fontSize = MusicType.medium, lineHeight = 18.sp, color = look.soft, modifier = Modifier.padding(top = 8.dp))
             TextField(
-                value = typed, onValueChange = { typed = it.take(NAME_MOST); refused = null }, singleLine = true,
-                placeholder = { Text("Name", color = look.soft) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { send() }),
+                value = typed, onValueChange = { typed = it.take(ask.most); refused = null }, singleLine = true,
+                placeholder = { Text(ask.hint, color = look.soft, maxLines = 1) },
+                keyboardOptions = if (ask.address) KeyboardOptions(imeAction = ImeAction.Done, keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false) else KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { send() }),
                 // A field with a frame and nothing inside it (the reference's), not a filled one.
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedTextColor = look.text, unfocusedTextColor = look.text,

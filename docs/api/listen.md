@@ -100,7 +100,8 @@ The refusals are in `errors.md`, "Podcasts and audiobooks".
 
 - **Ask for the item again once its sound has begun** when it was not `measured`: its length and
   its chapters are the copy's own from then on.
-- **Say where it is** every ten seconds while it plays, and when it is paused, moved or closed.
+- **Say where it is** every ten seconds while it plays (a phone with its screen off: every
+  thirty), and when it is paused, moved or closed.
   Take the place the answer has when it is a later one than your own.
 - **Going on after a pause** begins a little earlier, so the sentence is not lost: 0.8 seconds,
   3 after a minute, 15 after an hour, 30 after a day. Never further back than where the

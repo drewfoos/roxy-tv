@@ -73,8 +73,8 @@ fast as one without.
   scores from AniList; several editions of a series side by side.
 - **A shelf of your own**: volumes stand as books, as thick as they have pages, and turn
   their cover when you reach for one.
-- **Web reader**: pages that turn like paper, one page, two pages or one long strip, right to left or left to right,
-  chapters, zoom, and your place kept per profile. The phone app does not have it yet.
+- **A reader** on the web and the phone: pages that turn like paper, one page, two pages or one long strip, right to
+  left or left to right, chapters, zoom, and your place kept per profile.
 
 ### Podcasts and audiobooks
 
@@ -85,7 +85,7 @@ fast as one without.
 - **A place that is never lost**: the same one on every device, also when the connection or the
   browser went away in the middle; each show's own speed; chapters; notes with times to press;
   a sleep timer; and a line of what is next.
-- On the web so far. The phone app does not have it yet.
+- On the web and in the phone app, where episodes and books are kept on the phone for the road.
 
 The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 

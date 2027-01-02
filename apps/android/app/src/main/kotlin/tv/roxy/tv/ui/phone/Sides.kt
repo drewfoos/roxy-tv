@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -56,7 +57,7 @@ import tv.roxy.tv.ui.theme.ShowsColors
 /**
  * The app's sides. A side is one kind of media with a bottom bar of its own; the hat at
  * the top left of every tab switches between them. Shows and movies were the whole app;
- * music is the second side and manga the third, and more may come, so nothing here counts
+ * music is the second side, manga the third, podcasts and audiobooks the fourth, and more may come, so nothing here counts
  * on how many there are: a new kind of media is a new entry, not a tab on another's bar.
  *
  * [tabs] is the side's bottom bar, its Home first. Account is the same page on every side.
@@ -64,14 +65,26 @@ import tv.roxy.tv.ui.theme.ShowsColors
 internal enum class Side(val key: String, val label: String, val icon: ImageVector, val tabs: List<Tab>) {
     Video("video", "Shows & Movies", Icons.Outlined.Movie, listOf(Tab.Home, Tab.Discover, Tab.Browse, Tab.Watchlist, Tab.Account)),
     Music("music", "Music", Icons.Outlined.MusicNote, listOf(Tab.MusicHome, Tab.MusicLibrary, Tab.MusicPlaylists, Tab.MusicSearch, Tab.Account)),
-    Manga("manga", "Manga", Icons.Outlined.AutoStories, listOf(Tab.MangaHome, Tab.Account));
+    Manga("manga", "Manga", Icons.Outlined.AutoStories, listOf(Tab.MangaHome, Tab.Account)),
+    Listen("listen", "Podcasts & Audiobooks", Icons.Outlined.Podcasts, listOf(Tab.ListenHome, Tab.ListenNext, Tab.ListenLibrary, Tab.ListenFind, Tab.Account));
 
     /** The side's first page: the foot of its pages, where Back leaves the app. */
     val home: Tab get() = tabs.first()
 }
 
-/** The sides this server has something for: shows and movies always, music and manga when it has any. */
-internal fun sidesOffered(hasMusic: Boolean, hasManga: Boolean = false): List<Side> = Side.entries.filter { (it != Side.Music || hasMusic) && (it != Side.Manga || hasManga) }
+/**
+ * The sides this server has something for: shows and movies always, music and manga when it
+ * has any, and podcasts wherever the server knows of them ([hasListen]): what there is to
+ * hear is found from there, so an empty one is where it begins.
+ */
+internal fun sidesOffered(hasMusic: Boolean, hasManga: Boolean = false, hasListen: Boolean = false): List<Side> = Side.entries.filter {
+    when (it) {
+        Side.Video -> true
+        Side.Music -> hasMusic
+        Side.Manga -> hasManga
+        Side.Listen -> hasListen
+    }
+}
 
 /** The side to show for the one last used ([saved], a [Side.key]): that one while it is offered, else shows and movies. */
 internal fun sideShown(saved: String, offered: List<Side>): Side = offered.firstOrNull { it.key == saved } ?: Side.Video
@@ -122,12 +135,12 @@ internal fun SidePages(side: Side, navs: Map<Side, NavHostController>, modifier:
 
 /**
  * The tab the bottom bar marks, or null for no bar. On a tab it is that tab ([onTab]). A
- * page pushed over the tabs has no bar, but for the pages behind the music side's tiles
- * ([keepsBar]): they keep the music's bar, with the tab they were opened from
- * ([tabUnder]) still marked.
+ * page pushed over the tabs has no bar, but for the pages behind the music side's tiles and
+ * the podcasts' ([keepsBar]): they keep their side's bar, with the tab they were opened
+ * from ([tabUnder]) still marked.
  */
 internal fun barTab(onTab: Tab?, keepsBar: Boolean, side: Side, tabUnder: Tab): Tab? =
-    onTab ?: if (keepsBar && side == Side.Music) tabUnder.takeIf { it in side.tabs } ?: side.home else null
+    onTab ?: if (keepsBar && (side == Side.Music || side == Side.Listen)) tabUnder.takeIf { it in side.tabs } ?: side.home else null
 
 /** The tab a page is, or null: a page pushed over the tabs. */
 internal fun tabOf(page: NavDestination): Tab? = Tab.entries.firstOrNull { page.hasRoute(it.route::class) }

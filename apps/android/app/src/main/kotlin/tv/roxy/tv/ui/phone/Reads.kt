@@ -1,4 +1,4 @@
-package tv.roxy.tv.ui.phone.manga
+package tv.roxy.tv.ui.phone
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -45,7 +45,7 @@ internal class Read<T>(kept: T?, private val scope: CoroutineScope, private val 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.i("manga: %s could not be read: %s", what, e.message)
+                Timber.i("%s could not be read: %s", what, e.message)
                 error = friendlyError(e, what)
             }
             refreshing = false

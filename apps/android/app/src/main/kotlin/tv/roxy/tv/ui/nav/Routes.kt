@@ -67,6 +67,13 @@ sealed interface Route {
     @Serializable data object MangaHome : Route
     @Serializable data class MangaSeries(val id: String, val title: String = "") : Route
     @Serializable data class MangaReader(val volumeId: String) : Route
+    // Phone: the side of podcasts and audiobooks (ui/phone/listen): its tabs, a podcast, and an episode or a book.
+    @Serializable data object ListenHome : Route
+    @Serializable data object ListenNext : Route
+    @Serializable data object ListenLibrary : Route
+    @Serializable data object ListenFind : Route
+    @Serializable data class ListenShow(val id: String) : Route
+    @Serializable data class ListenItem(val id: String) : Route
     // Phone: the Downloads page (from Account, and from Home when the server is away) and one downloaded show.
     @Serializable data object Downloads : Route
     @Serializable data class DownloadedTitle(val id: String) : Route

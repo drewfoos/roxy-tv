@@ -56,6 +56,14 @@ class CoverProvider : ContentProvider() {
             throw SecurityException("covers are for the player's own controllers")
         }
         val art = uri.lastPathSegment?.takeIf(::artName) ?: throw FileNotFoundException("no such cover")
+        // A podcast's or a book's (listen/ListenCovers.kt): the same rules, another shelf of the server's.
+        if (tv.roxy.tv.listen.ListenCovers.keyOf(uri, context.packageName) != null) {
+            val app = RoxyApp.get(context)
+            app.listen.copies.cover(art)?.let { return ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
+            val kept = File(File(context.cacheDir, FOLDER), "listen-$art")
+            if (!kept.isFile) fetch(app.api.listen.artUrl(art, COVER_PX), kept)
+            return ParcelFileDescriptor.open(kept, ParcelFileDescriptor.MODE_READ_ONLY)
+        }
         // A kept song's cover, kept with it on the phone: a car shows it with the server away too (OM-4).
         RoxyApp.get(context).keptSongs.extras?.cover(art)?.let { own ->
             Timber.i("music: cover %s served to %s (kept with its song, %d bytes)", art.take(12), callingPackage, own.length())
@@ -63,7 +71,7 @@ class CoverProvider : ContentProvider() {
         }
         val kept = File(File(context.cacheDir, FOLDER), art)
         val had = kept.isFile
-        if (!had) fetch(art, kept)
+        if (!had) fetch(RoxyApp.get(context).api.music.artUrl(art, COVER_PX), kept)
         // Who reads covers, and which: a car's screen showed no picture for the song that plays with nothing refused,
         // so what it asks for (or that it asks at all) is written down.
         Timber.i("music: cover %s served to %s (%s, %d bytes)", art.take(12), callingPackage, if (had) "kept" else "fetched", kept.length())
@@ -71,9 +79,9 @@ class CoverProvider : ContentProvider() {
     }
 
     /** Asks the server for the cover and writes it to [to], whole or not at all. Called on a binder thread: it may wait. */
-    private fun fetch(art: String, to: File) {
+    private fun fetch(address: String?, to: File) {
         val app = RoxyApp.get(context ?: throw FileNotFoundException("no app"))
-        val url = app.api.music.artUrl(art, COVER_PX) ?: throw FileNotFoundException("no such cover")
+        val url = address ?: throw FileNotFoundException("no such cover")
         try {
             app.api.http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) throw FileNotFoundException("cover: HTTP " + resp.code)
@@ -114,7 +122,7 @@ class CoverProvider : ContentProvider() {
         fun uri(packageName: String, art: String): Uri = Uri.Builder().scheme("content").authority("$packageName.covers").appendPath(art).build()
 
         /** The cover [uri] names, when it is one of the app's own cover addresses (see [uri]); null for any other address. */
-        fun artOf(uri: Uri, packageName: String): String? = if (uri.scheme == "content" && uri.authority == "$packageName.covers") uri.lastPathSegment?.takeIf(::artName) else null
+        fun artOf(uri: Uri, packageName: String): String? = if (uri.scheme == "content" && uri.authority == "$packageName.covers" && uri.pathSegments.size == 1) uri.lastPathSegment?.takeIf(::artName) else null
 
         /**
          * Whether [art] can be a cover's name: letters, digits, dashes and underscores (the

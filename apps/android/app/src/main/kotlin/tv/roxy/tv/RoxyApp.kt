@@ -121,6 +121,10 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
     lateinit var musicPlayer: tv.roxy.tv.music.MusicPlayer
         private set
 
+    /** Podcasts and audiobooks: their player, their places, their copies on this phone (listen/ListenSide.kt). */
+    lateinit var listen: tv.roxy.tv.listen.ListenSide
+        private set
+
     /** The songs kept on this phone (music/Kept.kt). */
     lateinit var keptSongs: tv.roxy.tv.music.KeptSongs
         private set
@@ -310,6 +314,9 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         updates = Updates(this, api, prefs, scope)
         remote = RemotePlay(this, api, prefs, scope)
         musicPlayer = tv.roxy.tv.music.MusicPlayer(this, baseUrl = { api.baseUrl }, music = { api.music }, kept = tv.roxy.tv.music.QueueFiles(filesDir), profile = { prefs.session.value.profileId }, autoplay = { prefs.musicAutoplay.value }, scope = scope)
+        listen = tv.roxy.tv.listen.ListenSide(this, api, prefs, server, scope, unmetered = { downloads.isUnmetered() })
+        // Whose bar stands, and whose a headset's Play is, with the app gone too: the one of the two that sounded last.
+        scope.launch { musicPlayer.now.map { it.playing || it.loading }.distinctUntilChanged().collect { if (it) prefs.setLastSound("music") } }
         listens = tv.roxy.tv.music.ListenLog(File(filesDir, "music-listens.json"))
         // A heart the server took: the liked songs, kept on the phone, take the song or let it go (KeptGroups.hearted). One it
         // did not take goes back and is said (SaveFailures).
@@ -386,6 +393,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         server.onBack = {
             scope.launch { downloads.syncProgress(api); downloads.kick(); downloads.learnFromServer(api) }; sendListens(); sendMarks(); lookAgainAtTheQueue(); settleKeptSongs()
             scope.launch { manga.places.tellUnsent() }
+            listen.serverBack()
             // "Server not answering. Press Play to try again." (or, with no network, its own words): it is back (PM-3).
             if (tv.roxy.tv.music.asksForPlay(musicPlayer.note.value)) musicPlayer.tell(null)
         }
@@ -437,7 +445,7 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
          * The SharedPreferences files read on the main thread (a page, the player's start), by
          * name: loaded ahead at the start. A new one goes here too (PrefsReadAheadTest).
          */
-        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio", "roxy-lines", "roxy-manga")
+        internal val PREFS_READ_AHEAD = listOf("roxy-wrapped", "player-offsets", "audio", "roxy-lines", "roxy-manga", "roxy-listen", "roxy-listen-last")
 
         /** How long a log out waits for the listens that wait to be sent first (RoxyApp.logOut). */
         const val LOG_OUT_SENDS_MS = 5_000L

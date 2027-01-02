@@ -247,9 +247,10 @@ The full feature list, server and apps. The short version is in the [README](../
 our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.17)
 
 - One APK with two layouts, shown on the launcher as **Roxy TV**: a phone layout and a TV
-  layout (landscape, D-pad). The phone has two sides, shows and movies, and music, switched
-  from the top left of every tab, each with its own bottom bar (Home / Discover / Browse /
-  My Lists / Account; Home / Library / Playlists / Search); the TV has a side menu (Search,
+  layout (landscape, D-pad). The phone has a side for each part of Roxy (shows and movies,
+  music, manga, podcasts and audiobooks), switched from the hat at the top left of every tab,
+  each with its own bottom bar (Home / Discover / Browse / My Lists / Account; Home / Library /
+  Playlists / Search; Home / Up Next / Library / Find); the TV has a side menu (Search,
   Home, My Lists, Discover, Browse, Music, Settings; Back opens it from any page and returns
   to where you were).
 - Video player on libmpv with libass: a file's own fonts fetched apart and kept, about 50
@@ -299,6 +300,13 @@ our patches) for video, Media3 for music; minSdk 28, targetSdk 36; version 0.8.1
   24-bit; songs kept on the phone for offline listening; Android Auto (covers, the heart
   and shuffle in the controls); a headset's Play picks the queue up after a reboot;
   Wrapped; the YouTube Music history from a Takeout zip.
+- Podcasts and audiobooks on the phone: the web's pages and its player's rules (see "Roxy
+  Web"), with a side, a bar and an open player of their own. Episodes and books are kept on
+  the phone and play with the server away; where one is in them waits on the phone and is told
+  later, each with when it was. It sounds with the screen off, with ten seconds back and thirty
+  on in the notification, on the lock screen and for a headset's buttons, whose Play goes on
+  with whatever sounded last, a song or an episode. Shows are added from Find, by an address,
+  or from the file another app saves.
 - On the TV: a Music section (the library, "now playing" with its queue or lyrics, the same
   queue, hearts and menus as the phone), and the launcher's Watch Next row kept in step with
   Continue Watching.

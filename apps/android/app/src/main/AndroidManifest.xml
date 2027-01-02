@@ -128,6 +128,21 @@
             </intent-filter>
         </service>
 
+        <!-- Podcasts and audiobooks: their player's own session and notification (listen/ListenService.kt). Not exported:
+             the system works it through the session, and no browser of a car's comes in here yet. -->
+        <service
+            android:name=".listen.ListenService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <!-- Keeps the app up while episodes and books are downloaded to the phone (listen/ListenKeptService.kt). -->
+        <service
+            android:name=".listen.ListenKeptService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- A headset's or a keyboard's Play after the music's session has ended (paused and left, the phone
              restarted): the system hands it here, and it starts the player's service on the kept queue
              (MusicService.onPlaybackResumption). Exported: it is the system's media service that sends. -->

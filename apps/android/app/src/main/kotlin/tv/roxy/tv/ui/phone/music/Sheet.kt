@@ -81,6 +81,10 @@ class SheetAsk(
     val suggested: Boolean = false,
     /** How the thing stands, in a sentence or two under the head (why a song could not be fetched). */
     val note: String? = null,
+    /** In the cover's place, where the picture is none of the music's (a podcast's): drawn at the size it is given. */
+    val picture: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null,
+    /** Over the entries: what is set by more than one press (how fast something is heard). */
+    val top: (@Composable () -> Unit)? = null,
 )
 
 /** The two entries that stand side by side at a menu's foot when it has both, as the reference's menu ends. */
@@ -215,6 +219,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
             // Its head: the cover of what it is about, its name and a line under it.
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ask.art != null) Cover(ask.art, ask.title, 60.dp, shape = MusicShape.smallCover, modifier = Modifier.padding(end = 12.dp), suggested = ask.suggested)
+                else if (ask.picture != null) Box(modifier = Modifier.padding(end = 12.dp)) { ask.picture.invoke(60.dp) }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(ask.title, fontSize = MusicType.head, lineHeight = 19.sp, fontWeight = FontWeight.Bold, color = look.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!ask.subtitle.isNullOrEmpty()) Text(ask.subtitle, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = look.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
@@ -230,6 +235,7 @@ fun SheetLayer(host: SheetHost, modifier: Modifier = Modifier, now: () -> Long =
                 modifier = Modifier.weight(1f, fill = false).heightIn(max = SHEET_LIST).showsItScrolls(scroll, look.sheet, look.soft.copy(alpha = 0.6f)).testTag("sheet-list")
                     .verticalScroll(scroll).padding(vertical = 4.dp),
             ) {
+                ask.top?.invoke()
                 body.forEach { e ->
                     Row(
                         modifier = Modifier.fillMaxWidth().tile { pick(e) }.padding(start = 16.dp, end = 14.dp).heightIn(min = 48.dp).testTag("sheet-entry"),
