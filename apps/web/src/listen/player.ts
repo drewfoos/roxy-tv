@@ -456,11 +456,10 @@ async function open(id: string, o: { play: boolean; atMs?: number; quiet?: boole
   if (!o.quiet) set({ opening: id, error: null })
   // (Not any more once something else was asked for, or what plays was pressed again.)
   const wanted = () => my === turn && (o.quiet || state.opening === id)
+  const were = new Map(unsaved)
   let item: ListenItemPage
   try {
-    // (A speed chosen just now may be this show's too: it is saved before the show's choices are read.)
-    if (choosing) await sendSpeed()
-    item = await listen.item(id)
+    item = asChosen(await listen.item(id), were)
   } catch (e) {
     if (!wanted()) return
     const status = (e as { status?: number } | null)?.status
@@ -533,7 +532,7 @@ function measure() {
           if (measuring !== item.id || state.item?.id !== item.id) return
           if (!now.measured) return look(n + 1)
           measuring = null
-          set({ item: { ...now, place: state.item.place } })
+          set({ item: { ...now, place: state.item.place, choices: state.item.choices } })
           chapterWas = chapterAt(progress.positionMs)
           tell()
         },
@@ -693,8 +692,9 @@ async function goOn() {
   const mine = (asking = {})
   held = false
   const hand = hands
+  const were = new Map(unsaved)
   try {
-    const now = await listen.item(item.id)
+    const now = asChosen(await listen.item(item.id), were)
     // (Closed, or moved by hand since: that is where it is to be.)
     if (asking !== mine || state.item?.id !== item.id || hands !== hand) return
     const p = now.place
@@ -785,7 +785,9 @@ export const listenPlayer = {
     const profile = profileNow()
     if (choosing && (choosing.about !== about || choosing.profile !== profile)) void sendSpeed()
     clearTimeout(choosing?.timer)
-    choosing = profile ? { about, profile, speed: v, timer: setTimeout(() => void sendSpeed(), SPEED_WAIT_MS) } : null
+    if (!profile) return
+    choosing = { about, profile, speed: v, timer: setTimeout(() => void sendSpeed(), SPEED_WAIT_MS) }
+    unsaved.set(speedKey(about, profile), choosing)
   },
   /** When the speed chosen here is saved: for a page about to change what else is chosen for the show, whose answer names them all. */
   speedSaved: () => sendSpeed(),
@@ -844,21 +846,48 @@ export const listenPlayer = {
 
 /** It waits this long for another press: what one goes through on the way to a speed is not sent. */
 const SPEED_WAIT_MS = 600
+interface Chosen {
+  about: string
+  profile: string
+  speed: number
+  timer: ReturnType<typeof setTimeout>
+}
 /** The speed that waits, with the show and the profile it is for: both may be others by the time it goes. */
-let choosing: { about: string; profile: string; speed: number; timer: ReturnType<typeof setTimeout> } | null = null
+let choosing: Chosen | null = null
 let speedSent: Promise<void> = Promise.resolve()
+
+/** The last speed of each show that the server has not answered for yet, waiting or on its way. */
+const unsaved = new Map<string, Chosen>()
+const speedKey = (about: string, profile: string | null) => `${profile ?? ''} ${about}`
+
+/**
+ * An item as the server answered, with the speed chosen here where the answer may not know of
+ * it yet. `were`: what was unsaved as the item was asked for (saved since, the answer can be
+ * from before). So nothing waits for a slow line, and no old speed comes back by it.
+ */
+function asChosen(item: ListenItemPage, were: Map<string, Chosen>): ListenItemPage {
+  const key = speedKey(item.showId ?? item.id, profileNow())
+  const c = unsaved.get(key) ?? were.get(key)
+  return c ? { ...item, choices: { ...item.choices, speed: c.speed } } : item
+}
 
 /** Sends the speed that waits, now, after those before it (`last`: at once, the page is closing). Done when it is answered. */
 function sendSpeed(last = false): Promise<void> {
   const c = choosing
   choosing = null
-  clearTimeout(c?.timer)
-  if (!c || !session.get()) return speedSent // (signed out: there is nobody to save it for)
+  if (!c) return speedSent
+  clearTimeout(c.timer)
+  const key = speedKey(c.about, c.profile)
+  const done = () => void (unsaved.get(key) === c && unsaved.delete(key))
+  if (!session.get()) {
+    done() // (signed out: there is nobody to save it for)
+    return speedSent
+  }
   const go = () =>
-    listen.choose(c.about, { speed: c.speed }, last, c.profile).then(
-      () => undefined,
-      (e: unknown) => toast.show(`The speed wasn't saved. ${e instanceof Error ? e.message : ''}`.trim(), 6000),
-    )
+    listen.choose(c.about, { speed: c.speed }, last, c.profile).then(done, (e: unknown) => {
+      done()
+      toast.show(`The speed wasn't saved. ${e instanceof Error ? e.message : ''}`.trim(), 6000)
+    })
   speedSent = last ? go() : speedSent.then(go)
   return speedSent
 }
@@ -980,6 +1009,7 @@ export function resetListenForTests() {
   put()
   clearTimeout(choosing?.timer)
   choosing = null
+  unsaved.clear()
   speedSent = Promise.resolve()
   audio = null
   at = 0

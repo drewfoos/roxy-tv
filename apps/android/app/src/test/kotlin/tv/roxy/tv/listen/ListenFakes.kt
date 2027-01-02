@@ -73,6 +73,8 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
     val told = ArrayList<Pair<String, PlaceSaid>>()
     var refuses: ApiException? = null
     var answersAfter = 0L
+    /** A choice is taken this long after it was sent; an item asked for meanwhile is answered as it was. */
+    var choosesAfter = 0L
     val chosen = ArrayList<Pair<String, ListenChange>>()
     /** The profile each place and each choice was named for, in their order. */
     val toldFor = ArrayList<String>()
@@ -99,7 +101,7 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
     override suspend fun follow(showId: String, on: Boolean) { answer(); did += "follow $showId $on" }
     override suspend fun addBook(ref: String): String { answer(); did += "book $ref"; return "b1" }
     override suspend fun removeBook(id: String) { answer(); did += "remove $id" }
-    override suspend fun item(id: String): ListenItemPage { asked++; answer(); return items[id] ?: throw ApiException(404, "no such episode or book") }
+    override suspend fun item(id: String): ListenItemPage { asked++; val as0 = items[id]; answer(); return as0 ?: throw ApiException(404, "no such episode or book") }
     override suspend fun place(id: String, p: PlaceSaid, profileId: String): ListenPlace {
         answer()
         refuses?.let { throw it }
@@ -119,6 +121,8 @@ class FakeListen(private val clock: () -> Long = { 0L }) : ListenCalls {
     override suspend fun removeNext(id: String): List<ListenItem> { answer(); next = next - id; return home().next }
     override suspend fun choose(about: String, what: ListenChange, profileId: String?): ListenChoices {
         answer()
+        if (choosesAfter > 0) delay(choosesAfter)
+        refuses?.let { throw it }
         chosen += about to what
         chosenFor += profileId
         for ((id, item) in items.entries.toList()) if (item.about == about) items[id] = item.copy(choices = what.on(item.choices))

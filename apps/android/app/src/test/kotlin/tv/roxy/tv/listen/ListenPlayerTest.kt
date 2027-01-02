@@ -516,6 +516,92 @@ class ListenPlayerTest {
         assertEquals(1.5f, engine.speed)
     }
 
+    @Test fun `still on its way it is the next episode's too, which does not wait for it`() = rig {
+        server.choosesAfter = 20_000
+        player.play("e1")
+        player.setSpeed(1.5f)
+        pass(5_000) // (sent, and not answered for)
+        assertEquals(0, server.chosen.size)
+        player.play("e2")
+        assertEquals("at once", "e2", now.item?.id)
+        assertEquals(1.5f, now.speed)
+        assertEquals(1.5f, engine.speed)
+        assertEquals(1.5f, now.item?.choices?.speed)
+        pass(20_000)
+        assertEquals(1, server.chosen.size)
+        assertEquals(1.5f, now.speed)
+        player.play("b1")
+        assertEquals("another one is heard as it was chosen for that one", 1f, now.speed)
+    }
+
+    @Test fun `an answer made before the speed was saved, and come after it, does not bring the old one back`() = rig {
+        server.choosesAfter = 2_000
+        player.play("e1")
+        player.setSpeed(1.5f)
+        pass(1_000)
+        server.answersAfter = 5_000
+        player.play("e2")
+        pass(3_000)
+        assertEquals("saved meanwhile", 1, server.chosen.size)
+        assertEquals("e1", now.item?.id)
+        pass(3_000)
+        assertEquals("e2", now.item?.id)
+        assertEquals(1.5f, now.speed)
+    }
+
+    @Test fun `chosen while the server is asked for the place after a pause it stays, also at the next start`() = rig {
+        player.play("e1")
+        pass(10_000)
+        player.pause()
+        pass(60_000)
+        server.answersAfter = 3_000
+        player.toggle()
+        player.setSpeed(1.5f)
+        pass(3_500)
+        assertEquals(1.5f, now.item?.choices?.speed)
+        pass(1_000)
+        player.pause()
+        val next = player()
+        next.restore()
+        assertEquals(1.5f, next.state.value.speed)
+    }
+
+    @Test fun `once saved, what another device chooses after it counts`() = rig {
+        player.play("e1")
+        player.setSpeed(1.5f)
+        pass(1_000)
+        assertEquals(listOf(Triple("s1", 1.5f, "p1")), speeds())
+        server.items["e2"] = episode("e2", choices = ListenChoices(speed = 2f))
+        player.play("e2")
+        assertEquals(2f, now.speed)
+    }
+
+    @Test fun `the answer to an earlier choice does not let go of a later one that waits`() = rig {
+        server.choosesAfter = 2_000
+        player.play("e1")
+        player.setSpeed(1.5f)
+        pass(2_200)
+        player.setSpeed(1.6f)
+        pass(500)
+        assertEquals("the first is answered for, the second not sent yet", listOf(Triple("s1", 1.5f, "p1")), speeds())
+        player.play("e2")
+        assertEquals("e2", now.item?.id)
+        assertEquals(1.6f, now.speed)
+    }
+
+    @Test fun `not saved it is said, and the next episode is as the server has it`() = rig {
+        player.play("e1")
+        player.setSpeed(1.5f)
+        server.refuses = ApiException(500, "It broke.")
+        pass(1_000)
+        assertEquals(0, server.chosen.size)
+        assertTrue(said.map { it.first }.toString(), said.single().first.startsWith("The speed wasn't saved."))
+        server.refuses = null
+        player.play("e2")
+        assertEquals("e2", now.item?.id)
+        assertEquals(1f, now.speed)
+    }
+
     @Test fun `it goes out in the order it was chosen, and a page can wait for it`() = rig {
         player.play("e1")
         server.answersAfter = 3_000

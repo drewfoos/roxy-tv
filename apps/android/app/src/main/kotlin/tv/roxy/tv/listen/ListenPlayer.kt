@@ -380,10 +380,9 @@ class ListenPlayer(
         set(s.copy(opening = id, error = null))
         // (Not any more once something else was asked for, or what plays was pressed again.)
         val wanted = { my == turn && s.opening == id }
+        val were = HashMap(unsaved)
         val item = try {
-            // (A speed chosen just now may be this show's too: it is saved before the show's choices are read.)
-            if (choosing != null) kotlinx.coroutines.withTimeoutOrNull(KEPT_ASKS_MS) { speedSaved() }
-            pageOf(id)
+            pageOf(id).asChosen(mine, were)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -587,11 +586,13 @@ class ListenPlayer(
         asking = mine
         unsaid = false
         val hand = hands
+        val whose = profile()
         scope.launch {
             try {
                 // (What this phone could not tell goes first: the server says which is the later one.)
                 places.tellUnsent(item.id)
-                val page = calls().item(item.id)
+                val were = HashMap(unsaved)
+                val page = calls().item(item.id).asChosen(whose, were)
                 // (Closed, or moved by hand since: that is where it is to be.)
                 if (asking !== mine || s.item?.id != item.id || hands != hand) return@launch
                 val p = page.place
@@ -684,16 +685,37 @@ class ListenPlayer(
     private var choosing: Chosen? = null
     private var speedSent: Job? = null
 
+    /** The last speed of each show (and profile) that the server has not answered for yet, waiting or on its way. */
+    private val unsaved = HashMap<Pair<String?, String>, Chosen>()
+
+    /**
+     * An item as the server answered, with the speed chosen here where the answer may not know of it yet. [were]: what was
+     * unsaved as the item was asked for (saved since, the answer can be from before). So nothing waits for a slow line, and no
+     * old speed comes back by it.
+     */
+    private fun ListenItemPage.asChosen(whose: String?, were: Map<Pair<String?, String>, Chosen>): ListenItemPage {
+        val c = unsaved[whose to about] ?: were[whose to about] ?: return this
+        return copy(choices = choices.copy(speed = c.speed))
+    }
+
     /** Sends the speed that waits, now, after those before it. */
     private fun sendSpeed() {
         val c = choosing ?: return
         choosing = null
         c.waits.cancel()
-        if (profile() == null) return // (signed out: there is nobody to save it for)
+        if (profile() == null) { unsaved.remove(c.profile to c.about, c); return } // (signed out: there is nobody to save it for)
         val before = speedSent
         speedSent = scope.launch {
             before?.join()
-            try { calls().choose(c.about, ListenChange(speed = c.speed), c.profile) } catch (e: CancellationException) { throw e } catch (e: Exception) { say("The speed wasn't saved. ${errorWords(e).text}", null) }
+            try {
+                calls().choose(c.about, ListenChange(speed = c.speed), c.profile)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("The speed wasn't saved. ${errorWords(e).text}", null)
+            } finally {
+                unsaved.remove(c.profile to c.about, c)
+            }
         }
     }
 
@@ -710,7 +732,7 @@ class ListenPlayer(
         keepLast()
         val mine = profile() ?: return
         choosing?.let { if (it.about != item.about || it.profile != mine) sendSpeed() else it.waits.cancel() }
-        choosing = Chosen(item.about, mine, v, scope.launch { delay(SPEED_WAIT_MS); sendSpeed() })
+        choosing = Chosen(item.about, mine, v, scope.launch { delay(SPEED_WAIT_MS); sendSpeed() }).also { unsaved[mine to item.about] = it }
     }
 
     /** How a show or a book is heard was changed on its page: what is in the player of it follows. */

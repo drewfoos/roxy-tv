@@ -492,6 +492,91 @@ describe('the speed', () => {
     expect(el().playbackRate).toBe(1.5)
   })
 
+  it('still on its way, it is the next episode\'s too, which does not wait for it', async () => {
+    let go!: () => void
+    server.hold.set('PATCH /v1/listen/choices/s1', new Promise<void>((r) => (go = r)))
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(5000) // (sent, and not answered for)
+    expect(server.count('PATCH', '/choices/')).toBe(1)
+    await play('b')
+    expect(player.get()).toMatchObject({ item: { id: 'b', choices: { speed: 1.5 } }, playing: true, speed: 1.5 })
+    expect(el().playbackRate).toBe(1.5)
+    go()
+    await settle()
+    expect(player.get().speed).toBe(1.5)
+    // Another show is heard as it was chosen for that one.
+    await play('k')
+    expect(player.get().speed).toBe(1)
+  })
+
+  it('an answer made before the speed was saved, and come after it, does not bring the old one back', async () => {
+    let saved!: () => void
+    let come!: () => void
+    server.hold.set('PATCH /v1/listen/choices/s1', new Promise<void>((r) => (saved = r)))
+    server.hold.set('GET /v1/listen/items/b', new Promise<void>((r) => (come = r)))
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(700)
+    player.play('b')
+    saved()
+    await settle()
+    server.chosen.clear() // (what the server had when it made the answer)
+    come()
+    await settle()
+    known()
+    await settle()
+    expect(player.get()).toMatchObject({ item: { id: 'b' }, speed: 1.5 })
+  })
+
+  it('chosen while the server is asked for the place after a pause, it stays', async () => {
+    await play('a')
+    await plays(5)
+    player.pause()
+    await vi.advanceTimersByTimeAsync(60_000)
+    let come!: () => void
+    server.hold.set('GET /v1/listen/items/a', new Promise<void>((r) => (come = r)))
+    player.toggle()
+    player.setSpeed(1.5)
+    come()
+    await settle()
+    expect(player.get()).toMatchObject({ speed: 1.5, item: { choices: { speed: 1.5 } } })
+  })
+
+  it('not saved, it is said, and the next episode is as the server has it', async () => {
+    server.refuse.set('PATCH /v1/listen/choices/s1', { status: 500, message: 'It broke.' })
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(note()).toContain("The speed wasn't saved.")
+    await play('b')
+    expect(player.get().speed).toBe(1)
+  })
+
+  it('once saved, what another device chooses after it counts', async () => {
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(700)
+    expect(server.chosen.get('s1')).toMatchObject({ speed: 1.5 })
+    server.chosen.set('s1', { ...server.chosen.get('s1')!, speed: 2 })
+    await play('b')
+    expect(player.get().speed).toBe(2)
+  })
+
+  it('the answer to an earlier choice does not let go of a later one that waits', async () => {
+    let go!: () => void
+    server.hold.set('PATCH /v1/listen/choices/s1', new Promise<void>((r) => (go = r)))
+    await play('a')
+    player.setSpeed(1.5)
+    await vi.advanceTimersByTimeAsync(700)
+    player.setSpeed(1.6)
+    go()
+    await settle()
+    expect(server.told('PATCH').map((x) => x.body)).toEqual([{ speed: 1.5 }])
+    await play('b')
+    expect(player.get()).toMatchObject({ item: { id: 'b' }, speed: 1.6 })
+  })
+
   it('chosen just before the page is closed is saved', async () => {
     await play('a')
     player.setSpeed(1.5)
@@ -756,6 +841,16 @@ describe('two presses', () => {
 })
 
 describe('before the server has measured it', () => {
+  it('a speed chosen meanwhile stays when it has', async () => {
+    server.hold.set('PATCH /v1/listen/choices/s1', new Promise<void>(() => undefined))
+    server.items.set('a', episode('a', { measured: false, chapters: [] }))
+    await play('a')
+    player.setSpeed(1.5)
+    server.items.set('a', episode('a'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(player.get()).toMatchObject({ speed: 1.5, item: { measured: true, choices: { speed: 1.5 } } })
+  })
+
   it('takes the chapters and the length when they are known, without a stop', async () => {
     server.items.set('a', episode('a', { measured: false, chapters: [], lengthMs: 9 * MIN }))
     await play('a')

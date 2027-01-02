@@ -110,8 +110,9 @@ The refusals are in `errors.md`, "Podcasts and audiobooks".
   stays.
 - **What is sent a moment later names its profile** (`X-Roxy-Profile`): a speed waits for the next
   press before it is sent, a place for the one before it, and another profile may have been
-  chosen by then. One show's speed is not let go of for another's, and it is saved before
-  another item is asked for, whose answer has its choices in it.
+  chosen by then. One show's speed is not let go of for another's. Until the server has
+  answered for it, it goes over the speed in an item's answer, and so it does in the answer to
+  what was asked for before then: either may be from before it was saved. Nothing waits for it.
 - **The last press counts**, also the one on what plays already: another item that is still on
   its way is let go of then. An item that ends while another one is on its way is followed by
   that one, not by the next in line.
