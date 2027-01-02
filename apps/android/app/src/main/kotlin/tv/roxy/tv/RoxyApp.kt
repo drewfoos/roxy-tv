@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import timber.log.Timber
 import tv.roxy.tv.api.RoxyApi
 import tv.roxy.tv.data.Prefs
@@ -417,6 +418,15 @@ class RoxyApp : Application(), SingletonImageLoader.Factory {
         if (underUnitTest() || !tv.roxy.tv.tv.WatchNext.supported(this)) return
         tv.roxy.tv.tv.WatchNextJob.schedule(this)
         scope.launch { items.changes.drop(1).debounce(3_000).collect { tv.roxy.tv.tv.WatchNext.sync(this@RoxyApp) } }
+    }
+
+    /**
+     * (Android ends an app with its process and never calls this. A unit test's app is ended so, in a process that goes
+     * on: what it had begun went on too, and wrote into the settings of the tests after it, which are one file for all.)
+     */
+    override fun onTerminate() {
+        scope.cancel()
+        super.onTerminate()
     }
 
     /** Coil loads images through the API's OkHttp client, so every image request carries the Bearer token. */

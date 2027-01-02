@@ -370,9 +370,24 @@ internal class MusicWorld(count: Int = 8, seconds: (Int) -> Int = { 20 }, autopl
             main.idle()
             Speaker.catchUp()
             Thread.sleep(1)
+            answered()
             gone += STEP
             music.note.value.let { n -> if (n != null && n != noted) notes += n; noted = n }
         }
+    }
+
+    /**
+     * What is asked of the server has its answer before more of the test's time goes by: a busy machine took longer for it
+     * than the app waits, in a clock that runs fifty times as fast, and the app went on as if the server were away. (On a
+     * dead line no answer comes, and the app is to wait.) The look for the server goes past the app's other calls, by a
+     * client of its own: it comes once in thirty seconds while the server is away, and one that was late missed the test's end.
+     */
+    private fun answered() {
+        fun underWay() = app.api.http.dispatcher.runningCallsCount() + app.api.probe.dispatcher.runningCallsCount() > 0
+        if (server.line == SongServer.Line.Dead || !underWay()) return
+        val since = System.nanoTime()
+        while (underWay() && System.nanoTime() - since < 500_000_000) Thread.sleep(1)
+        Thread.sleep(1) // (and whoever asked has heard it)
     }
 
     /** Time goes by until [done], [ms] at most; whether it came. */

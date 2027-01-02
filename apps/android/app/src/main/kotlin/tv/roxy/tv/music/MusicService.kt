@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -444,7 +445,10 @@ class MusicService : MediaLibraryService() {
                 // failed gave the sound up, and one begun now would ask for it anew (MA-5).
                 val held = player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
                 asking?.cancel()
-                asking = app.scope.launch {
+                // (In a turn of its own of the main thread, never within the player's word of the failure: a server known at once
+                // to be gone was dealt with there, where the player tells of a pause only afterwards. pauseHere's was then taken for
+                // the listener's, and the music did not go on by itself.)
+                asking = app.scope.launch(Dispatchers.Main) {
                     val there = app.server.look()
                     // The listener went on to something else while the server was asked.
                     fun stillThere() = session != null && player.playbackState == Player.STATE_IDLE && player.currentMediaItem?.mediaId == song.mediaId

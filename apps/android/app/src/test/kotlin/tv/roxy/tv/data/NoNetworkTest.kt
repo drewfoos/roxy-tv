@@ -132,6 +132,9 @@ class NoNetworkTest {
     @Test fun wifiTurnedOnInAirplaneModeBringsRoxyBack() {
         airplane(true)
         val s = status()
+        // (In front, as it is while somebody turns the Wi-Fi on. Else a look still under way as the network comes can be the last one here,
+        // where several threads are at it: the app has one.)
+        s.setForeground(true)
         assertEquals(Link.Airplane, s.link)
         wifiSwitch(2)
         val n = wifi()

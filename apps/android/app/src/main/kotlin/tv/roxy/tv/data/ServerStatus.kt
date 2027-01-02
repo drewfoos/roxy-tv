@@ -138,11 +138,14 @@ class ServerStatus(private val context: Context, private val api: RoxyApi, priva
      * over as "could not be played" as the line came back (music audit 2026-12-27, MA-1).
      */
     suspend fun look(): Boolean {
-        val answers = api.reachable()
+        val answers = asks()
         gate.looked(answers)
         if (answers) markUp() else markDown()
         return answers && _online.value
     }
+
+    /** How [look] asks; a test answers in its place. */
+    internal var asks: suspend () -> Boolean = { api.reachable() }
 
     /** The probe is waiting for its next look (main thread only). */
     private var resting = false

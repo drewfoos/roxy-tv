@@ -246,12 +246,32 @@ class MusicMomentsTest {
         assertFalse(playing)
         assertEquals(NOTE_SERVER_AWAY, note)
         server.line = SongServer.Line.Well
-        assertTrue(until(35_000) { playing })
+        assertTrue(until(BACK_WITHIN_MS) { playing })
         run(30_000)
         assertEquals(listOf(1, 2), heard().map { it.first })
         assertEquals(whole, heard()[0].second)
         assertNull(note)
         assertFalse(notes.toString(), notes.any(::saysNotPlayed))
+    }
+
+    /**
+     * …also when it is known at once that it is gone: the answer was then dealt with inside the player's own word of the
+     * failed song, and the pause made there was taken for the listener's. The music never went on by itself ("Press Play to
+     * try again"); seen now and then on a busy machine, 2027-01-02.
+     */
+    @Test fun aServerGoneWithoutAMomentsDoubtIsWaitedForToo() = world {
+        server.rate = 20_000
+        play(1, 2, 3)
+        run(20_000)
+        server.line = SongServer.Line.Away
+        app.server.asks = { false }
+        run(60_000)
+        assertFalse(playing)
+        assertEquals(NOTE_SERVER_AWAY, note)
+        app.server.asks = { app.api.reachable() }
+        server.line = SongServer.Line.Well
+        assertTrue(until(BACK_WITHIN_MS) { playing })
+        assertNull(note)
     }
 
     /** …what the music sees of the server is so for every call of the app: it had just been seen away, which holds for ten seconds. */
@@ -306,7 +326,7 @@ class MusicMomentsTest {
         run(5_000)
         assertEquals("t2", song)
         server.line = SongServer.Line.Well
-        assertTrue(until(35_000) { playing })
+        assertTrue(until(BACK_WITHIN_MS) { playing })
         run(3_000)
         assertEquals(listOf(1, 2), heard().map { it.first })
         assertEquals(0, heard()[1].second.first())
@@ -345,7 +365,7 @@ class MusicMomentsTest {
         run(40_000)
         music.removeAt(0); settle()
         server.line = SongServer.Line.Well
-        assertTrue(until(35_000) { playing })
+        assertTrue(until(BACK_WITHIN_MS) { playing })
         assertEquals("t2", song)
     }
 
@@ -359,7 +379,7 @@ class MusicMomentsTest {
         controls.seekToPrevious()
         run(5_000)
         server.line = SongServer.Line.Well
-        assertTrue(until(35_000) { playing })
+        assertTrue(until(BACK_WITHIN_MS) { playing })
         assertEquals("t2", song)
     }
 
@@ -404,7 +424,7 @@ class MusicMomentsTest {
         assertTrue("nothing was said", until(20_000) { note != null })
         run(60_000)
         server.line = SongServer.Line.Well
-        assertTrue(until(35_000) { playing })
+        assertTrue(until(BACK_WITHIN_MS) { playing })
         run(60_000)
         assertEquals(whole, heard()[0].second)
         assertNull(note)
@@ -703,5 +723,10 @@ class MusicMomentsTest {
         music.toggle()
         assertTrue(until(3_000) { playing })
         assertTrue(until(10_000) { inQueue() == listOf("t1", "t4") })
+    }
+
+    private companion object {
+        /** While the server is away it is looked for once in thirty seconds at the longest; then the song has to come. */
+        const val BACK_WITHIN_MS = 45_000L
     }
 }

@@ -429,7 +429,7 @@ class RoxyApi(private val prefs: Prefs) {
 
     // Its own dispatcher: with the server away the shared one can be full of calls waiting
     // out their connect timeout, and the look that would end the wait must not queue behind them.
-    private val probe: OkHttpClient by lazy {
+    internal val probe: OkHttpClient by lazy {
         http.newBuilder().dispatcher(Dispatcher()).connectTimeout(PROBE_MS, TimeUnit.MILLISECONDS).readTimeout(PROBE_MS, TimeUnit.MILLISECONDS).build()
     }
 
