@@ -205,6 +205,12 @@ func GuardMediaRoots(ctx context.Context, st *store.Store, configured []string) 
 			roots = append(roots, f.Root)
 		}
 	}
+	// And those of audiobooks.
+	if folders, err := st.ListenFolders(ctx); err == nil {
+		for _, f := range folders {
+			roots = append(roots, f.Root)
+		}
+	}
 	safefs.SetMediaRoots(roots)
 }
 

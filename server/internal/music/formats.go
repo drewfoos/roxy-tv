@@ -36,6 +36,11 @@ func isAudioFormat(formatName string) bool {
 	return false
 }
 
+// Input and IsAudio are the same two for what else is listened to (internal/listen): an
+// episode is a file from a stranger's server.
+func Input(path string) []string     { return songInput(path) }
+func IsAudio(formatName string) bool { return isAudioFormat(formatName) }
+
 // toneInput is a sound ffmpeg makes itself, as an input (the meter is tried on one when
 // file after file fails): no file is opened, so there is nothing to name a format for.
 func toneInput(tone string) []string {

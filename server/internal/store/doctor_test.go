@@ -144,15 +144,18 @@ func TestTheExaminationFindsWhatIsWrong(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "broken.db")
 	made := newDatabase(t, path)
 	bigMusicInto(t, made, ctx, 400, 0, 0)
+	// (A page of rows, and none of the pages that hold the schema: the database opens.)
+	var page int64
+	if err := made.db.QueryRowContext(ctx, `SELECT MAX(pageno) FROM dbstat WHERE name = 'music_tracks'`).Scan(&page); err != nil {
+		t.Fatal(err)
+	}
 	made.Close()
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, _ := f.Stat()
 	junk := []byte(strings.Repeat("not a page ", 4096/11+1))[:4096]
-	// (One page of rows, far from the pages that hold the schema: the database opens.)
-	if _, err := f.WriteAt(junk, info.Size()*3/4/4096*4096); err != nil {
+	if _, err := f.WriteAt(junk, (page-1)*4096); err != nil {
 		t.Fatal(err)
 	}
 	f.Close()

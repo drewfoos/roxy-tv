@@ -103,11 +103,12 @@ type ActivePlay struct {
 	SubtitlesOff bool         `json:"subtitlesOff,omitempty"`
 }
 
-// ActiveSession is one device playing one item: a film or an episode (Kind "video", Item)
-// or a song (Kind "music", Track). A device can have one of each.
+// ActiveSession is one device playing one item: a film or an episode (Kind "video", Item),
+// a song (Kind "music", Track) or a podcast's episode or an audiobook (Kind "listen",
+// Listen). A device can have one to watch and one to hear.
 type ActiveSession struct {
 	ID         string `json:"id"`    // the device's id; with ":music" after it for what it listens to
-	Kind       string `json:"kind"`  // video | music
+	Kind       string `json:"kind"`  // video | music | listen
 	State      string `json:"state"` // playing | paused
 	PositionMs int64  `json:"positionMs"`
 	DurationMs int64  `json:"durationMs"`
@@ -117,6 +118,7 @@ type ActiveSession struct {
 	StartedAt time.Time         `json:"startedAt"`
 	Item      *model.Item       `json:"item,omitempty"`
 	Track     *model.MusicTrack `json:"track,omitempty"`
+	Listen    *model.ListenItem `json:"listen,omitempty"`
 	User      ActivePerson      `json:"user"`
 	Profile   ActivePerson      `json:"profile"`
 	Device    ActiveDevice      `json:"device"`
@@ -145,7 +147,25 @@ func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if t == nil {
-				continue // its file went while it played
+				heard, err := s.store.ListenItems(ctx, se.ScopeID, []string{se.ItemID})
+				if err != nil {
+					serverError(w, r, err)
+					return
+				}
+				if len(heard) == 0 {
+					continue // its file went while it played
+				}
+				v.ID, v.Kind, v.Listen = se.DeviceID+":music", "listen", &heard[0]
+				v.Play = ActivePlay{}
+				if st := se.Stream; st != nil {
+					v.Play.Method, v.Play.Sending = st.Method, st.Open > 0
+				}
+				if v.DurationMs <= 0 {
+					v.DurationMs = heard[0].LengthMs
+				}
+				s.whoPlays(ctx, se, &v)
+				out = append(out, v)
+				continue
 			}
 			v.ID, v.Kind, v.Track = se.DeviceID+":music", "music", t
 			v.Play = songPlay(se, t)
@@ -165,20 +185,7 @@ func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
 			s.fillSeriesRefs(ctx, one)
 			v.Item = &one[0]
 		}
-		if u, err := s.store.GetUser(ctx, se.UserID); err == nil && u != nil {
-			v.User = ActivePerson{ID: u.ID, Name: u.Name}
-		}
-		if se.ScopeID != "" {
-			if pr, err := s.store.GetProfile(ctx, se.ScopeID); err == nil && pr != nil {
-				v.Profile = ActivePerson{ID: pr.ID, Name: pr.Name, HasAvatar: pr.AvatarURL != ""}
-				if v.Profile.HasAvatar {
-					v.Profile.AvatarKey = avatarKey(pr.AvatarURL)
-				}
-			}
-		}
-		if d, err := s.store.GetDevice(ctx, se.DeviceID); err == nil && d != nil {
-			v.Device = ActiveDevice{Name: d.Name, Client: d.Client, Version: d.ClientVersion, Network: networkOf(d.LastIP)}
-		}
+		s.whoPlays(ctx, se, &v)
 		if it != nil {
 			v.Play = s.activePlay(ctx, se)
 			if v.DurationMs <= 0 && it.RuntimeMs != nil {
@@ -194,6 +201,24 @@ func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
 		"convertingMax": cap(transcodeSlots),
 		"encoder":       enc.Label(),
 	})
+}
+
+// whoPlays fills in whose session it is, and on what.
+func (s *Server) whoPlays(ctx context.Context, se activity.Session, v *ActiveSession) {
+	if u, err := s.store.GetUser(ctx, se.UserID); err == nil && u != nil {
+		v.User = ActivePerson{ID: u.ID, Name: u.Name}
+	}
+	if se.ScopeID != "" {
+		if pr, err := s.store.GetProfile(ctx, se.ScopeID); err == nil && pr != nil {
+			v.Profile = ActivePerson{ID: pr.ID, Name: pr.Name, HasAvatar: pr.AvatarURL != ""}
+			if v.Profile.HasAvatar {
+				v.Profile.AvatarKey = avatarKey(pr.AvatarURL)
+			}
+		}
+	}
+	if d, err := s.store.GetDevice(ctx, se.DeviceID); err == nil && d != nil {
+		v.Device = ActiveDevice{Name: d.Name, Client: d.Client, Version: d.ClientVersion, Network: networkOf(d.LastIP)}
+	}
 }
 
 // songPlay describes how a song is reaching its device: the file as it is, or converted

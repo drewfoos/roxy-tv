@@ -138,6 +138,23 @@ The full feature list, server and apps. The short version is in the [README](../
 - How far each profile is in each volume, kept when a file is moved or renamed; an older
   word never undoes a newer one. How each profile reads each series, its edition included.
 
+### Podcasts and audiobooks (the server's side; the web's and the apps' follow)
+
+- Podcasts (`docs/api/listen.md`): found by name or added by address, read straight from
+  their own feeds (RSS and Atom, paid ones too), kept up with about as often as each show has
+  something new; notes as plain paragraphs with the times in them to go to, chapters from the
+  feed, the file or the notes; shows taken over from another app and back by an OPML list.
+- An episode is fetched once, sent on while it still comes in, and every device plays that
+  copy: many hosts send each listener other adverts, and a place in one file is not the same
+  place in the next.
+- Your own audiobooks: folders of MP3, M4B, FLAC or Ogg files, read and never written to. Which
+  files are one book (discs, chapters, parts) is told from the folders and the names, what it
+  is called from its tags and then from them; chapters, covers and the place kept when a book
+  is moved.
+- Free audiobooks from LibriVox's recordings, found by name and fetched as they are heard.
+- Per profile: what it follows, its place in everything, what is next in line, and the speed
+  and the skipped start and end of each show. A place told late never undoes a newer one.
+
 ### Requests (Discover)
 
 - Discover: trending, seasonal anime, search, filters, title pages with per-season and

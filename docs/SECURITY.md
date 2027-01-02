@@ -132,7 +132,8 @@ page proposed it.)
 The cookie now holds a value of its own:
 
 - it opens a short list of routes, for reading: an item's pictures, a profile's avatar,
-  a seek-preview sheet, a music cover, a manga's cover or page, a song, and a song, an album or a playlist saved
+  a seek-preview sheet, a music cover, a manga's cover or page, a song, a podcast's
+  or a book's cover and sound, and a song, an album or a playlist saved
   as a file (a browser saves by going to an address). Which request is one of them is decided
   by the route the router matched, not by the look of the path. Films are not among
   them: a video's address carries a media token for that one file;
@@ -376,6 +377,14 @@ limits that keep one file or one caller from taking the server down:
   says, and a RAR that wants a dictionary over 64 MB is refused. Six pages are unpacked at
   once and two small copies made. A page is sent only when its bytes are a picture's, with
   a policy that lets it run nothing;
+- podcasts: anybody with an account may name an address for the server to fetch. Only public
+  addresses are reached, decided by the address really dialled, at each redirect again (so no
+  name that points into the house, and no redirect there), and nothing of the answer is shown unless it is a feed, a picture or sound. A feed is read up to
+  a set size and number of episodes, a file up to 4 GB and only what begins as sound is kept;
+  three are fetched at once, all copies together take at most 10 GB and never the disk's last
+  room. Notes come from strangers: they are sent as plain paragraphs, never as HTML. A feed's
+  address may hold a paying listener's key: it is in no answer but the exported list, and in no
+  log line (nor is a redirect's, which may hold the house's own public address);
 - a search is looked for by its first 200 bytes and 8 words;
 - a profile has at most 500 playlists of at most 10,000 songs each and of 100,000
   songs together (the list of a profile's playlists looks at every entry of them),

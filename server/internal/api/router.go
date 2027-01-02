@@ -28,6 +28,7 @@ import (
 	"github.com/roxy-media/roxy/server/internal/ffmpeg"
 	"github.com/roxy-media/roxy/server/internal/keep"
 	"github.com/roxy-media/roxy/server/internal/library"
+	"github.com/roxy-media/roxy/server/internal/listen"
 	"github.com/roxy-media/roxy/server/internal/manga"
 	"github.com/roxy-media/roxy/server/internal/metadata"
 	"github.com/roxy-media/roxy/server/internal/music"
@@ -71,6 +72,7 @@ type Server struct {
 	voice        *voiceCasts       // anime casts per language (voicecast.go); nil without AniList
 	music        *music.Service    // the music folders' scanner and cover pictures (music.go)
 	manga        *manga.Service    // the manga folders' scanner, covers and pages (manga.go)
+	listen       *listen.Service   // podcasts and audiobooks (listen.go)
 	musicTC      *music.Transcoder // songs converted for players that ask (music.go)
 	musicWaves   *music.Waves      // songs' shapes, for a seek bar drawn as the song (music.go)
 	zips         *zipSlots         // albums and playlists being sent as archives (music_download.go)
@@ -147,6 +149,12 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 	s.manga = manga.New(st, filepath.Join(cfg.CacheDir(), "manga", "art"), details)
 	if cfg.ScanOnStart || cfg.Watch {
 		safe.Work("manga scan", func() { s.manga.Run(ctx, mangaScanEvery, cfg.ScanOnStart, cfg.Watch) })
+	}
+	s.listen = listen.New(st, ff, cfg.CacheDir())
+	listenMade(s.listen)
+	if cfg.ScanOnStart || cfg.Watch {
+		safe.Work("podcasts", func() { s.listen.Run(ctx) })
+		safe.Work("audiobook folders", func() { s.listen.RunFolders(ctx, mangaScanEvery, cfg.ScanOnStart, cfg.Watch) })
 	}
 	s.startMusicDiscover(ctx)
 	s.loadSavedTMDBKey(context.Background())
@@ -403,6 +411,34 @@ func NewRouterContext(ctx context.Context, cfg *config.Config, st *store.Store, 
 			r.Delete("/music/folders/{id}", s.musicRemoveFolder)
 			r.Get("/music/scan", s.musicScan)
 			r.Post("/music/scan", s.musicScan)
+			// Podcasts and audiobooks (listen.go, docs/api/listen.md).
+			r.Get("/listen", s.listenHome)
+			r.Get("/listen/find", s.listenFind)
+			r.Post("/listen/shows", s.listenAddShow)
+			r.Get("/listen/shows/{id}", s.listenShow)
+			r.Get("/listen/shows/{id}/episodes", s.listenEpisodes)
+			r.Post("/listen/shows/{id}/refresh", s.listenRefresh)
+			r.Put("/listen/shows/{id}/follow", s.listenFollow)
+			r.Delete("/listen/shows/{id}/follow", s.listenFollow)
+			r.Post("/listen/books", s.listenAddBook)
+			r.Delete("/listen/books/{id}", s.listenRemoveBook)
+			r.Get("/listen/items/{id}", s.listenItem)
+			r.Put("/listen/items/{id}/place", s.listenPlace)
+			r.Delete("/listen/items/{id}/place", s.listenForget)
+			r.Put("/listen/next", s.listenNext)
+			r.Post("/listen/next", s.listenNext)
+			r.Delete("/listen/next/{id}", s.listenNext)
+			r.Patch("/listen/choices/{id}", s.listenChoices)
+			r.Get("/listen/files/{id}", s.listenFile)
+			r.Head("/listen/files/{id}", s.listenFile)
+			r.Get("/listen/art/{key}", s.listenArt)
+			r.Get("/listen/export", s.listenExport)
+			r.Post("/listen/import", s.listenImport)
+			r.Get("/listen/folders", s.listenFolders)
+			r.Post("/listen/folders", s.listenAddFolder)
+			r.Delete("/listen/folders/{id}", s.listenRemoveFolder)
+			r.Get("/listen/scan", s.listenScan)
+			r.Post("/listen/scan", s.listenScan)
 			// Manga (manga.go, docs/api/manga.md).
 			r.Get("/manga", s.mangaHome)
 			r.Get("/manga/shelf", s.mangaShelf)

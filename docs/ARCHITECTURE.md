@@ -83,6 +83,7 @@ roxy/
       ffmpeg/                locating and running the jellyfin-ffmpeg binaries
       metadata/              TMDB, AniList, fanart.tv, local .nfo files
       manga/                 manga folders: archives, names, scanning, pages
+      listen/                podcasts and audiobooks: feeds, notes, the copies of what is heard
       arrhook/               Sonarr/Radarr webhook receiver
       arr/                   Sonarr/Radarr/Prowlarr clients (add titles, search, packs)
       discover/              Discover: TMDB browsing, requests, download tracking
@@ -134,6 +135,7 @@ Library ──< Item (movie | series | season | episode) ──< MediaSource ─
 | `libraries` | The media folders (movies, series; anime flag), from `ROXY_MEDIA_ROOTS` or added in the app |
 | `music_folders`, `music_tracks`, `music_albums`, `music_artists`, `music_track_artists`, `music_user_data`, `music_playlists`, `music_playlist_tracks`, `music_plays` | Music, apart from `items` (`docs/api/music.md`): one row per audio file, named by its tags, with its measured loudness and how loud its blocks are; albums and artists are what the tracks add up to; plays, favourites and playlists per profile; every listen with the time the player gave for it |
 | `manga_folders`, `manga_series`, `manga_editions`, `manga_volumes`, `manga_progress`, `manga_series_choices` | Manga, apart from `items` (`docs/api/manga.md`): one row per volume with its pages' names and sizes; how far a profile is in a volume, and how it reads a series |
+| `podcast_shows`, `podcast_former_feeds`, `podcast_follows`, `podcast_episodes`, `podcast_notes`, `listen_folders`, `books`, `book_files`, `listen_pictures`, `listen_cuts`, `listen_progress`, `listen_queue`, `listen_choices` | Podcasts and audiobooks, apart from `items` (`docs/api/listen.md`): what the feeds say (notes packed), the books' files, which copies are in the cache, and per profile what it follows, where it is, what is next and how it hears a show |
 | `items`, `item_provider_ids`, `item_images`, `item_relations` | Titles and their tree. An item's `guid` (`tmdb:…`, `tvdb:…`, else a content hash) is its stable identity; aired, absolute and season numbers are separate columns |
 | `media_sources`, `media_parts`, `media_streams`, `attachments` | Files, their tracks (codec, bit depth, HDR type, language, flags, `is_text_format`) and their fonts |
 | `media_segments`, `segment_detection`, `audio_fingerprints` | Intro / outro / preview ranges and the data used to find them |
@@ -289,7 +291,7 @@ picked up.
 ### 4.12 Configuration and operations
 
 - Environment variables only (`internal/config`): `ROXY_LISTEN`, `ROXY_DATA_DIR`,
-  `ROXY_MEDIA_ROOTS`, `ROXY_MUSIC_ROOTS` (music folders, comma separated), `ROXY_MANGA_ROOTS` (manga folders), `ROXY_FFMPEG_PATH`, `ROXY_FFPROBE_PATH`, `ROXY_HWACCEL`,
+  `ROXY_MEDIA_ROOTS`, `ROXY_MUSIC_ROOTS` (music folders, comma separated), `ROXY_MANGA_ROOTS` (manga folders), `ROXY_AUDIOBOOK_ROOTS` (folders of audiobooks), `ROXY_FFMPEG_PATH`, `ROXY_FFPROBE_PATH`, `ROXY_HWACCEL`,
   `ROXY_FFMPEG_FENCE` (`require`, the default on Linux: the server does not start unless ffmpeg can be confined to the media folders and the cache; `auto`; `off`: see docs/SECURITY.md), `ROXY_FFMPEG_ENV` (more environment variables to hand to ffmpeg, which is given a few by name and none of the rest),
   `ROXY_VAAPI_DEVICE`, `ROXY_SCAN_ON_START`, `ROXY_DISCOVERY_PORT`, `ROXY_ADVERTISE_URL`,
   `ROXY_OTHER_URLS` (more addresses of this server, e.g. its Tailscale one: the apps switch between them; optional, an admin can save the list in the app instead, and the variable wins when set),

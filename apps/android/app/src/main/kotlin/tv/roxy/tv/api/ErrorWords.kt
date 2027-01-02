@@ -81,6 +81,7 @@ val KNOWN_CODES: Set<String> = setOf(
     "too_many_profiles", "not_a_title", "too_many_ids", "too_many_songs", "too_many_playlists", "playlist_full", "playlists_full",
     "too_many_entries", "import_full", "too_many_aliases", "unknown_artist", "unknown_time_zone",
     "in_library", "too_many_gets", "unknown_song", "too_many_hidden", "not_found",
+    "listen_address", "listen_no_podcast", "listen_gone", "listen_locked", "listen_too_large", "listen_away", "listen_no_sound", "listen_book_gone", "listen_no_list",
 )
 
 /** The words of a sign-out by its `reason` (docs/api/errors.md, "The reason of unauthorized"); none known: the plain words. */
@@ -183,6 +184,16 @@ private fun apiWords(e: ApiException, doing: String?, admin: Boolean, song: Bool
         "unknown_song" -> ErrorWords("That suggestion isn't there any more. Open Discover again.")
         "too_many_hidden" -> ErrorWords("That's as many suggestions as can be hidden.")
         "too_many_gets", "not_found" -> ErrorWords(own)
+        // Podcasts and audiobooks
+        "listen_address" -> ErrorWords("That isn't an address. A podcast's looks like https://example.com/feed.xml.")
+        "listen_no_podcast" -> ErrorWords("There's no podcast at that address.")
+        "listen_gone" -> ErrorWords("Its server doesn't have this any more.")
+        "listen_locked" -> ErrorWords("Its server doesn't let Roxy in. If it's a paid podcast, its address may have changed.")
+        "listen_too_large" -> ErrorWords("What's at that address is too large.")
+        "listen_away" -> ErrorWords("Its server isn't answering. Try again in a moment.")
+        "listen_no_sound" -> ErrorWords("What its server sends can't be played.")
+        "listen_book_gone" -> ErrorWords("That book isn't there any more.")
+        "listen_no_list" -> ErrorWords("That isn't a list of podcasts. Another app calls it an OPML file.")
         // No code (an older server, or a plain refusal): the server's sentence for a 4xx, the
         // server_error words for a 5xx; a code this app does not know yet: the server's sentence.
         null -> when {

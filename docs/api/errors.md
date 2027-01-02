@@ -166,6 +166,23 @@ Everyone else reads "The request could not be sent. The server's owner can see w
 | `too_many_hidden` | 409 | As many suggestions are hidden as can be. | "That's as many suggestions as can be hidden." |
 | `not_found` | 404 | No such get, or the music source does not know that; also a path the server does not serve (`/v1/…` and the web's). | The server's `error`. |
 
+### Podcasts and audiobooks
+
+What is heard is fetched from its own server, which may let Roxy down: never the server's
+own failure (`listen.md`).
+
+| Code | Status | When | What a client says | What a person can do |
+|---|---|---|---|---|
+| `listen_address` | 400 | What was typed is not an address. | "That isn't an address. A podcast's looks like https://example.com/feed.xml." | Type the feed's address, or find the podcast by its name. |
+| `listen_no_podcast` | 422 | What is at the address is no podcast's feed (a web page, as a rule). | "There's no podcast at that address." | Look for the feed's own address. |
+| `listen_gone` | 404 | The podcast's server says it does not have that, or not any more. | "Its server doesn't have this any more." | Nothing. |
+| `listen_locked` | 422 | The podcast's server asks for a sign-in or refuses Roxy. | "Its server doesn't let Roxy in. If it's a paid podcast, its address may have changed." | Take the feed's address from the podcast's own page again. |
+| `listen_too_large` | 422 | A feed or an episode is larger than the server takes. | "What's at that address is too large." | Nothing. |
+| `listen_away` | 502 | The podcast's server (or the library of free books) did not answer, or failed. | "Its server isn't answering. Try again in a moment." | Try again later. |
+| `listen_no_sound` | 422 | What was sent for an episode is not sound the server knows. | "What its server sends can't be played." | Nothing. |
+| `listen_book_gone` | 404 | The library of free books does not have that book any more. | "That book isn't there any more." | Choose another. |
+| `listen_no_list` | 422 | The file sent is not a list of podcasts (OPML). | "That isn't a list of podcasts. Another app calls it an OPML file." | Export the list from the other app again. |
+
 ## For whoever adds a code
 
 A new code goes into this table, in the same commit: `TestEveryCodeIsInTheTableOfWords`

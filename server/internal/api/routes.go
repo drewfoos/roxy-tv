@@ -31,6 +31,9 @@ var cookieRoutes = map[string]bool{
 	"HEAD /v1/music/tracks/{id}/download":   true,
 	"GET /v1/music/albums/{id}/download":    true,
 	"GET /v1/music/playlists/{id}/download": true,
+	"GET /v1/listen/art/{key}":              true, // a podcast's or a book's cover (the server's own copy)
+	"GET /v1/listen/files/{id}":             true, // <audio>
+	"HEAD /v1/listen/files/{id}":            true,
 	"GET /v1/manga/art/{hash}":              true,
 	"GET /v1/manga/backs/{name}":            true, // a sheet of books' backs (a CSS background)
 	"GET /v1/manga/volumes/{id}/pages/{n}":  true,
@@ -57,6 +60,9 @@ var unmeteredRoutes = map[string]bool{
 	// left out, an archive that was refused could be asked for without end.)
 	"GET /v1/music/tracks/{id}/download":   true,
 	"HEAD /v1/music/tracks/{id}/download":  true,
+	"GET /v1/listen/art/{key}":             true,
+	"GET /v1/listen/files/{id}":            true,
+	"HEAD /v1/listen/files/{id}":           true,
 	"GET /v1/manga/art/{hash}":             true,
 	"GET /v1/manga/backs/{name}":           true,
 	"GET /v1/manga/volumes/{id}/pages/{n}": true, // a reader asks for some pages ahead of the one it shows
@@ -80,6 +86,8 @@ var unbufferedRoutes = map[string]bool{
 	"HEAD /v1/music/tracks/{id}/download":   true,
 	"GET /v1/music/albums/{id}/download":    true,
 	"GET /v1/music/playlists/{id}/download": true,
+	"GET /v1/listen/files/{id}":             true, // (a fetched one is sent on as it comes in)
+	"HEAD /v1/listen/files/{id}":            true,
 	"GET /v1/apps/{app}/download":           true,
 	"GET /v1/sessions/commands":             true, // long polls
 	"GET /v1/link/{code}/wait":              true,

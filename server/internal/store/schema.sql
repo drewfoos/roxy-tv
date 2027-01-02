@@ -32,6 +32,44 @@ CREATE TABLE audio_fingerprints (
     PRIMARY KEY (source_id, kind)
 );
 
+-- book_files
+CREATE TABLE book_files (
+    id        TEXT PRIMARY KEY,               -- 'f' and 32 letters
+    book_id   TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    rank      INTEGER NOT NULL,
+    path      TEXT NOT NULL DEFAULT '',
+    url       TEXT NOT NULL DEFAULT '',
+    size      INTEGER NOT NULL DEFAULT 0,
+    mtime     INTEGER NOT NULL DEFAULT 0,
+    length_ms INTEGER NOT NULL,
+    kind      TEXT NOT NULL DEFAULT '',       -- its type ("audio/mpeg")
+    title     TEXT NOT NULL DEFAULT '',
+    UNIQUE (book_id, rank)
+);
+
+-- books
+CREATE TABLE books (
+    id            TEXT PRIMARY KEY,           -- 'b' and 32 letters
+    source        TEXT UNIQUE,
+    folder_id     INTEGER REFERENCES listen_folders(id) ON DELETE CASCADE,
+    place         TEXT NOT NULL DEFAULT '',
+    identity      TEXT NOT NULL DEFAULT '',
+    title         TEXT NOT NULL,
+    author        TEXT NOT NULL DEFAULT '',
+    reader        TEXT NOT NULL DEFAULT '',
+    series        TEXT NOT NULL DEFAULT '',
+    series_number TEXT NOT NULL DEFAULT '',
+    year          INTEGER,
+    language      TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',
+    image         TEXT NOT NULL DEFAULT '',
+    length_ms     INTEGER NOT NULL DEFAULT 0,
+    chapters      TEXT NOT NULL DEFAULT '[]', -- JSON [{startMs, title}], through the whole book
+    added_at      TEXT NOT NULL,
+    missing_since TEXT
+);
+CREATE INDEX books_folder ON books(folder_id);
+
 -- departures
 CREATE TABLE departures (
     id          INTEGER PRIMARY KEY,
@@ -202,6 +240,62 @@ CREATE TABLE libraries (
     anime_mode  INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT    NOT NULL
 , root_identity TEXT NOT NULL DEFAULT '');
+
+-- listen_choices
+CREATE TABLE listen_choices (
+    scope_id      TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    about_id      TEXT NOT NULL,
+    speed         REAL NOT NULL DEFAULT 0,
+    skip_start_ms INTEGER NOT NULL DEFAULT 0,
+    skip_end_ms   INTEGER NOT NULL DEFAULT 0,
+    oldest_first  INTEGER,                    -- NULL: as the show is told
+    PRIMARY KEY (scope_id, about_id)
+);
+
+-- listen_cuts
+CREATE TABLE listen_cuts (
+    file_id    TEXT PRIMARY KEY,
+    size       INTEGER NOT NULL,
+    length_ms  INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    chapters   TEXT NOT NULL DEFAULT '[]',
+    fetched_at TEXT NOT NULL,
+    used_at    TEXT NOT NULL
+);
+
+-- listen_folders
+CREATE TABLE listen_folders (
+    id            INTEGER PRIMARY KEY,
+    root          TEXT NOT NULL UNIQUE,
+    root_identity TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL
+);
+
+-- listen_pictures
+CREATE TABLE listen_pictures (
+    key TEXT PRIMARY KEY,
+    url TEXT NOT NULL
+);
+
+-- listen_progress
+CREATE TABLE listen_progress (
+    scope_id    TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    item_id     TEXT NOT NULL,
+    position_ms INTEGER NOT NULL,
+    of_ms       INTEGER NOT NULL DEFAULT 0,
+    finished    INTEGER NOT NULL DEFAULT 0,
+    heard_at    TEXT NOT NULL,
+    PRIMARY KEY (scope_id, item_id)
+);
+CREATE INDEX listen_progress_heard ON listen_progress(scope_id, heard_at);
+
+-- listen_queue
+CREATE TABLE listen_queue (
+    scope_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    item_id  TEXT NOT NULL,
+    rank     INTEGER NOT NULL,
+    PRIMARY KEY (scope_id, item_id)
+);
 
 -- manga_editions
 CREATE TABLE manga_editions (
@@ -745,6 +839,72 @@ CREATE TABLE music_version (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     n  INTEGER NOT NULL
 , shape INTEGER NOT NULL DEFAULT 0);
+
+-- podcast_episodes
+CREATE TABLE podcast_episodes (
+    id           TEXT PRIMARY KEY,            -- 'e' and 32 letters
+    show_id      TEXT NOT NULL REFERENCES podcast_shows(id) ON DELETE CASCADE,
+    guid         TEXT NOT NULL DEFAULT '',
+    media_url    TEXT NOT NULL,
+    title        TEXT NOT NULL,
+    published_at TEXT,
+    first_seen   TEXT NOT NULL,
+    season       INTEGER,
+    number       TEXT NOT NULL DEFAULT '',
+    part         TEXT NOT NULL DEFAULT 'full' CHECK (part IN ('full', 'trailer', 'bonus')),
+    feed_ms      INTEGER NOT NULL DEFAULT 0,
+    image        TEXT NOT NULL DEFAULT '',
+    link         TEXT NOT NULL DEFAULT '',
+    chapters_url TEXT NOT NULL DEFAULT '',
+    fresh        INTEGER NOT NULL DEFAULT 0,
+    said         TEXT NOT NULL
+);
+CREATE INDEX podcast_episodes_show ON podcast_episodes(show_id, published_at);
+
+-- podcast_follows
+CREATE TABLE podcast_follows (
+    scope_id      TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    show_id       TEXT NOT NULL REFERENCES podcast_shows(id) ON DELETE CASCADE,
+    followed_at   TEXT NOT NULL,
+    first_episode TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (scope_id, show_id)
+);
+CREATE INDEX podcast_follows_show ON podcast_follows(show_id);
+
+-- podcast_former_feeds
+CREATE TABLE podcast_former_feeds (
+    feed_url TEXT PRIMARY KEY,
+    show_id  TEXT NOT NULL REFERENCES podcast_shows(id) ON DELETE CASCADE
+);
+CREATE INDEX podcast_former_feeds_show ON podcast_former_feeds(show_id);
+
+-- podcast_notes
+CREATE TABLE podcast_notes (
+    episode_id TEXT PRIMARY KEY REFERENCES podcast_episodes(id) ON DELETE CASCADE,
+    notes      BLOB NOT NULL,
+    chapters   TEXT NOT NULL DEFAULT '[]'     -- JSON [{startMs, title}]
+);
+
+-- podcast_shows
+CREATE TABLE podcast_shows (
+    id            TEXT PRIMARY KEY,           -- 's' and 32 letters
+    feed_url      TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    author        TEXT NOT NULL DEFAULT '',
+    description   TEXT NOT NULL DEFAULT '',   -- HTML or plain, as the feed has it
+    link          TEXT NOT NULL DEFAULT '',
+    language      TEXT NOT NULL DEFAULT '',
+    image         TEXT NOT NULL DEFAULT '',
+    serial        INTEGER NOT NULL DEFAULT 0, -- told in order: its first episode comes first
+    etag          TEXT NOT NULL DEFAULT '',
+    last_modified TEXT NOT NULL DEFAULT '',
+    added_at      TEXT NOT NULL,
+    asked_at      TEXT,
+    ok_at         TEXT,
+    next_at       TEXT,
+    failures      INTEGER NOT NULL DEFAULT 0,
+    trouble       TEXT NOT NULL DEFAULT ''    -- gone, missing, locked, no_feed, too_large, away
+);
 
 -- profiles
 CREATE TABLE profiles (

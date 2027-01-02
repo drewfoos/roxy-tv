@@ -151,6 +151,16 @@ export const CODE_WORDS: Record<string, Said> = {
   unknown_song: "That suggestion isn't there any more. Open Discover again.",
   too_many_hidden: "That's as many suggestions as can be hidden.",
   not_found: SERVER,
+  // podcasts and audiobooks
+  listen_address: "That isn't an address. A podcast's looks like https://example.com/feed.xml.",
+  listen_no_podcast: "There's no podcast at that address.",
+  listen_gone: "Its server doesn't have this any more.",
+  listen_locked: "Its server doesn't let Roxy in. If it's a paid podcast, its address may have changed.",
+  listen_too_large: "What's at that address is too large.",
+  listen_away: "Its server isn't answering. Try again in a moment.",
+  listen_no_sound: "What its server sends can't be played.",
+  listen_book_gone: "That book isn't there any more.",
+  listen_no_list: "That isn't a list of podcasts. Another app calls it an OPML file.",
 }
 
 /**

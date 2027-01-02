@@ -516,9 +516,23 @@ func (s *Server) mangaAddFolder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) checkNewMangaRoot(ctx context.Context, path string) (string, error) {
+	folders, err := s.store.MangaFolders(ctx)
+	if err != nil {
+		return "", err
+	}
+	have := map[string]string{}
+	for _, f := range folders {
+		have[f.Root] = f.Name
+	}
+	return s.checkNewFolderOf(path, "/data/media/manga", "manga", have)
+}
+
+// checkNewFolderOf is whether a folder can be added to those there are of its kind (have: a
+// root and its name), and the path it goes by.
+func (s *Server) checkNewFolderOf(path, example, kind string, have map[string]string) (string, error) {
 	path = strings.TrimSpace(path)
 	if path == "" || !filepath.IsAbs(path) {
-		return "", errors.New("pick a folder (a full path like /data/media/manga)")
+		return "", errors.New("pick a folder (a full path like " + example + ")")
 	}
 	root := filepath.Clean(path)
 	st, err := os.Stat(root)
@@ -537,18 +551,14 @@ func (s *Server) checkNewMangaRoot(ctx context.Context, path string) (string, er
 	if err := s.notOwnFolder(root); err != nil {
 		return "", err
 	}
-	folders, err := s.store.MangaFolders(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, f := range folders {
+	for other, name := range have {
 		switch {
-		case f.Root == root:
-			return "", errors.New("that folder is already the manga folder \"" + f.Name + "\"")
-		case within(root, f.Root):
-			return "", errors.New("that folder is inside the manga folder \"" + f.Name + "\", which already reads it")
-		case within(f.Root, root):
-			return "", errors.New("the manga folder \"" + f.Name + "\" is inside that folder; remove it first or pick a different folder")
+		case other == root:
+			return "", errors.New("that folder is already the " + kind + " folder \"" + name + "\"")
+		case within(root, other):
+			return "", errors.New("that folder is inside the " + kind + " folder \"" + name + "\", which already reads it")
+		case within(other, root):
+			return "", errors.New("the " + kind + " folder \"" + name + "\" is inside that folder; remove it first or pick a different folder")
 		}
 	}
 	return root, nil
