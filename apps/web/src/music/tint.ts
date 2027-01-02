@@ -82,10 +82,9 @@ export function tintOf(px: ArrayLike<number>): Tint {
 
 const kept = new Map<string, Tint>()
 
-/** Reads a cover's colours from the smallest copy the server has of it; null when it cannot be read. */
-async function read(art: string): Promise<Tint | null> {
-  const src = music.artUrl(art, 160)
-  if (!src || typeof createImageBitmap === 'undefined') return null
+/** Reads a cover's colours from the smallest copy the server has of it (its address); null when it cannot be read. */
+async function read(src: string): Promise<Tint | null> {
+  if (typeof createImageBitmap === 'undefined') return null
   const r = await fetch(src, { cache: 'force-cache' })
   if (!r.ok) return null
   const small = await createImageBitmap(await r.blob(), { resizeWidth: 32, resizeHeight: 32, resizeQuality: 'medium' })
@@ -97,20 +96,23 @@ async function read(art: string): Promise<Tint | null> {
   return x ? tintOf(x.getImageData(0, 0, 32, 32).data) : null
 }
 
-/** The colours of a cover; the ones before while they are read, null before any (and without a cover). */
-export function useTint(art: string | undefined): Tint | null {
-  const [tint, setTint] = useState<Tint | null>(() => (art ? (kept.get(art) ?? null) : null))
+/** The colours of a song's or an album's cover; the ones before while they are read, null before any (and without a cover). */
+export const useTint = (art: string | undefined): Tint | null => useTintOf(art ? music.artUrl(art, 160) : null)
+
+/** The same for any picture of the server's, by the address of its smallest copy. */
+export function useTintOf(src: string | null): Tint | null {
+  const [tint, setTint] = useState<Tint | null>(() => (src ? (kept.get(src) ?? null) : null))
   useEffect(() => {
-    if (!art) return
-    const had = kept.get(art)
+    if (!src) return
+    const had = kept.get(src)
     if (had) return setTint(had)
     let live = true
     // (One flicked past on the way to another is not read.)
     const t = setTimeout(() => {
-      read(art).then(
+      read(src).then(
         (now) => {
           if (!now) return
-          kept.set(art, now)
+          kept.set(src, now)
           if (live) setTint(now)
         },
         () => {}, // the page is the colour it was: nothing to say
@@ -120,6 +122,6 @@ export function useTint(art: string | undefined): Tint | null {
       live = false
       clearTimeout(t)
     }
-  }, [art])
+  }, [src])
   return tint
 }

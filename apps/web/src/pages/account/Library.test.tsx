@@ -28,7 +28,14 @@ const manga = vi.hoisted(() => ({
   removeFolder: vi.fn(async (..._args: unknown[]) => undefined),
   scan: vi.fn(async () => undefined),
 }))
+const listen = vi.hoisted(() => ({
+  folders: vi.fn(async (): Promise<unknown> => ({ folders: [], scan: { scanning: false, done: 0, total: 0, folders: [] } })),
+  addFolder: vi.fn(async (..._args: unknown[]) => undefined),
+  removeFolder: vi.fn(async (..._args: unknown[]) => undefined),
+  scan: vi.fn(async () => undefined),
+}))
 vi.mock('../../api/manga', () => ({ manga }))
+vi.mock('../../api/listen', () => ({ listen }))
 vi.mock('../../api/client', () => ({ api, ApiError: class extends Error {} }))
 
 import { clearAsyncCache } from '../../hooks/useAsync'
@@ -320,5 +327,36 @@ describe('Manga folders', () => {
     expect(errors().join()).toContain('1 could not be read (Akira v02.cbz: damaged)')
     await click('Scan now')
     expect(manga.scan).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('Folders of audiobooks', () => {
+  it('is one of the kinds a new folder can be, guessed from its name (not taken for music), and has no name to fill in', async () => {
+    api.browse.mockImplementation(async (path?: string) => (path ? { path, parent: '', dirs: [], roots: undefined } : { path: '', parent: null, dirs: [], roots: [{ name: 'Audiobooks', path: '/mnt/media/Audiobooks' }] }))
+    await openPage()
+    await click('Add folder')
+    await act(async () => (host.querySelector('.acc-list--scroll .lrow, .acc-list--scroll button') as HTMLElement).click())
+    await flush()
+    await click('Use this folder')
+    expect(host.querySelector('.acc-sub')!.textContent).not.toContain('Name')
+    expect(host.textContent).not.toContain('Look titles up on AniList first')
+    await click('Add and scan')
+    expect(listen.addFolder).toHaveBeenCalledWith('/mnt/media/Audiobooks')
+    expect(api.addFolder).not.toHaveBeenCalled()
+  })
+
+  it('says how many books it has and what the last scan could not read, can be scanned and taken out', async () => {
+    manga.folders.mockResolvedValue({ folders: [], scan: { scanning: false, done: 0, total: 0, folders: [] } })
+    listen.folders.mockResolvedValue({ folders: [{ id: 4, name: 'Audiobooks', root: '/mnt/media/Audiobooks', reachable: true, books: 1 }], scan: { scanning: false, done: 0, total: 0, folders: [{ folderId: 4, files: 13, added: 1, updated: 0, moved: 0, missing: 0, failed: 1, problems: ['x.m4b: damaged'] }] } })
+    await openPage()
+    expect(host.textContent).toContain('Audiobooks · 1 book')
+    expect(host.textContent).not.toContain('No folders yet')
+    await act(async () => (Array.from(host.querySelectorAll('.link-brand')).find((e) => e.textContent === 'Edit') as HTMLElement).click())
+    await flush()
+    expect(errors().join()).toContain('1 could not be read (x.m4b: damaged)')
+    await click('Scan now')
+    expect(listen.scan).toHaveBeenCalledTimes(1)
+    await click('Remove folder')
+    expect(host.textContent).toContain('How far everyone is in them is kept')
   })
 })

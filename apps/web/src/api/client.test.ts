@@ -247,6 +247,9 @@ describe('a call that gets no answer', () => {
     expect(callLimitMs('GET', '/v1/items/x')).toBe(CALL_LIMIT_MS)
     expect(callLimitMs('GET', '/v1/home')).toBe(CALL_LIMIT_MS)
     expect(callLimitMs('GET', '/v1/discover/tv/1/films')).toBe(SLOW_CALL_LIMIT_MS)
+    expect(callLimitMs('GET', '/v1/listen/find?q=x')).toBe(SLOW_CALL_LIMIT_MS)
+    expect(callLimitMs('POST', '/v1/listen/shows')).toBe(SLOW_CALL_LIMIT_MS) // (the podcast's own server is asked)
+    for (const quick of ['/v1/listen/items/x/place', '/v1/listen/next', '/v1/listen/choices/x']) expect(callLimitMs('PUT', quick)).toBe(QUICK_CHANGE_LIMIT_MS)
     expect(callLimitMs('GET', '/v1/link/ABCD/wait?secret=s')).toBe(SLOW_CALL_LIMIT_MS)
     // Music Discover's pages wait for the music source; its rows never do.
     expect(callLimitMs('GET', '/v1/music/discover/search?q=x')).toBe(SLOW_CALL_LIMIT_MS)

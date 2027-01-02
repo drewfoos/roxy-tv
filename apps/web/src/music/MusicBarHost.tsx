@@ -2,15 +2,20 @@ import { Component, Suspense, useEffect, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { useSession } from '../app/useSession'
 import { lazyPage } from '../app/lazyPage'
+import { sound } from '../app/sound'
 import { music } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
 import { claimMediaKeys, forgetUnrestoredQueue, player, releaseMediaKeys, restoreAgainNow, restorePlayer } from './player'
 import { Said } from '../components/Connection'
+import { useListening } from '../listen/ListenBarHost'
 import { usePlayer } from './usePlayer'
 
 // The bar itself (with the queue, the lyrics and its styles) is fetched when there is
 // something to play: a visit that never touches music does not carry it.
 const MusicBar = lazyPage(() => import('./MusicBar'), (m) => m.MusicBar)
+
+// A podcast that is started stops the music, and the other way round.
+sound.join('music', { playing: () => player.get().playing, pause: () => player.pause(), subscribe: player.subscribe })
 
 /** Whether this server has any music: the Music section is only shown where it does. */
 export function useHasMusic(): boolean {
@@ -22,7 +27,8 @@ export function useHasMusic(): boolean {
 /**
  * Keeps the player bar on every page while there is a queue. A video takes over the
  * sound: on the watch page the music is paused and the bar steps aside. Over a manga's
- * pages the bar steps aside too, and the music plays on.
+ * pages the bar steps aside too, and the music plays on. A podcast or an audiobook started
+ * after the music has the bar's place, and the keys, until it is closed or a song is played.
  */
 export function MusicBarHost() {
   const s = useSession()
@@ -31,25 +37,27 @@ export function MusicBarHost() {
   const profile = s?.profileId ?? null
   const video = loc.pathname.startsWith('/watch/')
   const reading = loc.pathname.startsWith('/manga/read/')
-  const show = profile != null && state.queue.index >= 0 && !video && !reading && loc.pathname !== '/profiles'
+  const listening = useListening()
+  const show = profile != null && !listening && state.queue.index >= 0 && !video && !reading && loc.pathname !== '/profiles'
   useEffect(() => {
     if (profile) void restorePlayer()
   }, [profile])
   useEffect(() => {
-    if (!video) return
+    if (!video && !listening) return
     player.pause()
-    // The keyboard's media keys and the system's "now playing" are the video's too.
+    // The keyboard's media keys and the system's "now playing" are the video's (or the podcast's) too.
     releaseMediaKeys()
     return () => {
       if (player.get().queue.index >= 0) claimMediaKeys()
     }
-  }, [video])
+  }, [video, listening])
   useEffect(() => {
-    document.body.classList.toggle('has-mbar', show)
+    if (!show) return // (the podcasts' bar says the same of itself)
+    document.body.classList.add('has-mbar')
     return () => document.body.classList.remove('has-mbar')
   }, [show])
   // The kept queue could not be read back: said in the bar's place, with Try again (WP-13).
-  if (!show && profile != null && !video && !reading && state.restoreFailed && loc.pathname !== '/profiles') return <RestoreFailed text={state.restoreFailed} />
+  if (!show && profile != null && !listening && !video && !reading && state.restoreFailed && loc.pathname !== '/profiles') return <RestoreFailed text={state.restoreFailed} />
   if (!show) return null
   // A bar that could not be drawn is tried again with the next song (it stayed away for
   // the whole visit, the sound going on with nothing to stop it by).

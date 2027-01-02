@@ -12,7 +12,7 @@
 // there goes back to the big player. (The bar stayed under "now playing" with a seek line
 // of its own beside the shape, and "now playing" had a queue of its own in a tab: two of
 // each, one of them useless; the bar's Queue button closed the big player.)
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { clock, codecName, isHiRes, longDuration, music, qualityLabel, type MusicTrack } from '../api/music'
 import { useAsync } from '../hooks/useAsync'
@@ -25,8 +25,8 @@ import { claimMediaKeys, currentTrack, player, type PlayerState } from './player
 import { musicPrefs, QUALITIES, type Levelling } from './prefs'
 import { entryKey, lyricIndexAt } from './queue'
 import { tabStripKeys } from './tabs'
-import { holdPointer } from './pointer'
 import { useReorder } from './Reorder'
+import { Slider } from './Slider'
 import { inAlbumRun, levelGain } from './stream'
 import { toast } from './toast'
 import { usePlayer, usePlayerPart, usePlaying, useProgress } from './usePlayer'
@@ -35,7 +35,7 @@ import { addressLent, addressReturned, isSongPath, onOpenNowPlaying, songPath } 
 import { animates } from './motion'
 import { VisualizerPanel } from './Visualizer'
 import { eqFact, eqName, EqSettings } from './EqPanel'
-import { WAVE_BARS, waveBars, wavePath } from './wave'
+import { waveBars, wavePath } from './wave'
 import '../styles/music.css'
 
 /** Volume levelling's choices (Levelling: prefs.ts; the loudness of each: stream.ts). An album keeps its own balance in each. */
@@ -367,92 +367,6 @@ function Transport({ state, repeatLabel, large = false }: { state: PlayerState; 
     </div>
   )
 }
-
-/** A slider drawn as a line: dragged or pressed with the pointer, moved with the arrow keys. */
-function Slider({ value, max, onChange, onCommit, label, text, step, className = '', wave }: { wave?: string; value: number; max: number; onChange?: (v: number | null) => void; onCommit: (v: number) => void; label: string; text: string; step: number; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [drag, setDrag] = useState<number | null>(null)
-  const shown = drag ?? value
-  const at = (e: ReactPointerEvent) => {
-    const box = ref.current!.getBoundingClientRect()
-    return Math.max(0, Math.min(1, (e.clientX - box.left) / Math.max(1, box.width))) * max
-  }
-  const down = (e: ReactPointerEvent) => {
-    // The main button only: a right-click on the line moved the song there, and where the
-    // menu it opens takes the release, the line went on following the pointer.
-    if (!(max > 0) || e.button > 0) return
-    holdPointer(ref.current!, e.pointerId)
-    const v = at(e)
-    setDrag(v)
-    onChange?.(v)
-  }
-  const move = (e: ReactPointerEvent) => {
-    if (drag == null) return
-    const v = at(e)
-    setDrag(v)
-    onChange?.(v)
-  }
-  const up = (e: ReactPointerEvent) => {
-    if (drag == null) return
-    const v = at(e)
-    setDrag(null)
-    onCommit(v)
-  }
-  const key = (e: ReactKeyboardEvent) => {
-    // The keys of a slider: the arrows a step, Page Up and Down a tenth of the line,
-    // Home and End its ends.
-    const by = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? step : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -step : e.key === 'PageUp' ? max / 10 : e.key === 'PageDown' ? -max / 10 : 0
-    const to = e.key === 'Home' ? 0 : e.key === 'End' ? max : by ? value + by : null
-    if (to == null) return
-    e.preventDefault()
-    onCommit(Math.max(0, Math.min(max, to)))
-  }
-  const pct = max > 0 ? Math.max(0, Math.min(100, (shown / max) * 100)) : 0
-  return (
-    <div
-      ref={ref}
-      className={'mslider' + (wave != null ? ' mslider--wave' : '') + (drag != null ? ' mslider--drag' : '') + (className ? ' ' + className : '')}
-      role="slider"
-      tabIndex={0}
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={Math.round(max)}
-      aria-valuenow={Math.round(shown)}
-      aria-valuetext={text}
-      onPointerDown={down}
-      onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={() => {
-        setDrag(null)
-        onChange?.(null)
-      }}
-      onKeyDown={key}
-    >
-      {wave != null ? (
-        // The song's own shape in place of the line: all of it dim, and over that the
-        // part that has played, cut off where the song is.
-        <div className="mwave" aria-hidden="true">
-          <svg viewBox={`0 0 ${WAVE_VIEW} 100`} preserveAspectRatio="none">
-            <path d={wave} />
-          </svg>
-          <svg className="mwave__done" viewBox={`0 0 ${WAVE_VIEW} 100`} preserveAspectRatio="none" style={{ clipPath: `inset(0 ${(100 - pct).toFixed(2)}% 0 0)` }}>
-            <path d={wave} />
-          </svg>
-        </div>
-      ) : (
-        <>
-          <div className="mslider__line">
-            <div className="mslider__fill" style={{ width: pct + '%' }} />
-          </div>
-          <div className="mslider__thumb" style={{ left: pct + '%' }} />
-        </>
-      )}
-    </div>
-  )
-}
-
-/** How wide the shape's drawing is, in its own units: a unit a bar. */
-const WAVE_VIEW = WAVE_BARS
 
 /**
  * How large a picture "now playing" asks for as its cover: the cover grows with the

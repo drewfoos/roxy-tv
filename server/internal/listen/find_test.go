@@ -108,6 +108,10 @@ func TestAFreeBook(t *testing.T) {
 		t.Errorf("added twice: %s and %s", id, again)
 	}
 	p := must[*Page](t)(w.PageOf(bg, me, id))
+	// It can be taken out again, and read about where it came from.
+	if !p.Free || p.Link != "https://archive.org/details/holmes_librivox" {
+		t.Errorf("free %v, link %q", p.Free, p.Link)
+	}
 	if p.Kind != "book" || p.Title != "The Adventures of Sherlock Holmes" || p.Reader != "Ruth Golding" || p.Language != "eng" || p.LengthMs != 1_800_750 || !p.Measured {
 		t.Errorf("the book: %+v", p.ListenItem)
 	}

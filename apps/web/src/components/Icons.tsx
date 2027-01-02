@@ -88,6 +88,11 @@ export const WitchHat = ({ size = 28 }: { size?: number }) => {
 }
 
 // ---- music ----
+export const IconForward30 = (p: P) => <Svg {...p}><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z" /><text x="12" y="15.5" textAnchor="middle" fontSize="7" fontWeight="700" fill="currentColor" fontFamily="system-ui, sans-serif">30</text></Svg>
+export const IconOut = (p: P) => <Svg {...p}><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" /></Svg>
+export const IconMoon = (p: P) => <Svg {...p}><path d="M12.3 2.02a10 10 0 1 0 9.68 12.6.75.75 0 0 0-1.05-.86A7.25 7.25 0 0 1 11.9 3.4a.75.75 0 0 0-.66-1.34c.35-.03.7-.05 1.06-.04z" /></Svg>
+export const IconMovie = (p: P) => <Svg {...p}><path d="M4 6.47 5.76 10H20v8H4V6.47M22 4h-4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-1.99 2L2 18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4z" /></Svg>
+export const IconPodcast = (p: P) => <Svg {...p}><path d="M12 2a10 10 0 0 0-5.5 18.35l-.3-2.2a8 8 0 1 1 11.6 0l-.3 2.2A10 10 0 0 0 12 2zm0 4a6 6 0 0 0-4.3 10.18 3.8 3.8 0 0 1 .98-1.66 4 4 0 1 1 6.64 0c.46.45.8 1.02.98 1.66A6 6 0 0 0 12 6zm0 3.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8zm0 5.8c-1.7 0-2.9.9-2.68 2.36l.5 3.3c.14.9.84 1.44 2.18 1.44s2.04-.54 2.18-1.44l.5-3.3C14.9 16.3 13.7 15.4 12 15.4z" /></Svg>
 export const IconSkipPrevious = (p: P) => <Svg {...p}><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></Svg>
 export const IconShuffle = (p: P) => <Svg {...p}><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></Svg>
 export const IconRepeat = (p: P) => <Svg {...p}><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z" /></Svg>

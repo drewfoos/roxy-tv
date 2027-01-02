@@ -1,3 +1,4 @@
+import type { ListenItem } from './listen'
 import type { MusicTrack } from './music'
 import type { Item } from './types'
 
@@ -223,8 +224,8 @@ export interface ActivePlay {
 /** One device playing one item, any login's (admin's "Now playing"). */
 export interface ActiveSession {
   id: string
-  /** What is playing: a film or an episode (`item`), or a song (`track`). A server from before songs were listed says nothing: video. */
-  kind?: 'video' | 'music'
+  /** What is playing: a film or an episode (`item`), a song (`track`), or an episode of a podcast or an audiobook (`listen`). A server from before songs were listed says nothing: video. */
+  kind?: 'video' | 'music' | 'listen'
   state: 'playing' | 'paused'
   positionMs: number
   durationMs: number
@@ -233,6 +234,7 @@ export interface ActiveSession {
   startedAt: string
   item?: Item
   track?: MusicTrack
+  listen?: ListenItem
   user: { id: string; name: string }
   /** `hasAvatar`: the profile has a picture to ask for (`avatarKey` changes with it). */
   profile: { id: string; name: string; hasAvatar?: boolean; avatarKey?: string }

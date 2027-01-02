@@ -138,7 +138,7 @@ The full feature list, server and apps. The short version is in the [README](../
 - How far each profile is in each volume, kept when a file is moved or renamed; an older
   word never undoes a newer one. How each profile reads each series, its edition included.
 
-### Podcasts and audiobooks (the server's side; the web's and the apps' follow)
+### Podcasts and audiobooks
 
 - Podcasts (`docs/api/listen.md`): found by name or added by address, read straight from
   their own feeds (RSS and Atom, paid ones too), kept up with about as often as each show has
@@ -397,6 +397,17 @@ checked by hand.
   browser and told later.
 - The music's bar can be closed on every page: the music stops, and Undo brings the queue back.
 - Manga on a slow line: the pages looked at come first, and at the size they are drawn at; zoomed in, the page as it is in its file.
+- Podcasts and audiobooks: a page that opens on what was heard last, with what is new, what is
+  next (put in order by hand), the shows, the books and what there is out there; a page for
+  each show (its episodes fifty at a time, searched, the played ones left out, oldest or newest
+  first) and for each episode and book (its chapters, its notes, and the player at its full
+  size). One thing sounds at a time: a podcast stops the music, a song the podcast, and the bar
+  at the foot is that of whichever was started last. Ten seconds back and thirty on, the line
+  with a gap where a chapter begins, a speed for each show, a sleep timer (some minutes, the end
+  of the chapter, the end) that gets quieter before it stops. After a pause it begins a little
+  earlier, the longer ago the more; paused for a while, it goes to where another device left it
+  and says so. A place the server did not take is kept in the browser and told later.
+- On a phone the hat at the top left opens the list of Roxy's parts, as in the app.
 - Home: a press anywhere on the big card opens the title.
 - Manga, how it looks: volumes stand as books on a shelf, their backs cut from their covers
   and as thick as they have pages; one comes out and turns its cover under the mouse (or at

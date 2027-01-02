@@ -145,4 +145,17 @@ describe('Now Playing with music', () => {
     await open([])
     expect(text(host.querySelector('.np-empty'))).toContain('When someone starts watching or listening')
   })
+
+  it('shows a podcast and an audiobook the same way: its cover, its show or writer, and its page', async () => {
+    const item = { id: 'e1', kind: 'episode', title: 'Time Flies', showId: 's1', showTitle: '99% Invisible', image: 'k1' }
+    const of = (listen: unknown) => song({ id: 'dev1:listen', kind: 'listen', track: undefined, listen } as never)
+    await open([of(item), of({ id: 'b1', kind: 'book', title: 'Alice', author: 'Lewis Carroll' })])
+    const [ep, bk] = cards()
+    expect(text(ep.querySelector('.np-card__title'))).toBe('Time Flies')
+    expect(text(ep.querySelector('.np-card__over'))).toBe('99% Invisible')
+    expect(ep.querySelector('.np-card__title a')!.getAttribute('href')).toBe('/podcasts/item/e1')
+    expect(ep.querySelector('.np-card__art--cover img')!.getAttribute('src')).toMatch(/^\/v1\/listen\/art\/k1\?w=\d+$/)
+    expect(text(bk.querySelector('.np-card__over'))).toBe('Lewis Carroll')
+    expect(text(bk.querySelector('.np-card__noart'))).toBe('Alice')
+  })
 })

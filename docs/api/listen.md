@@ -72,7 +72,7 @@ as HTML. `atMs` is a time written in them (`12:34`), to go to by a tap.
 | `PUT`, `DELETE /v1/listen/shows/{id}/follow` | 204 |
 | `POST /v1/listen/books` | `{ref}` -> `{id}`: takes a free book in |
 | `DELETE /v1/listen/books/{id}` | 204: takes a free book out again. 404 for a book out of a folder: it goes with its files |
-| `GET /v1/listen/items/{id}` | The item, and `{link?, files: [{id, startMs, lengthMs?, type?, size?}], chapters: [{startMs, title}], notes: [block], choices}`. A book's `files` follow each other; `startMs` is where each begins in the whole |
+| `GET /v1/listen/items/{id}` | The item, and `{link?, free?, files: [{id, startMs, lengthMs?, type?, size?}], chapters: [{startMs, title}], notes: [block], choices}`. A book's `files` follow each other; `startMs` is where each begins in the whole. `free`: a book that was taken in, and can be taken out again |
 | `PUT /v1/listen/items/{id}/place` | `{positionMs, ofMs?, finished?, agoMs?, state?}` -> the place as it is known now. Left out, `finished` is told by how little is left. `agoMs` says how long ago that was (a phone that was offline): when something later is known, that one stays and is the answer. `state` (`playing`, `paused`, `stopped`) is for `/v1/sessions/active` |
 | `DELETE /v1/listen/items/{id}/place` | 204: not begun |
 | `PUT /v1/listen/next` | `{ids}` -> `{next: [item]}`: the line as it is ordered now (at most 500) |

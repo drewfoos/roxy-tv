@@ -444,7 +444,7 @@ button.mbar__quality:hover { background: rgba(255, 255, 255, 0.16); color: #fff;
 button.mbar__quality--hires:hover { background: rgba(62, 166, 255, 0.28); color: #fff; }
 .mbar__settings { display: none; }
 .mbar__volume { display: flex; align-items: center; gap: 2px; }
-.mbar__error { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 32px); padding: 10px 14px; border-radius: 8px; background: #3a1d1d; color: #ffd6d6; font-size: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); animation: mfade 200ms var(--ease-out); }
+.mbar__error { position: absolute; left: 50%; bottom: calc(100% + 12px); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: max-content; max-width: calc(100% - 32px); padding: 10px 14px; border-radius: 8px; background: #3a1d1d; color: #ffd6d6; font-size: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); animation: mfade 200ms var(--ease-out); }
 .mbar__error button { display: grid; place-items: center; color: inherit; }
 
 /* The line of a slider: white, the brand colour and a thumb while the pointer is on it. */
@@ -569,7 +569,7 @@ button.qrow__art { padding: 0; border: 0; background: none; font: inherit; color
 .mnow__controls .mbar__buttons--large { zoom: var(--now); height: 64px; }
 .mnow__tools { zoom: var(--now); display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: 100%; }
 .mnow__tools .mbar__volume { margin-right: auto; }
-.mnow__error { position: static; transform: none; max-width: 100%; margin-top: 8px; }
+.mnow__error { position: static; transform: none; width: auto; max-width: 100%; margin-top: 8px; }
 .mnow__song--wave .mnow__cover { width: min(100%, calc(560px * var(--now)), calc(100vh - 460px * var(--now))); }
 .mslider--wave { height: calc(56px * var(--now, 1)); }
 .mwave { position: relative; width: 100%; height: 100%; }

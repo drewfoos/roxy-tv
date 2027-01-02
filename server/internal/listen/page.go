@@ -3,6 +3,8 @@ package listen
 import (
 	"context"
 	"log/slog"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/roxy-media/roxy/server/internal/model"
@@ -12,6 +14,7 @@ import (
 type Page struct {
 	model.ListenItem
 	Link     string               `json:"link,omitempty"`
+	Free     bool                 `json:"free,omitempty"` // a book that was taken in, and can be taken out again
 	Files    []model.ListenFile   `json:"files"`
 	Chapters []Chapter            `json:"chapters"`
 	Notes    []Block              `json:"notes"`
@@ -29,6 +32,9 @@ func (s *Service) PageOf(ctx context.Context, scope, id string) (*Page, error) {
 		return nil, err
 	}
 	p := &Page{ListenItem: items[0], Link: in.Link, Files: in.Files}
+	if in.Source != "" {
+		p.Free, p.Link = true, archivePage+url.PathEscape(strings.TrimPrefix(in.Source, archivePrefix))
+	}
 	words := in.Description
 	if p.Kind == "episode" {
 		words = Unpack(in.Notes)

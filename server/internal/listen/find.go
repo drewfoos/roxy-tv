@@ -291,6 +291,9 @@ func readDirectory(data []byte, order []string) ([]FoundShow, map[string]string,
 
 const archivePrefix = "archive:"
 
+// archivePage is where a free book can be read about, and is told of its makers.
+const archivePage = "https://archive.org/details/"
+
 var archiveID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{1,120}$`)
 
 // words1 is a text of the archive's, which it writes as one or as a list of them.

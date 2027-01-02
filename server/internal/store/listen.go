@@ -421,6 +421,7 @@ func (s *Store) ListenBooks(ctx context.Context, scope string) ([]model.ListenIt
 
 // ListenInside is what an item's own page has beyond its row.
 type ListenInside struct {
+	Source                         string // where a free book was taken in from; "" for an episode and for one of a folder's
 	Link, ChaptersURL, Description string
 	Notes                          []byte // an episode's, deflated
 	Chapters                       []model.ListenChapter
@@ -443,13 +444,13 @@ func (s *Store) ListenInsideOf(ctx context.Context, id string) (*ListenInside, e
 	if strings.HasPrefix(id, "b") {
 		in, ok, err := one(ctx, s.db, func(rows row) (in ListenInside, err error) {
 			var chapters string
-			if err := rows.Scan(&in.Description, &chapters); err != nil {
+			if err := rows.Scan(&in.Description, &chapters, text(&in.Source)); err != nil {
 				return in, err
 			}
 			all, err := chaptersOf(chapters)
 			in.Chapters = all[0]
 			return in, err
-		}, `SELECT description, chapters FROM books WHERE id = ? AND missing_since IS NULL`, id)
+		}, `SELECT description, chapters, source FROM books WHERE id = ? AND missing_since IS NULL`, id)
 		if err != nil || !ok {
 			return nil, err
 		}

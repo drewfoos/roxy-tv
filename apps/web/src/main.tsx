@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router'
 import App from './app/App'
 import { ConnectionStrip } from './components/Connection'
 import { MusicBarHost } from './music/MusicBarHost'
+import { ListenBarHost } from './listen/ListenBarHost'
 import '@fontsource-variable/figtree'
 import './styles/tokens.css'
 import './styles/app.css'
@@ -14,6 +15,7 @@ createRoot(document.getElementById('root')!).render(
     <BrowserRouter>
       <App />
       <MusicBarHost />
+      <ListenBarHost />
       <ConnectionStrip />
     </BrowserRouter>
   </StrictMode>,

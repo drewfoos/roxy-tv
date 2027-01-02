@@ -3,12 +3,14 @@ import { Link } from 'react-router'
 import { api, px } from '../../api/client'
 import type { ActiveSession, ActiveTrack } from '../../api/admin'
 import { episodeCode, isEpisode, isMovie } from '../../api/items'
+import { listen } from '../../api/listen'
 import { music } from '../../api/music'
 import { useAsync, usePoll } from '../../hooks/useAsync'
 import { Notice, PanelHead } from '../../components/Form'
 import { IconPause, IconPlay } from '../../components/Icons'
 import { Spinner } from '../../components/Skeleton'
 import { Avatar } from '../../components/TopBar'
+import { byOf, itemPath } from '../../listen/text'
 import { fmt } from '../../player/format'
 import { METHODS, audioText, livePositionMs, outputText, subtitleText, tally, timeLeft, videoText } from './nowPlaying'
 
@@ -106,13 +108,18 @@ function Stat({ value, label, sub, busy = false }: { value: string; label: strin
   )
 }
 
-/** What a card shows of the thing playing: a film or an episode, or a song. */
+/** What a card shows of the thing playing: a film or an episode, a song, a podcast or an audiobook. */
 export function cardOf(s: ActiveSession): { title: string; over: string | null; art: string | null; page: string | null; square: boolean } | null {
   if (s.kind === 'music') {
     const t = s.track
     if (!t) return null
     // The song's album when it has one, else its artist: where the rest of it is.
     return { title: t.title, over: t.artist, art: music.artUrl(t.art, px(320)), page: t.albumId ? `/music/album/${t.albumId}` : `/music/artist/${t.artistId}`, square: true }
+  }
+  if (s.kind === 'listen') {
+    const x = s.listen
+    if (!x) return null
+    return { title: x.title, over: byOf(x) || null, art: listen.artUrl(x.image, px(320)), page: itemPath(x.id), square: true }
   }
   const it = s.item
   if (!it) return null

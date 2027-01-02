@@ -40,6 +40,9 @@ const MusicSong = lazyPage(() => import("../pages/Music"), (m) => m.MusicSongPag
 const Manga = lazyPage(() => import("../pages/Manga"), (m) => m.Manga);
 const MangaSeries = lazyPage(() => import("../pages/MangaSeries"), (m) => m.MangaSeriesView);
 const MangaReader = lazyPage(() => import("../pages/MangaReader"), (m) => m.MangaReader);
+const Podcasts = lazyPage(() => import("../pages/Podcasts"), (m) => m.Podcasts);
+const PodcastShow = lazyPage(() => import("../pages/PodcastShow"), (m) => m.PodcastShow);
+const ListenItem = lazyPage(() => import("../pages/ListenItem"), (m) => m.ListenItem);
 const MusicDiscoverArtist = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverArtistPage);
 const MusicDiscoverAlbum = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverAlbumPage);
 const MusicDiscoverLike = lazyPage(() => import("../pages/MusicDiscover"), (m) => m.MusicDiscoverLikePage);
@@ -148,6 +151,9 @@ export default function App() {
         <Route path="/manga" element={<Manga />} />
         <Route path="/manga/series/:id" element={<MangaSeries />} />
         <Route path="/manga/read/:id" element={<MangaReader />} />
+        <Route path="/podcasts" element={<Podcasts />} />
+        <Route path="/podcasts/show/:id" element={<PodcastShow />} />
+        <Route path="/podcasts/item/:id" element={<ListenItem />} />
         <Route path="/legal/:doc" element={<Legal />} />
         <Route path="/link" element={<LinkEnter />} />
         <Route path="/link/:code" element={<LinkTv />} />

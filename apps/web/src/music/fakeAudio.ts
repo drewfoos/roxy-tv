@@ -25,6 +25,8 @@ export class FakeAudio {
   seeking = false
   volume = 1
   muted = false
+  playbackRate = 1
+  defaultPlaybackRate = 1
   error: unknown = null
   loads = 0
   /** What play() answers with: null resolves, anything else rejects with that name. */
@@ -57,6 +59,7 @@ export class FakeAudio {
     this.currentTime = 0
     this.duration = NaN
     this.seeking = false
+    this.playbackRate = this.defaultPlaybackRate
   }
   play() {
     if (this.refuse) return Promise.reject(Object.assign(new Error(this.refuse), { name: this.refuse }))

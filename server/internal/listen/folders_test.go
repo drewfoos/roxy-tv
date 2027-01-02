@@ -156,6 +156,9 @@ func TestAFolderOfAudiobooks(t *testing.T) {
 		t.Errorf("its files: %+v", dune.Files)
 	}
 	emma := must[*Page](t)(b.PageOf(bg, me, all["Emma"].ID))
+	if emma.Free || emma.Link != "" {
+		t.Errorf("a book of a folder's goes with its files: free %v, link %q", emma.Free, emma.Link)
+	}
 	if emma == nil || len(emma.Chapters) != 2 || emma.Chapters[1].Title != "Two" || len(emma.Notes) != 1 || emma.Files[0].Kind != "audio/mp4" {
 		t.Errorf("Emma: %+v", emma)
 	}

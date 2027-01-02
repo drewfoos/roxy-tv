@@ -2,8 +2,9 @@ import type { ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router'
 import { api, px } from '../api/client'
 import { useSession } from '../app/useSession'
+import { SideHat } from './SideHat'
 import { Avatar } from './TopBar'
-import { IconBook, IconBookmarkOutline, IconClose, IconExplore, IconGrid, IconHome, IconMore, IconMusicNote, IconSearch, WitchHat } from './Icons'
+import { IconBook, IconBookmarkOutline, IconClose, IconExplore, IconGrid, IconHome, IconMore, IconMusicNote, IconSearch } from './Icons'
 import { useHasMusic } from '../music/MusicBarHost'
 import { useHasManga } from '../manga/useHasManga'
 
@@ -59,13 +60,11 @@ export function BottomNav() {
   )
 }
 
-/** HomeHeader (PhoneHome.kt:265): the hat and a search glyph pinned over the hero, solid after 160 px of scroll. */
+/** HomeHeader (PhoneHome.kt:265): the hat (which opens the list of Roxy's parts) and a search glyph pinned over the hero, solid after 160 px of scroll. */
 export function PhoneHomeHeader() {
   return (
     <div className="phome phone-only">
-      <Link to="/" aria-label="Home">
-        <WitchHat size={32} />
-      </Link>
+      <SideHat />
       <span className="phome__spacer" />
       <Link to="/browse?search=1" aria-label="Search">
         <IconSearch size={26} />

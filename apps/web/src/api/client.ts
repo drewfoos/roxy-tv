@@ -96,7 +96,8 @@ export const CALL_LIMIT_MS = 30_000
  * waiting on Sonarr or Radarr, and giving up here would not undo it), Discover (it asks
  * TMDB and AniList: a first look for a series' films takes ten seconds and more), the
  * pages of music Discover (a search, an artist, an album: the server asks the music
- * source, which may take fifteen seconds; the rows themselves never wait for it) and the
+ * source, which may take fifteen seconds; the rows themselves never wait for it), a search
+ * for podcasts and free audiobooks (two places on the internet are asked) and the
  * sign-in code's wait (held open by the server for 25 s on purpose).
  */
 export const SLOW_CALL_LIMIT_MS = 120_000
@@ -109,11 +110,11 @@ export const SLOW_CALL_LIMIT_MS = 120_000
  * is given up on sooner, and said (app/saving.ts).
  */
 export const QUICK_CHANGE_LIMIT_MS = 20_000
-const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/', '/v1/me/progress', '/v1/manga/']
+const QUICK_CHANGES = ['/v1/me/favorite/', '/v1/me/played/', '/v1/me/continue/', '/v1/music/favorites/', '/v1/me/progress', '/v1/manga/', '/v1/listen/items/', '/v1/listen/next', '/v1/listen/choices/']
 
 export function callLimitMs(method: string, path: string): number {
   if (method !== 'GET' && QUICK_CHANGES.some((p) => path.startsWith(p))) return QUICK_CHANGE_LIMIT_MS
-  if (method !== 'GET' || path.startsWith('/v1/discover/') || path.startsWith('/v1/link/') || path.startsWith('/v1/music/discover/')) return SLOW_CALL_LIMIT_MS
+  if (method !== 'GET' || path.startsWith('/v1/discover/') || path.startsWith('/v1/link/') || path.startsWith('/v1/music/discover/') || path.startsWith('/v1/listen/find')) return SLOW_CALL_LIMIT_MS
   return CALL_LIMIT_MS
 }
 
@@ -160,7 +161,9 @@ const leftError = () => new DOMException('The page that asked is gone.', 'AbortE
 
 async function send<T>(method: string, path: string, body: unknown, auth: boolean, keepalive: boolean, signal: AbortSignal, left?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  // (A file is sent as it is.)
+  const file = typeof Blob !== 'undefined' && body instanceof Blob
+  if (body !== undefined && !file) headers['Content-Type'] = 'application/json'
   const s = session.get()
   if (auth && s) {
     headers.Authorization = 'Bearer ' + s.token
@@ -169,7 +172,7 @@ async function send<T>(method: string, path: string, body: unknown, auth: boolea
   // keepalive lets a small request (a progress report) outlive the page that sent it.
   let res: Response
   try {
-    res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), keepalive, signal })
+    res = await fetch(path, { method, headers, body: file ? (body as Blob) : body === undefined ? undefined : JSON.stringify(body), keepalive, signal })
   } catch {
     if (left?.aborted) throw leftError()
     // The browser's own text here is "Failed to fetch" / "NetworkError when attempting…":
@@ -284,9 +287,9 @@ export interface ItemsQuery {
  * the server's cap (20000, 5000 with sources) come in one request: one consistent read.
  */
 /** A plain fetch with the device token: for answers that are not the API's JSON. */
-function signedFetch(path: string): Promise<Response> {
+export function signedFetch(path: string, method = 'GET'): Promise<Response> {
   const s = session.get()
-  return fetch(path, { headers: s ? { Authorization: 'Bearer ' + s.token } : {} })
+  return fetch(path, { method, headers: s ? { Authorization: 'Bearer ' + s.token } : {} })
 }
 
 export async function collectPages(fetch: (limit: number, offset: number) => Promise<ItemsResponse>, page = 20000): Promise<ItemsResponse> {

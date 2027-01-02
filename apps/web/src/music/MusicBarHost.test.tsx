@@ -10,6 +10,9 @@ import { session } from '../api/session'
 import { clearAsyncCache } from '../hooks/useAsync'
 import { FakeAudio } from './fakeAudio'
 import { MusicBarHost } from './MusicBarHost'
+import { ListenBarHost } from '../listen/ListenBarHost'
+import { episode, FakeServer } from '../listen/fakeServer'
+import { listenPlayer, resetListenForTests } from '../listen/player'
 import { musicPrefs } from './prefs'
 import { player, resetPlayerForTests } from './player'
 
@@ -161,5 +164,38 @@ describe('the bar, as the app draws it', () => {
     await act(async () => player.next())
     await settle()
     expect(one('.mbar')).toBe(bar)
+  })
+
+  it('gives its place to a podcast that is started, and takes it back with the next song', async () => {
+    new FakeServer(episode('x'))
+    resetListenForTests()
+    await act(async () => player.playTracks(list, 0, { shuffle: false }))
+    await act(async () =>
+      root.render(
+        <MemoryRouter initialEntries={['/music']}>
+          <MusicBarHost />
+          <ListenBarHost />
+        </MemoryRouter>,
+      ),
+    )
+    await barThere()
+    const bars = () => all('.mbar').map((b) => b.querySelector('.mbar__title')?.textContent)
+    expect(bars()).toEqual(['Song a'])
+    await act(async () => listenPlayer.play('x'))
+    await settle()
+    for (let i = 0; i < 100 && !one('.lbar'); i++) await settle()
+    expect(bars()).toEqual(['Episode x'])
+    expect(player.get().playing).toBe(false)
+    expect(document.body.classList.contains('has-mbar')).toBe(true)
+    await act(async () => player.toggle())
+    await settle()
+    expect(bars()).toEqual(['Song a'])
+    expect(listenPlayer.get().playing).toBe(false)
+    expect(document.body.classList.contains('has-mbar')).toBe(true)
+    // The podcast put away leaves the music's bar where it is.
+    await act(async () => void listenPlayer.close())
+    await settle()
+    expect(bars()).toEqual(['Song a'])
+    resetListenForTests()
   })
 })
